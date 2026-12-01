@@ -486,6 +486,14 @@ export struct PreviewDrawerOverlay {
         duration: this.reduceMotion ? 0 : 280,
         curve: Curve.EaseOut,
       })
+      .gesture(
+        PanGesture({ direction: PanDirection.Horizontal })
+          .onActionEnd((event: GestureEvent) => {
+            if (event.offsetX < -56) {
+              this.visible = false;
+            }
+          }),
+      )
 
       this.sessionContextMenu()
       this.sessionRenameSheet()

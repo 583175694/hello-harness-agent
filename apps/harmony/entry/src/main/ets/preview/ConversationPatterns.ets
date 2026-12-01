@@ -1,11 +1,14 @@
 import { HarnessColors } from '../coreui/HarnessColors';
 import { HarnessLayout } from '../coreui/HarnessLayout';
+import { AppToast } from '../coreui/AppFeedback';
+import { HarnessRoundedCopyIcon, HarnessThumbDownIcon, HarnessThumbUpIcon } from '../coreui/HarnessVectorIcons';
 import { ChatMarkdown } from '../coreui/ChatMarkdown';
 import { StreamingChatMarkdown } from '../coreui/StreamingChatMarkdown';
 import { PreviewLocalPreferences } from './PreviewLocalPreferences';
 import { ArtifactCardRow, ChatLine, UserAttachmentRow } from './PreviewModels';
 import { AssistantProcessTimeline } from './ProcessTimeline';
 import { HarnessAgentHttp } from '../core/HarnessAgentHttp';
+import { pasteboard } from '@kit.BasicServicesKit';
 import { image } from '@kit.ImageKit';
 
 /** Pattern：UserMessageBubble */
@@ -187,6 +190,37 @@ export struct AssistantTurnContent {
           }, (artifact: ArtifactCardRow) => artifact.artifactId)
         }
         .width('100%')
+      }
+      if (!this.streaming && this.line.text.trim().length > 0) {
+        Row({ space: 14 }) {
+          Row() {
+            HarnessRoundedCopyIcon({ color: HarnessColors.mutedText(this.useDark), size: 17 })
+          }
+          .padding(4)
+          .onClick(() => {
+            try {
+              const data = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, this.line.text);
+              pasteboard.getSystemPasteboard().setData(data);
+              AppToast.show('已复制到剪贴板');
+            } catch (_e) {
+            }
+          })
+
+          Row() {
+            HarnessThumbUpIcon({ color: HarnessColors.mutedText(this.useDark), size: 17 })
+          }
+          .padding(4)
+          .onClick(() => {
+          })
+
+          Row() {
+            HarnessThumbDownIcon({ color: HarnessColors.mutedText(this.useDark), size: 17 })
+          }
+          .padding(4)
+          .onClick(() => {
+          })
+        }
+        .alignItems(VerticalAlign.Center)
       }
     }
     .width('100%')

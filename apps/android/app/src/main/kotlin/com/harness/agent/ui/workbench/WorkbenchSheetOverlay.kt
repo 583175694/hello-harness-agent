@@ -5,6 +5,8 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -46,6 +48,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.window.DialogWindowProvider
@@ -75,6 +79,9 @@ fun WorkbenchSheetOverlay(
     visible: Boolean,
     state: WorkbenchState,
     onDismiss: () -> Unit,
+    followMode: String = "auto",
+    isRunActive: Boolean = false,
+    onFollowModeChange: (String) -> Unit = {},
     onOpenReportReader: (() -> Unit)? = null,
     onOpenArtifactReader: ((WorkbenchDeliverableFile) -> Unit)? = null,
     onRestoreArtifactVersion: ((restoreArtifactId: String, expectedCurrentArtifactId: String) -> Unit)? = null,
@@ -145,12 +152,17 @@ fun WorkbenchSheetOverlay(
             onDispose { }
         }
     Box(modifier = Modifier.fillMaxSize()) {
+        val scrimInteraction = remember { MutableInteractionSource() }
         Box(
             modifier =
                 Modifier
                     .fillMaxSize()
                     .background(Color.Black.copy(alpha = HarnessLayout.overlayScrimAlpha * sheetProgress))
-                    .clickable(onClick = onDismiss),
+                    .clickable(
+                        interactionSource = scrimInteraction,
+                        indication = null,
+                        onClick = onDismiss,
+                    ),
         )
         val sheetShape =
             RoundedCornerShape(topStart = HarnessLayout.sheetTopRadius, topEnd = HarnessLayout.sheetTopRadius)
@@ -167,7 +179,7 @@ fun WorkbenchSheetOverlay(
                     },
             shape = sheetShape,
             color = colors.surface,
-            shadowElevation = 16.dp,
+            shadowElevation = 0.dp,
         ) {
             Column(
                 modifier =
@@ -179,44 +191,75 @@ fun WorkbenchSheetOverlay(
                             shape = RoundedCornerShape(topStart = HarnessLayout.sheetTopRadius, topEnd = HarnessLayout.sheetTopRadius),
                         ),
             ) {
-                Box(
+                val density = LocalDensity.current
+                val stepThresholdPx = with(density) { 48.dp.toPx() }
+                val dismissThresholdPx = with(density) { 140.dp.toPx() }
+                val handleInteraction = remember { MutableInteractionSource() }
+                Column(
                     modifier =
                         Modifier
                             .fillMaxWidth()
-                            .height(24.dp)
-                            .clickable {
-                                detentIndex = (detentIndex + 1) % DETENTS.size
+                            .pointerInput(detentIndex) {
+                                var dragTotalPx = 0f
+                                detectVerticalDragGestures(
+                                    onDragStart = { dragTotalPx = 0f },
+                                    onVerticalDrag = { _, dragAmount -> dragTotalPx += dragAmount },
+                                    onDragEnd = {
+                                        when {
+                                            dragTotalPx < -stepThresholdPx ->
+                                                detentIndex = (detentIndex + 1).coerceAtMost(DETENTS.lastIndex)
+                                            dragTotalPx > dismissThresholdPx ||
+                                                (detentIndex == 0 && dragTotalPx > stepThresholdPx) ->
+                                                onDismiss()
+                                            dragTotalPx > stepThresholdPx ->
+                                                detentIndex = (detentIndex - 1).coerceAtLeast(0)
+                                        }
+                                    },
+                                )
                             },
-                    contentAlignment = Alignment.Center,
                 ) {
                     Box(
                         modifier =
                             Modifier
-                                .size(width = HarnessLayout.workbenchHandleWidth, height = HarnessLayout.workbenchHandleHeight)
-                                .background(colors.border, RoundedCornerShape(2.dp)),
-                    )
-                }
-                Row(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "工作台",
-                        color = colors.primary,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.weight(1f),
-                    )
-                    HarnessIconButton(
-                        icon = Icons.Rounded.Close,
-                        contentDescription = "关闭工作台",
-                        onClick = onDismiss,
-                        shape = HarnessIconButtonShape.Circle,
-                        iconSizeDp = 20,
-                    )
+                                .fillMaxWidth()
+                                .height(24.dp)
+                                .clickable(
+                                    interactionSource = handleInteraction,
+                                    indication = null,
+                                ) {
+                                    detentIndex = (detentIndex + 1) % DETENTS.size
+                                },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            modifier =
+                                Modifier
+                                    .size(width = HarnessLayout.workbenchHandleWidth, height = HarnessLayout.workbenchHandleHeight)
+                                    .background(colors.border, RoundedCornerShape(2.dp)),
+                        )
+                    }
+                    Row(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "工作台",
+                            color = colors.primary,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f),
+                        )
+                        HarnessIconButton(
+                            icon = Icons.Rounded.Close,
+                            contentDescription = "关闭工作台",
+                            onClick = onDismiss,
+                            shape = HarnessIconButtonShape.Circle,
+                            iconSizeDp = 20,
+                        )
+                    }
                 }
                 WorkbenchSegmentedTabs(
                     tabs = visibleTabs,
@@ -226,8 +269,10 @@ fun WorkbenchSheetOverlay(
                 WorkbenchTabContent(
                     activeTab = activeTab,
                     state = state,
+                    followMode = followMode,
+                    isRunActive = isRunActive,
+                    onFollowModeChange = onFollowModeChange,
                     onOpenPassage = { passageCard = it },
-                    onOpenReportReader = onOpenReportReader,
                     initialFocusedToolId = initialFocusedToolId,
                     modifier =
                         Modifier
@@ -321,8 +366,10 @@ private fun WorkbenchSegmentedTabs(
 private fun WorkbenchTabContent(
     activeTab: String,
     state: WorkbenchState,
+    followMode: String,
+    isRunActive: Boolean,
+    onFollowModeChange: (String) -> Unit,
     onOpenPassage: (WorkbenchSourceCard) -> Unit,
-    onOpenReportReader: (() -> Unit)?,
     initialFocusedToolId: String? = null,
     modifier: Modifier = Modifier,
     onOpenFilePreview: (WorkbenchDeliverableFile) -> Unit,
@@ -335,20 +382,12 @@ private fun WorkbenchTabContent(
         "activity" ->
             WorkbenchActivityFollowPane(
                 state = state,
-                modifier = modifier,
-                initialStepId = initialFocusedToolId,
-            )
-        "sources" ->
-            WorkbenchSourcesPane(
-                state = state,
+                followMode = followMode,
+                isRunActive = isRunActive,
+                onFollowModeChange = onFollowModeChange,
                 onOpenPassage = onOpenPassage,
                 modifier = modifier,
-            )
-        "report" ->
-            WorkbenchReportPane(
-                state = state,
-                onOpenFullScreen = { onOpenReportReader?.invoke() },
-                modifier = modifier,
+                initialStepId = initialFocusedToolId,
             )
         "artifact" -> {
             val rows = resolveWorkbenchArtifactRows(state)
@@ -375,7 +414,12 @@ private fun WorkbenchTabContent(
         else ->
             WorkbenchActivityFollowPane(
                 state = state,
+                followMode = followMode,
+                isRunActive = isRunActive,
+                onFollowModeChange = onFollowModeChange,
+                onOpenPassage = onOpenPassage,
                 modifier = modifier,
+                initialStepId = initialFocusedToolId,
             )
     }
 }

@@ -410,7 +410,7 @@ export function parseComposer(raw: Record<string, Object> | undefined): Composer
     base.disabled = true;
     base.placeholder = 'Composer 已禁用（Preview）';
   } else if (mode === 'steer') {
-    base.placeholder = '补充方向，将从下一步骤应用……';
+    base.placeholder = '正在回复，请稍候……';
   } else if (mode === 'clarification') {
     base.placeholder = '可选：补充说明…';
   }

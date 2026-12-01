@@ -983,6 +983,61 @@ describe('Conversation tool activity navigation', () => {
     ]);
   });
 
+  it('submits reject decisions for all pending approval items when clicking 拒绝', () => {
+    const submit = vi.fn();
+    render(
+      <Conversation
+        state={{
+          label: 'test',
+          subtitle: '',
+          conversation: [],
+          activeInterrupt: {
+            interruptId: 'interrupt-reject',
+            runId: 'run-1',
+            kind: 'tool_approval',
+            status: 'pending',
+            createdAt: '2026-08-21T00:00:00.000Z',
+            roundId: 'round-1',
+            roundSequence: 1,
+            payload: {
+              items: [
+                {
+                  itemId: 'one',
+                  toolCallId: 'call-1',
+                  toolName: 'execute_command',
+                  input: { command: 'rm -rf /tmp/demo' },
+                  argumentsHash: 'h1',
+                },
+                {
+                  itemId: 'two',
+                  toolCallId: 'call-2',
+                  toolName: 'execute_command',
+                  input: { command: 'echo ok' },
+                  argumentsHash: 'h2',
+                },
+              ],
+            },
+          },
+        }}
+        error={null}
+        onDismissError={() => undefined}
+        onFocusWorkbench={() => undefined}
+        prompt=""
+        submitting
+        serviceState="ready"
+        composerMode="new-run"
+        onPromptChange={() => undefined}
+        onSubmit={() => undefined}
+        onApprovalSubmit={submit}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: '拒绝' }));
+    expect(submit).toHaveBeenCalledWith('interrupt-reject', [
+      expect.objectContaining({ itemId: 'one', toolCallId: 'call-1', decision: 'reject' }),
+      expect.objectContaining({ itemId: 'two', toolCallId: 'call-2', decision: 'reject' }),
+    ]);
+  });
+
   it('selects model and closes the settings popover when clicking outside', async () => {
     const onModelChange = vi.fn();
     render(

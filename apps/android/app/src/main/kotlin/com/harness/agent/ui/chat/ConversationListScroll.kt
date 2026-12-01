@@ -75,3 +75,13 @@ private suspend fun scrollToLastUserTurn(
     // 因此只滚一次，不再用“动画 + delay(120) 补滚”的二次定位（那会产生可见回弹）。
     if (animated) listState.animateScrollToItem(lazyIndex) else listState.scrollToItem(lazyIndex)
 }
+
+/** 列表距底部超过 [thresholdPx] 时返回 true，用于控制“回到底部”悬浮按钮显隐。 */
+fun LazyListState.isScrolledAwayFromBottom(thresholdPx: Int = 120): Boolean {
+    if (!canScrollForward) return false
+    val totalItems = layoutInfo.totalItemsCount
+    if (totalItems == 0) return false
+    val lastVisible = layoutInfo.visibleItemsInfo.lastOrNull() ?: return false
+    if (lastVisible.index < totalItems - 2) return true
+    return (lastVisible.offset + lastVisible.size) - layoutInfo.viewportEndOffset > thresholdPx
+}

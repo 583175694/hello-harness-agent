@@ -15,8 +15,26 @@ struct AssistantProcessTimelineView: View {
     var onOpenWorkbench: ((String) -> Void)? = nil
     var previewReduceMotion: Bool = false
 
-    @State private var open = true
+    @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
+    @State private var open: Bool
     @State private var userExpanded = false
+
+    private var prefersReducedMotion: Bool { previewReduceMotion || accessibilityReduceMotion }
+
+    init(
+        blocks: [ProcessBlock],
+        running: Bool = false,
+        finalOutputVisible: Bool = false,
+        onOpenWorkbench: ((String) -> Void)? = nil,
+        previewReduceMotion: Bool = false
+    ) {
+        self.blocks = blocks
+        self.running = running
+        self.finalOutputVisible = finalOutputVisible
+        self.onOpenWorkbench = onOpenWorkbench
+        self.previewReduceMotion = previewReduceMotion
+        _open = State(initialValue: !(finalOutputVisible && !running))
+    }
 
     private var renderable: [TimelineDisplayBlock] {
         blocks.enumerated().compactMap { index, block in
@@ -38,7 +56,10 @@ struct AssistantProcessTimelineView: View {
             VStack(alignment: .leading, spacing: 0) {
                 Button {
                     userExpanded = true
-                    open.toggle()
+                    let nextOpen = !open
+                    withAnimation(disclosureAnimation(opening: nextOpen)) {
+                        open = nextOpen
+                    }
                 } label: {
                     HStack(spacing: 6) {
                         Text(headerLabel).font(.subheadline).foregroundStyle(HarnessColors.muted)
@@ -55,7 +76,7 @@ struct AssistantProcessTimelineView: View {
                             ProcessTimelineRow(
                                 block: entry.block,
                                 isLast: entry.index == renderable.last?.index,
-                                reduceMotion: previewReduceMotion,
+                                reduceMotion: prefersReducedMotion,
                                 onOpenWorkbench: onOpenWorkbench
                             )
                         }
@@ -65,18 +86,27 @@ struct AssistantProcessTimelineView: View {
                 }
             }
             .padding(.vertical, 4)
-            .clipped()
-            .animation(previewReduceMotion ? nil : .easeOut(duration: 0.22), value: open)
             .onAppear {
-                if !userExpanded, finalOutputVisible, !running {
+                if running, !open {
+                    open = true
+                }
+                if !userExpanded, finalOutputVisible, !running, open {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
                         guard !userExpanded, finalOutputVisible, !running else { return }
-                        open = false
+                        withAnimation(disclosureAnimation(opening: false)) {
+                            open = false
+                        }
                     }
                 }
-                if running { open = true }
             }
         }
+    }
+
+    private func disclosureAnimation(opening: Bool) -> Animation {
+        if prefersReducedMotion {
+            return .easeOut(duration: 0.12)
+        }
+        return .easeOut(duration: opening ? 0.16 : 0.12)
     }
 
     private var headerLabel: String {
@@ -143,7 +173,6 @@ private struct ProcessTimelineRow: View {
                                 HarnessSymbol.image("chevron.down", size: 14)
                                     .foregroundStyle(HarnessColors.muted)
                                     .rotationEffect(.degrees(reasoningOpen ? 180 : 0))
-                                    .animation(prefersReducedMotion ? nil : .easeOut(duration: 0.14), value: reasoningOpen)
                                     .accessibilityHidden(true)
                             }
                             .frame(height: 20, alignment: .leading)
@@ -158,8 +187,6 @@ private struct ProcessTimelineRow: View {
                             .transition(.opacity)
                         }
                     }
-                    .clipped()
-                    .animation(prefersReducedMotion ? nil : .easeOut(duration: 0.22), value: reasoningOpen)
                     .onAppear {
                         if streaming {
                             reasoningOpen = true
@@ -169,24 +196,16 @@ private struct ProcessTimelineRow: View {
                         reasoningAutoCloseTask?.cancel()
                         reasoningAutoCloseTask = nil
                         if isStreaming {
-                            if prefersReducedMotion {
+                            withAnimation(reasoningAnimation(opening: true)) {
                                 reasoningOpen = true
-                            } else {
-                                withAnimation(.easeOut(duration: 0.22)) {
-                                    reasoningOpen = true
-                                }
                             }
                         } else if wasStreaming {
                             reasoningAutoCloseTask = Task {
                                 try? await Task.sleep(nanoseconds: Self.reasoningAutoCloseNanos)
                                 guard !Task.isCancelled else { return }
                                 await MainActor.run {
-                                    if prefersReducedMotion {
+                                    withAnimation(reasoningAnimation(opening: false)) {
                                         reasoningOpen = false
-                                    } else {
-                                        withAnimation(.easeOut(duration: 0.22)) {
-                                            reasoningOpen = false
-                                        }
                                     }
                                 }
                             }
@@ -211,13 +230,17 @@ private struct ProcessTimelineRow: View {
     }
 
     private func toggleReasoningOpen() {
-        if prefersReducedMotion {
-            reasoningOpen.toggle()
-        } else {
-            withAnimation(.easeOut(duration: 0.22)) {
-                reasoningOpen.toggle()
-            }
+        let nextOpen = !reasoningOpen
+        withAnimation(reasoningAnimation(opening: nextOpen)) {
+            reasoningOpen = nextOpen
         }
+    }
+
+    private func reasoningAnimation(opening: Bool) -> Animation {
+        if prefersReducedMotion {
+            return .easeOut(duration: 0.12)
+        }
+        return .easeOut(duration: opening ? 0.16 : 0.12)
     }
 
     @ViewBuilder
@@ -238,21 +261,18 @@ private struct ProcessTimelineNodeDot: View {
     }
 }
 
-/// 对齐 Web `.ai-reasoning__content`：限高、内部滚动、上下渐变遮罩。
+/// 对齐 Web `.ai-reasoning__content`：限高、内部滚动。
 private struct ProcessTimelineReasoningScrollBody: View {
     let content: String
     let streaming: Bool
     var reduceMotion: Bool = false
 
     private let maxHeight: CGFloat = 240
-    private let fadeHeight: CGFloat = 18
 
-    @Environment(\.colorScheme) private var colorScheme
     @State private var userPinnedAway = false
     @State private var lastContentOffset: CGFloat = 0
 
     var body: some View {
-        let fadeBase = HarnessColors.canvas(colorScheme)
         ScrollViewReader { proxy in
             ScrollView {
                 Group {
@@ -260,18 +280,22 @@ private struct ProcessTimelineReasoningScrollBody: View {
                         Text(content)
                             .font(.subheadline)
                             .foregroundStyle(HarnessColors.muted)
-                            .lineSpacing(6)
+                            .lineSpacing(7)
                     } else {
-                        ChatMarkdownView(markdown: content, compact: true)
+                        ChatMarkdownView(
+                            markdown: content,
+                            compact: true,
+                            timelineReasoningStyle: true
+                        )
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .id("reasoningScrollEnd")
             }
             .frame(maxHeight: maxHeight)
-            .padding(.top, 6)
+            .padding(.top, 8)
             .padding(.horizontal, 12)
-            .padding(.bottom, 8)
+            .padding(.bottom, 10)
             .scrollIndicators(.hidden)
             .background {
                 ScrollAnchorBridge { offset in
@@ -283,24 +307,6 @@ private struct ProcessTimelineReasoningScrollBody: View {
                     }
                     lastContentOffset = offset
                 }
-            }
-            .overlay(alignment: .top) {
-                LinearGradient(
-                    colors: [fadeBase, fadeBase.opacity(0)],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                .frame(height: fadeHeight)
-                .allowsHitTesting(false)
-            }
-            .overlay(alignment: .bottom) {
-                LinearGradient(
-                    colors: [fadeBase.opacity(0), fadeBase],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                .frame(height: fadeHeight)
-                .allowsHitTesting(false)
             }
             .onChange(of: content) { _, _ in
                 guard streaming, !userPinnedAway else { return }

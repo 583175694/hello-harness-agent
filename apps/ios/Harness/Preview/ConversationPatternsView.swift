@@ -1,15 +1,21 @@
 import SwiftUI
+import UIKit
 
 struct ConversationTurnRowView: View {
     let item: ConversationItem
     var previewReduceMotion: Bool = false
     var onOpenWorkbenchStep: ((String) -> Void)? = nil
     var onOpenArtifact: ((ArtifactItem) -> Void)? = nil
+    var onOpenUserAttachment: ((UserAttachmentItem) -> Void)? = nil
 
     var body: some View {
         switch item {
         case .user(_, let content, let attachments):
-            UserMessageBubbleView(text: content, attachments: attachments)
+            UserMessageBubbleView(
+                text: content,
+                attachments: attachments,
+                onOpenAttachment: onOpenUserAttachment
+            )
         case .assistant(_, let status, let pending, let pendingText, let finalText, let summary, _, let markdown, let process, let artifacts):
             AssistantMessageBubbleView(
                 status: status,
@@ -31,16 +37,22 @@ struct ConversationTurnRowView: View {
 struct UserMessageBubbleView: View {
     let text: String
     var attachments: [UserAttachmentItem] = []
+    var onOpenAttachment: ((UserAttachmentItem) -> Void)? = nil
     @Environment(\.previewContentFontSize) private var contentFontSize
+    @Environment(\.appToast) private var appToast
 
     var body: some View {
-        HStack {
+        HStack(spacing: 0) {
             Spacer(minLength: 48)
-            VStack(alignment: .trailing, spacing: 6) {
+            VStack(alignment: .leading, spacing: 6) {
                 if !attachments.isEmpty {
                     HStack(spacing: 6) {
                         ForEach(attachments, id: \.fileId) { attachment in
                             UserAttachmentThumbnailView(attachment: attachment)
+                                .contentShape(Rectangle())
+                                .onTapGesture {
+                                    onOpenAttachment?(attachment)
+                                }
                         }
                     }
                 }
@@ -52,7 +64,6 @@ struct UserMessageBubbleView: View {
             .padding(.vertical, HarnessLayout.chatBubblePaddingVertical)
             .background(HarnessColors.userBubble)
             .clipShape(RoundedRectangle(cornerRadius: HarnessLayout.bubbleRadius, style: .continuous))
-            .frame(maxWidth: HarnessLayout.userBubbleMaxWidth, alignment: .trailing)
         }
         .padding(.vertical, HarnessLayout.chatTurnVerticalPadding)
     }
@@ -108,6 +119,7 @@ struct AssistantMessageBubbleView: View {
     var onOpenWorkbenchStep: ((String) -> Void)? = nil
     var onOpenArtifact: ((ArtifactItem) -> Void)? = nil
     @Environment(\.previewContentFontSize) private var contentFontSize
+    @Environment(\.appToast) private var appToast
 
     private var assistantBodyMarkdown: String {
         if let markdownContent, !markdownContent.isEmpty { return markdownContent }
@@ -238,6 +250,44 @@ struct AssistantMessageBubbleView: View {
                         .buttonStyle(HarnessPressScaleButtonStyle())
                         .disabled(onOpenArtifact == nil)
                     }
+                }
+            }
+            if !runInProgress, !assistantBodyMarkdown.isEmpty {
+                HStack(spacing: 14) {
+                    Button {
+                        UIPasteboard.general.string = assistantBodyMarkdown
+                        appToast.show("已复制到剪贴板")
+                    } label: {
+                        Image(systemName: "square.on.square")
+                            .font(.system(size: 15, weight: .regular))
+                            .foregroundStyle(HarnessColors.muted)
+                            .frame(width: 28, height: 28, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("复制回复")
+
+                    Button {
+                    } label: {
+                        Image(systemName: "hand.thumbsup")
+                            .font(.system(size: 15, weight: .regular))
+                            .foregroundStyle(HarnessColors.muted)
+                            .frame(width: 28, height: 28, alignment: .center)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("点赞")
+
+                    Button {
+                    } label: {
+                        Image(systemName: "hand.thumbsdown")
+                            .font(.system(size: 15, weight: .regular))
+                            .foregroundStyle(HarnessColors.muted)
+                            .frame(width: 28, height: 28, alignment: .center)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("点踩")
                 }
             }
         }

@@ -302,3 +302,70 @@ export struct HarnessCloseIcon {
     .height(this.size)
   }
 }
+
+/** 圆角重叠双矩形：助手回复复制图标。 */
+@Component
+export struct HarnessRoundedCopyIcon {
+  @Prop color: ResourceColor = Color.Black;
+  @Prop size: number = 17;
+  @Prop stroke: number = 1.6;
+
+  build() {
+    Stack({ alignContent: Alignment.TopEnd }) {
+      Column()
+        .width(this.size * 0.64)
+        .height(this.size * 0.64)
+        .borderRadius(this.size * 0.18)
+        .border({ width: this.stroke, color: this.color })
+      Column()
+        .width(this.size * 0.64)
+        .height(this.size * 0.64)
+        .borderRadius(this.size * 0.18)
+        .backgroundColor(Color.Transparent)
+        .border({ width: this.stroke, color: this.color })
+        .position({ x: 0, y: this.size * 0.24 })
+    }
+    .width(this.size)
+    .height(this.size)
+  }
+}
+
+/** 圆角线框点赞图标。 */
+@Component
+export struct HarnessThumbUpIcon {
+  @Prop color: ResourceColor = Color.Black;
+  @Prop size: number = 17;
+  @Prop stroke: number = 1.6;
+
+  build() {
+    Path()
+      .width(this.size)
+      .height(this.size)
+      .commands('M7 10V20M7 10L11 4C11.8 2.8 13.5 3.3 13.5 4.7V8.5H18.2C19.6 8.5 20.6 9.8 20.3 11.1L19.1 17.6C18.8 19 17.6 20 16.2 20H5.5C4.1 20 3 18.9 3 17.5V12.5C3 11.1 4.1 10 5.5 10H7Z')
+      .fill(Color.Transparent)
+      .stroke(this.color)
+      .strokeWidth(this.stroke)
+      .strokeLineCap(LineCapStyle.Round)
+      .strokeLineJoin(LineJoinStyle.Round)
+  }
+}
+
+/** 圆角线框点踩图标。 */
+@Component
+export struct HarnessThumbDownIcon {
+  @Prop color: ResourceColor = Color.Black;
+  @Prop size: number = 17;
+  @Prop stroke: number = 1.6;
+
+  build() {
+    Path()
+      .width(this.size)
+      .height(this.size)
+      .commands('M7 14V4M7 14L11 20C11.8 21.2 13.5 20.7 13.5 19.3V15.5H18.2C19.6 15.5 20.6 14.2 20.3 12.9L19.1 6.4C18.8 5 17.6 4 16.2 4H5.5C4.1 4 3 5.1 3 6.5V11.5C3 12.9 4.1 14 5.5 14H7Z')
+      .fill(Color.Transparent)
+      .stroke(this.color)
+      .strokeWidth(this.stroke)
+      .strokeLineCap(LineCapStyle.Round)
+      .strokeLineJoin(LineJoinStyle.Round)
+  }
+}

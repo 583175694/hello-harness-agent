@@ -42,10 +42,12 @@
     background-color 160ms ease;
 }
 
-.deliverables-version-chip:hover:not(.is-active) {
-  border-color: var(--theme-border);
-  color: var(--theme-text-primary);
-  background: var(--theme-surface-hover);
+@media (hover: hover) {
+  .deliverables-version-chip:hover:not(.is-active) {
+    border-color: var(--theme-border);
+    color: var(--theme-text-primary);
+    background: var(--theme-surface-hover);
+  }
 }
 
 .deliverables-version-chip:focus-visible {
@@ -89,9 +91,11 @@
   opacity: 0.38;
 }
 
-.resource-workspace .workbench-tool-slider__step.icon-button:disabled:hover {
-  border-color: transparent;
-  background: transparent;
+@media (hover: hover) {
+  .resource-workspace .workbench-tool-slider__step.icon-button:disabled:hover {
+    border-color: transparent;
+    background: transparent;
+  }
 }
 
 .resource-workspace .workbench-tool-slider__row {
@@ -341,9 +345,13 @@
   color: var(--theme-text-secondary);
 }
 
-.resource-workspace .source-item-top a:hover,
 .resource-workspace .source-item-top a:focus-visible {
   color: var(--theme-accent);
+}
+@media (hover: hover) {
+  .resource-workspace .source-item-top a:hover {
+    color: var(--theme-accent);
+  }
 }
 
 .resource-workspace .source-item small {

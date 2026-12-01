@@ -202,6 +202,7 @@ final class PreviewSessionStore {
         let pinned = inactive.filter(\.pinned)
         let recent = inactive.filter { !$0.pinned }
         drawerSessions = pinned + [item] + recent
+        session.composer.selectedSkills = []
         drawerOpen = false
         return true
     }
@@ -307,6 +308,16 @@ final class PreviewSessionStore {
         #endif
     }
 
+    func onNetworkRestored() {
+        #if CORE_PORT
+        guard port is CoreAgentSessionPort else { return }
+        Task {
+            await port.refreshReadiness()
+            await port.onAppForeground()
+        }
+        #endif
+    }
+
     func restoreArtifactVersion(restoreId: String, expectedCurrentArtifactId: String) {
         #if CORE_PORT
         guard port is CoreAgentSessionPort else { return }
@@ -367,6 +378,8 @@ final class PreviewSessionStore {
                 switch action {
                 case .addSkill(let skill):
                     port.addComposerSkill(skill)
+                case .removeSkill(let skill):
+                    port.removeComposerSkill(skill)
                 case .sendComposerText(let text, let modelId, let reasoning, let skillNames):
                     await port.submitComposerText(text, modelId: modelId, reasoningEffort: reasoning, skillNames: skillNames)
                 case .submitClarification(let answer):

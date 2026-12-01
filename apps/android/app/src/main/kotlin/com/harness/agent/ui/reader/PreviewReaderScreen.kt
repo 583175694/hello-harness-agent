@@ -16,7 +16,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -134,23 +138,51 @@ fun PreviewReportReaderScreen(
             )
     }
 
+    var downloading by remember { mutableStateOf(false) }
+
     fun downloadAndOpen() {
         val artifactTarget = target ?: return
-        if (loadDownload == null) return
+        if (loadDownload == null || downloading) return
+        downloading = true
         scope.launch {
-            loadDownload(artifactTarget)
-                .onSuccess { download ->
-                    if (!shareBytes(context, download.fileName, download.contentType, download.bytes)) {
-                        toast.show("未找到可打开该文件的应用，请安装后再试。")
+            try {
+                loadDownload(artifactTarget)
+                    .onSuccess { download ->
+                        if (!shareBytes(context, download.fileName, download.contentType, download.bytes)) {
+                            toast.show("未找到可打开该文件的应用，请安装后再试。")
+                        }
                     }
-                }
-                .onFailure { state = ReaderContentState.Error(it.readerMessage()) }
+                    .onFailure { state = ReaderContentState.Error(it.readerMessage()) }
+            } finally {
+                downloading = false
+            }
         }
     }
 
     AppScaffold(
         topBar = {
-            SettingsTopBar(title = preferences.readerTitle, onBack = onBack)
+            SettingsTopBar(
+                title = preferences.readerTitle,
+                onBack = onBack,
+                trailing =
+                    if (target != null && loadDownload != null) {
+                        {
+                            IconButton(
+                                onClick = ::downloadAndOpen,
+                                enabled = !downloading,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Download,
+                                    contentDescription = "下载或分享文件",
+                                    tint = LocalHarnessColors.current.secondary,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+                    } else {
+                        null
+                    },
+            )
         },
     ) {
         Box(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
@@ -205,6 +237,8 @@ private fun AuthenticatedHtmlWebView(
     modifier: Modifier = Modifier,
 ) {
     val canvasColor = LocalHarnessColors.current.canvas
+    val baseUri = remember(url) { Uri.parse(url) }
+    var lastLoadedUrl by remember { mutableStateOf<String?>(null) }
     AndroidView(
         modifier = modifier,
         factory = { context ->
@@ -223,20 +257,27 @@ private fun AuthenticatedHtmlWebView(
                             request: android.webkit.WebResourceRequest?,
                         ): Boolean {
                             val target = request?.url ?: return true
-                            return target.host != Uri.parse(url).host || target.scheme != "https"
+                            return target.host != baseUri.host || target.scheme != baseUri.scheme
                         }
                     }
             }
         },
         update = { webView ->
             webView.setBackgroundColor(canvasColor.toArgb())
-            val headers =
-                cookieHeader?.trim()?.takeIf { it.isNotEmpty() }?.let { mapOf("Cookie" to it) }
-            if (headers != null) {
-                webView.loadUrl(url, headers)
-            } else {
-                webView.loadUrl(url)
+            if (lastLoadedUrl != url) {
+                lastLoadedUrl = url
+                val headers =
+                    cookieHeader?.trim()?.takeIf { it.isNotEmpty() }?.let { mapOf("Cookie" to it) }
+                if (headers != null) {
+                    webView.loadUrl(url, headers)
+                } else {
+                    webView.loadUrl(url)
+                }
             }
+        },
+        onRelease = { webView ->
+            webView.stopLoading()
+            webView.destroy()
         },
     )
 }

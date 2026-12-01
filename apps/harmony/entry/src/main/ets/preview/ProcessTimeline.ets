@@ -31,32 +31,19 @@ function processHeaderLabel(blocks: ProcessBlockRow[], running: boolean): string
 }
 
 function reasoningContentEnterTransition(reduceMotion: boolean): TransitionEffect {
-  const duration = reduceMotion ? 0 : 160;
+  const duration = reduceMotion ? 120 : 160;
   return TransitionEffect.OPACITY.animation({ duration: duration, curve: Curve.EaseOut });
 }
 
 function reasoningContentExitTransition(reduceMotion: boolean): TransitionEffect {
-  if (reduceMotion) {
-    return TransitionEffect.IDENTITY;
-  }
-  return TransitionEffect.IDENTITY;
+  const duration = reduceMotion ? 120 : 120;
+  return TransitionEffect.OPACITY.animation({ duration: duration, curve: Curve.EaseOut });
 }
 
 /** 对齐 Web `.ai-reasoning__content`（略低于 Web 420px）。 */
 const REASONING_CONTENT_MAX_HEIGHT: number = 240;
-/** 对齐 Web `.ai-reasoning__content::before/::after`。 */
-const REASONING_EDGE_FADE_HEIGHT: number = 18;
 /** 对齐 Web `ai-elements/reasoning.tsx` `AUTO_CLOSE_DELAY`。 */
 const REASONING_AUTO_CLOSE_MS: number = 1000;
-
-function reasoningCanvasFadeStops(useDark: boolean, topSolid: boolean): Array<[string, number]> {
-  const solid = HarnessColors.canvas(useDark);
-  const clear = useDark ? '#00101010' : '#00F7F7F6';
-  if (topSolid) {
-    return [[solid, 0.0], [clear, 1.0]];
-  }
-  return [[clear, 0.0], [solid, 1.0]];
-}
 
 function reasoningTriggerLabel(streaming: boolean, durationMs: number): string {
   if (streaming) {
@@ -407,25 +394,6 @@ struct ProcessTimelineRow {
                     })
                 )
                 .padding({ left: 12, right: 12, top: 6, bottom: 8 })
-
-                Row()
-                  .width('100%')
-                  .height(REASONING_EDGE_FADE_HEIGHT)
-                  .linearGradient({
-                    angle: 180,
-                    colors: reasoningCanvasFadeStops(this.useDark, true),
-                  })
-                  .hitTestBehavior(HitTestMode.None)
-
-                Row()
-                  .width('100%')
-                  .height(REASONING_EDGE_FADE_HEIGHT)
-                  .align(Alignment.Bottom)
-                  .linearGradient({
-                    angle: 180,
-                    colors: reasoningCanvasFadeStops(this.useDark, false),
-                  })
-                  .hitTestBehavior(HitTestMode.None)
               }
               .width('100%')
               .transition(
@@ -438,7 +406,7 @@ struct ProcessTimelineRow {
           }
           .width('100%')
           .clip(true)
-          .animation(this.reduceMotion ? { duration: 0 } : { duration: 220, curve: Curve.EaseOut })
+          .animation(this.reduceMotion ? { duration: 120, curve: Curve.EaseOut } : { duration: 160, curve: Curve.EaseOut })
         } else {
           Text(this.block.content)
             .fontSize(14)

@@ -352,7 +352,7 @@ function WorkbenchTabList({
       id={tabListId}
       aria-label={tablistAriaLabel}
     >
-      {tabs.map(({ id, label }) => {
+      {tabs.map(({ id, label }, index) => {
         const tabId = `workbench-tab-${id}`;
         return (
           <button
@@ -365,6 +365,26 @@ function WorkbenchTabList({
             aria-controls={WORKBENCH_TAB_PANEL_ID[id]}
             tabIndex={activeView === id ? 0 : -1}
             onClick={() => onViewChange(id)}
+            onKeyDown={(event) => {
+              let nextIndex: number | null = null;
+              if (event.key === 'ArrowRight') {
+                nextIndex = (index + 1) % tabs.length;
+              } else if (event.key === 'ArrowLeft') {
+                nextIndex = (index - 1 + tabs.length) % tabs.length;
+              } else if (event.key === 'Home') {
+                nextIndex = 0;
+              } else if (event.key === 'End') {
+                nextIndex = tabs.length - 1;
+              }
+              if (nextIndex === null) return;
+              event.preventDefault();
+              const nextTab = tabs[nextIndex];
+              if (!nextTab) return;
+              onViewChange(nextTab.id);
+              listRef.current
+                ?.querySelector<HTMLButtonElement>(`#workbench-tab-${nextTab.id}`)
+                ?.focus();
+            }}
           >
             {label}
           </button>

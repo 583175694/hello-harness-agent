@@ -1,4 +1,6 @@
 import { KeyboardAvoidMode, LengthMetrics, ListScroller, router, ScrollAlign } from '@kit.ArkUI';
+import { inputMethod } from '@kit.IMEKit';
+import { connection } from '@kit.NetworkKit';
 import { HarnessColors } from '../coreui/HarnessColors';
 import { ChatTopBar } from '../preview/ChatTopBar';
 import { PreviewSessionState } from '../preview/PreviewFixtureLoader';
@@ -55,11 +57,24 @@ struct PreviewChatPage {
   @State drawerRefreshing: boolean = false;
   @State drawerSessions: SessionDrawerRow[] = [];
   @State composerChromeHeight: number = 0;
+  @State showScrollToBottom: boolean = false;
   private conversationScroller: ListScroller = new ListScroller();
   private replayController: PreviewReplayController = new PreviewReplayController();
   private corePort: CoreAgentSessionPort | null = null;
   private lastSessionKey: string = '';
+  private netConn: connection.NetConnection | null = null;
+  private networkLost: boolean = false;
   private static readonly DEMO_FIXTURE: string = 'rich-session-showcase.json';
+  private static readonly MAX_IMAGE_ATTACHMENTS: number = 9;
+  private static readonly MAX_FILE_ATTACHMENTS: number = 4;
+
+  private dismissKeyboard(): void {
+    try {
+      inputMethod.getController().stopInputSession();
+    } catch (_e) {
+      // 模拟器或无输入法时忽略
+    }
+  }
 
   private scrollConversationToBottom(): void {
     if (this.lines.length === 0) {
@@ -164,17 +179,79 @@ struct PreviewChatPage {
     void this.corePort.bootstrapIfConfigured().then(() => {
       this.syncCoreComposerMenus();
     });
+    this.registerNetworkListener();
+  }
+
+  private registerNetworkListener(): void {
+    if (this.corePort === null || this.netConn !== null) {
+      return;
+    }
+    try {
+      const conn = connection.createNetConnection();
+      conn.on('netLost', () => {
+        this.networkLost = true;
+      });
+      conn.on('netUnavailable', () => {
+        this.networkLost = true;
+      });
+      conn.on('netAvailable', () => {
+        if (!this.networkLost) {
+          return;
+        }
+        this.networkLost = false;
+        void this.corePort?.refreshReadiness();
+        void this.corePort?.onAppForeground?.();
+      });
+      conn.register(() => {});
+      this.netConn = conn;
+    } catch (_e) {
+      // 模拟器或无网络权限时忽略
+    }
   }
 
   private pickCoreAttachment(): void {
-    if (this.corePort === null) {
+    if (this.corePort === null || this.session === null) {
       return;
     }
-    void HarmonyAttachmentPicker.pickOne().then((picked) => {
-      if (picked === null || this.corePort === null) {
+    const items = this.session.composer.attachmentItems ?? [];
+    const currentImages = items.filter((item) => item.mediaType.startsWith('image/')).length;
+    const currentFiles = items.length - currentImages;
+    const remainingTotal = Math.max(
+      (PreviewChatPage.MAX_IMAGE_ATTACHMENTS - currentImages) +
+        (PreviewChatPage.MAX_FILE_ATTACHMENTS - currentFiles),
+      0,
+    );
+    if (remainingTotal <= 0) {
+      AppToast.show('附件数量已达上限');
+      return;
+    }
+    void HarmonyAttachmentPicker.pickMany(remainingTotal).then(async (pickedList) => {
+      if (pickedList.length === 0 || this.corePort === null) {
         return;
       }
-      void this.corePort.uploadComposerAttachment(picked.fileName, picked.data, picked.mediaType);
+      let remImg = Math.max(PreviewChatPage.MAX_IMAGE_ATTACHMENTS - currentImages, 0);
+      let remFile = Math.max(PreviewChatPage.MAX_FILE_ATTACHMENTS - currentFiles, 0);
+      let skipped = 0;
+      for (const picked of pickedList) {
+        const isImg = picked.mediaType.startsWith('image/');
+        if (isImg) {
+          if (remImg <= 0) {
+            skipped += 1;
+            continue;
+          }
+          remImg -= 1;
+        } else {
+          if (remFile <= 0) {
+            skipped += 1;
+            continue;
+          }
+          remFile -= 1;
+        }
+        await this.corePort.uploadComposerAttachment(picked.fileName, picked.data, picked.mediaType);
+      }
+      if (skipped > 0) {
+        AppToast.show('超出数量限制，部分附件未添加（图片最多 9 张，文件最多 4 个）');
+      }
     });
   }
 
@@ -293,6 +370,14 @@ struct PreviewChatPage {
   aboutToDisappear(): void {
     this.replayController.stop();
     this.corePort?.onAppBackground?.();
+    if (this.netConn !== null) {
+      try {
+        this.netConn.unregister(() => {});
+      } catch (_e) {
+        // ignore
+      }
+      this.netConn = null;
+    }
   }
 
   onPageShow(): void {
@@ -562,24 +647,54 @@ struct PreviewChatPage {
           .layoutWeight(1)
           .padding({ left: 12, right: 12, top: 4 })
           .scrollBar(BarState.Off)
+          .onScrollStart(() => {
+            this.dismissKeyboard();
+          })
+          .onScrollIndex((_start: number, end: number) => {
+            this.showScrollToBottom = this.lines.length > 0 && end < this.lines.length - 1;
+          })
           Row()
             .width('100%')
-            .height(18)
+            .height(44)
             .align(Alignment.Top)
             .linearGradient({
               angle: 180,
-              colors: [[HarnessColors.canvas(this.themeDark), 0], ['#00101010', 1]],
+              colors: this.themeDark
+                ? [['#FF101010', 0], ['#EB101010', 0.25], ['#8F101010', 0.55], ['#2E101010', 0.82], ['#00101010', 1]]
+                : [['#FFF7F7F6', 0], ['#EBF7F7F6', 0.25], ['#8FF7F7F6', 0.55], ['#2EF7F7F6', 0.82], ['#00F7F7F6', 1]],
             })
             .hitTestBehavior(HitTestMode.None)
           Row()
             .width('100%')
-            .height(18)
+            .height(44)
             .align(Alignment.Bottom)
             .linearGradient({
               angle: 180,
-              colors: [['#00101010', 0], [HarnessColors.canvas(this.themeDark), 1]],
+              colors: this.themeDark
+                ? [['#00101010', 0], ['#2E101010', 0.18], ['#8F101010', 0.45], ['#EB101010', 0.75], ['#FF101010', 1]]
+                : [['#00F7F7F6', 0], ['#2EF7F7F6', 0.18], ['#8FF7F7F6', 0.45], ['#EBF7F7F6', 0.75], ['#FFF7F7F6', 1]],
             })
             .hitTestBehavior(HitTestMode.None)
+          if (this.showScrollToBottom) {
+            Row() {
+              Text('↓')
+                .fontSize(16)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(HarnessColors.secondaryText(this.themeDark))
+            }
+            .width(36)
+            .height(36)
+            .borderRadius(18)
+            .backgroundColor(HarnessColors.surface(this.themeDark))
+            .border({ width: 1, color: HarnessColors.composerBorder(this.themeDark) })
+            .justifyContent(FlexAlign.Center)
+            .align(Alignment.BottomEnd)
+            .margin({ right: 14, bottom: 14 })
+            .onClick(() => {
+              this.showScrollToBottom = false;
+              this.scrollConversationToBottom();
+            })
+          }
         }
           }
           .width('100%')

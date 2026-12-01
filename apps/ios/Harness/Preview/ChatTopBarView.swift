@@ -20,15 +20,17 @@ struct ChatTopBarView: View {
         HStack(spacing: 0) {
             Button(action: onOpenDrawer) {
                 Image("harness_chat_top_sessions")
+                    .renderingMode(.template)
                     .resizable()
                     .scaledToFit()
+                    .foregroundStyle(HarnessColors.primary(colorScheme))
                     .frame(width: iconSize, height: iconSize)
             }
             .buttonStyle(HarnessPressScaleButtonStyle())
             .frame(width: chromeSize, height: chromeSize)
             .background(HarnessColors.surface(colorScheme))
             .clipShape(Circle())
-            .shadow(color: Color.black.opacity(chromeShadowOpacity), radius: chromeShadowRadius, x: 0, y: chromeShadowY)
+            .overlay(Circle().stroke(HarnessColors.composerBorder, lineWidth: 0.5))
             .accessibilityLabel("打开会话列表")
 
             Text(title)
@@ -51,8 +53,10 @@ struct ChatTopBarView: View {
             HStack(spacing: 2) {
                 Button(action: onNewConversation) {
                     Image("harness_chat_top_new_chat")
+                        .renderingMode(.template)
                         .resizable()
                         .scaledToFit()
+                        .foregroundStyle(HarnessColors.primary(colorScheme))
                         .frame(width: iconSize, height: iconSize)
                         .frame(width: chromeSize, height: chromeSize)
                 }
@@ -61,8 +65,10 @@ struct ChatTopBarView: View {
 
                 Button(action: onOpenWorkbench) {
                     Image("harness_chat_top_workbench")
+                        .renderingMode(.template)
                         .resizable()
                         .scaledToFit()
+                        .foregroundStyle(HarnessColors.primary(colorScheme))
                         .frame(width: iconSize, height: iconSize)
                         .frame(width: chromeSize, height: chromeSize)
                 }
@@ -72,7 +78,7 @@ struct ChatTopBarView: View {
             .padding(.horizontal, 4)
             .background(HarnessColors.surface(colorScheme))
             .clipShape(Capsule(style: .continuous))
-            .shadow(color: Color.black.opacity(chromeShadowOpacity), radius: chromeShadowRadius, x: 0, y: chromeShadowY)
+            .overlay(Capsule(style: .continuous).stroke(HarnessColors.composerBorder, lineWidth: 0.5))
         }
         .frame(height: 40)
         .padding(.horizontal, 12)

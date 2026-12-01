@@ -7,8 +7,6 @@ import com.harness.mobile.core.api.WorkbenchFocusApplyResult
 object WorkbenchFocusProjector {
     fun viewFromKind(kind: String): String =
         when (kind) {
-            "source", "sources" -> "sources"
-            "report" -> "report"
             "artifact" -> "artifact"
             else -> "activity"
         }

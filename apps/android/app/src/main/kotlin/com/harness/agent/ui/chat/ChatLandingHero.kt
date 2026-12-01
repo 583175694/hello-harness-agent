@@ -12,10 +12,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.harness.agent.R
 import com.harness.agent.coreui.primitives.AppText
 import com.harness.agent.coreui.primitives.AppTextStyle
+import com.harness.agent.coreui.tokens.LocalHarnessColors
 
 @Composable
 fun ChatLandingHero(
@@ -24,23 +27,32 @@ fun ChatLandingHero(
     showDemoEntry: Boolean = false,
     onOpenDemo: () -> Unit = {},
 ) {
+    val colors = LocalHarnessColors.current
     Column(
         modifier =
             modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp),
+                .padding(horizontal = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Image(
             painter = painterResource(id = R.drawable.brand_icon_app),
             contentDescription = null,
-            modifier = Modifier.size(96.dp),
+            modifier = Modifier.size(76.dp),
             contentScale = ContentScale.Fit,
         )
-        AppText(
+        androidx.compose.material3.Text(
             text = welcomeText,
-            style = AppTextStyle.Body,
-            modifier = Modifier.padding(top = 16.dp),
+            color = colors.primary,
+            fontSize = 17.sp,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.padding(top = 14.dp),
+        )
+        androidx.compose.material3.Text(
+            text = "输入你的目标，或上传图片与文件开始",
+            color = colors.muted,
+            fontSize = 13.sp,
+            modifier = Modifier.padding(top = 6.dp),
         )
         if (showDemoEntry) {
             AppText(

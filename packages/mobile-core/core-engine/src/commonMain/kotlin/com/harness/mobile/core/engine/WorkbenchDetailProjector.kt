@@ -35,12 +35,7 @@ object WorkbenchDetailProjector {
                 exec.copy(linkedSourceIndexes = linkedIndexes[index])
             }
         val count = executions.size + if (sources.isNotEmpty()) 1 else 0
-        val initialView =
-            when {
-                sources.isNotEmpty() && executions.isEmpty() -> "sources"
-                reportMarkdown != null -> "report"
-                else -> "activity"
-            }
+        val initialView = "activity"
         val sourcesRetrievalOnly =
             sources.isNotEmpty() &&
                 executions.isNotEmpty() &&
@@ -49,9 +44,9 @@ object WorkbenchDetailProjector {
         return MobileWorkbenchSnapshot(
             runId = detail.runId,
             initialView = initialView,
-            initialSheetIndex = if (sources.isNotEmpty()) 2 else 2,
+            initialSheetIndex = 2,
             workbenchCount = count.coerceAtLeast(if (sources.isNotEmpty() || executions.isNotEmpty()) 1 else 0),
-            hasDeliverables = executions.isNotEmpty() || sources.isNotEmpty() || reportMarkdown != null,
+            hasDeliverables = false,
             activityEmphasis = if (sources.isNotEmpty()) "sources" else "default",
             activityTimeline = timeline,
             toolExecutions = toolExecutions,
@@ -106,6 +101,11 @@ object WorkbenchDetailProjector {
 
     private fun parseSource(element: JsonElement): MobileWorkbenchSource? {
         val obj = element as? JsonObject ?: return null
+        val toolCallIds =
+            obj["toolCallIds"]
+                ?.jsonArray
+                ?.mapNotNull { it.jsonPrimitive.contentOrNull?.takeIf { id -> id.isNotBlank() } }
+                .orEmpty()
         val finalUrl = obj.string("finalUrl")
         return if (finalUrl != null) {
             val passages = obj["passages"]?.jsonArray
@@ -118,12 +118,14 @@ object WorkbenchDetailProjector {
                         ?: "已读取网页，但没有匹配当前问题的原文片段。",
                 passageHeading = firstPassage?.string("heading"),
                 passageBody = firstPassage?.string("text"),
+                toolCallIds = toolCallIds,
             )
         } else {
             MobileWorkbenchSource(
                 title = obj.string("title") ?: obj.string("url") ?: "来源",
                 url = obj.string("url") ?: "",
                 snippet = obj.string("snippet") ?: "",
+                toolCallIds = toolCallIds,
             )
         }
     }
@@ -161,14 +163,21 @@ object WorkbenchDetailProjector {
         return null
     }
 
-    private fun linkSourcesToTools(
+    internal fun linkSourcesToTools(
         executions: List<MobileWorkbenchToolExecution>,
         sources: List<MobileWorkbenchSource>,
     ): List<List<Int>> {
         if (sources.isEmpty()) return executions.map { emptyList() }
+        val anyScoped = sources.any { it.toolCallIds.isNotEmpty() }
         return executions.map { exec ->
-            when (exec.toolName) {
-                "web_search", "web_fetch" -> sources.indices.toList()
+            val scoped =
+                sources.indices.filter { idx ->
+                    sources[idx].toolCallIds.contains(exec.id)
+                }
+            when {
+                exec.toolName == "web_fetch" -> scoped
+                scoped.isNotEmpty() -> scoped
+                exec.toolName == "web_search" && !anyScoped -> sources.indices.toList()
                 else -> emptyList()
             }
         }

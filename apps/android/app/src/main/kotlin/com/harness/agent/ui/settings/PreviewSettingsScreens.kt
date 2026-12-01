@@ -678,6 +678,7 @@ private fun memoryEntryPreviewLine(entry: MemoryEntryUiModel): String =
 internal fun SettingsTopBar(
     title: String,
     onBack: () -> Unit,
+    trailing: (@Composable () -> Unit)? = null,
 ) {
     val colors = LocalHarnessColors.current
     Row(
@@ -712,9 +713,15 @@ internal fun SettingsTopBar(
             text = title,
             color = colors.secondary,
             fontSize = 17.sp,
+            maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
-        Spacer(modifier = Modifier.size(40.dp))
+        if (trailing != null) {
+            trailing()
+        } else {
+            Spacer(modifier = Modifier.size(40.dp))
+        }
     }
 }
 

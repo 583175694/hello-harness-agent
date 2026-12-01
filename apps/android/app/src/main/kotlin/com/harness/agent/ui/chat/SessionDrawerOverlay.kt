@@ -12,6 +12,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -66,6 +67,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -150,14 +152,20 @@ fun SessionDrawerOverlay(
                 (-panelWidthPx * (1f - panelProgress)).roundToInt()
             }
 
+        val scrimInteraction = remember { MutableInteractionSource() }
         Box(
             modifier =
                 Modifier
                     .fillMaxSize()
                     .background(Color.Black.copy(alpha = HarnessLayout.overlayScrimAlpha * scrimAlpha))
-                    .clickable(onClick = onClose),
+                    .clickable(
+                        interactionSource = scrimInteraction,
+                        indication = null,
+                        onClick = onClose,
+                    ),
         )
 
+        val swipeThresholdPx = with(density) { 56.dp.toPx() }
         Surface(
             modifier =
                 Modifier
@@ -169,12 +177,24 @@ fun SessionDrawerOverlay(
                             alpha = panelProgress
                         }
                     }
+                    .pointerInput(visible) {
+                        var dragTotalX = 0f
+                        detectHorizontalDragGestures(
+                            onDragStart = { dragTotalX = 0f },
+                            onHorizontalDrag = { _, dragAmount -> dragTotalX += dragAmount },
+                            onDragEnd = {
+                                if (dragTotalX < -swipeThresholdPx) {
+                                    onClose()
+                                }
+                            },
+                        )
+                    }
                     .border(
                         width = 1.dp,
                         color = LocalHarnessColors.current.composerBorder,
                     ),
             color = LocalHarnessColors.current.drawer,
-            shadowElevation = 8.dp,
+            shadowElevation = 0.dp,
         ) {
             DrawerPanelContent(
                 sessions = sessions,

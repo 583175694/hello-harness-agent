@@ -1,14 +1,12 @@
 package com.harness.mobile.core.api
 
 /**
- * 与 Web `WorkbenchShell` 可见 Tab 规则对齐（不含 Context）。
- * 顺序：activity → sources → report → artifact。
+ * 与 Web `WorkbenchShell` 可见 Tab 规则对齐（不含 Context）：
+ * 仅保留 实时跟随（activity）与 文件（artifact）。
  */
 object WorkbenchTabResolver {
     fun visibleTabs(snapshot: MobileWorkbenchSnapshot): List<String> {
         val tabs = mutableListOf("activity")
-        if (snapshot.sources.isNotEmpty()) tabs += "sources"
-        if (!snapshot.reportMarkdown.isNullOrBlank()) tabs += "report"
         if (hasArtifactTab(snapshot)) tabs += "artifact"
         return tabs
     }

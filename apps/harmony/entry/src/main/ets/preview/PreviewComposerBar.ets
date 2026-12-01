@@ -159,10 +159,6 @@ export struct PreviewComposerBar {
       })
       Stack({ alignContent: Alignment.Bottom }) {
         Column({ space: 8 }) {
-        if (this.composer.followUps.length > 0) {
-          this.followUpQueueBlock()
-          Divider().strokeWidth(1).color(HarnessColors.composerBorderColor(this.useDark))
-        }
         if (this.composer.selectedSkills.length > 0) {
           Flex({ wrap: FlexWrap.Wrap }) {
             ForEach(this.composer.selectedSkills, (skill: string) => {
@@ -287,7 +283,7 @@ export struct PreviewComposerBar {
         .onClick(() => this.onModelClick())
       }
       Stack({ alignContent: Alignment.Center }) {
-        if (this.runningState() && this.draft.trim().length === 0) {
+        if (this.runningState()) {
           Row()
             .width(12)
             .height(12)
@@ -316,12 +312,9 @@ export struct PreviewComposerBar {
           this.sendPressed = false;
         }
       })
-      .accessibilityText(
-        this.runningState() && this.draft.trim().length === 0 ?
-          '停止当前任务' : (this.runningState() ? '发送补充' : '发送任务'),
-      )
+      .accessibilityText(this.runningState() ? '停止当前任务' : '发送任务')
       .onClick(() => {
-        if (this.runningState() && this.draft.trim().length === 0) {
+        if (this.runningState()) {
           this.onPreviewAction({ kind: 'stopRun' });
         } else if (this.sendEnabled()) {
           const text = this.draft;
@@ -470,7 +463,7 @@ export struct PreviewComposerBar {
   }
 
   sendEnabled(): boolean {
-    return this.inputEnabled() && this.draft.trim().length > 0;
+    return this.inputEnabled() && !this.runningState() && this.draft.trim().length > 0;
   }
 
   runningState(): boolean {
@@ -478,7 +471,7 @@ export struct PreviewComposerBar {
   }
 
   sendPressEnabled(): boolean {
-    return this.inputEnabled() && (this.draft.trim().length > 0 || this.runningState());
+    return this.inputEnabled() && (this.runningState() || this.sendEnabled());
   }
 
   inputEnabled(): boolean {

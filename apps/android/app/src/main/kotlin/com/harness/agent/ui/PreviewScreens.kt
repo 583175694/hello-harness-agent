@@ -1,16 +1,23 @@
 package com.harness.agent.ui
 
 import com.harness.agent.BuildConfig
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
@@ -20,10 +27,16 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -36,6 +49,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
@@ -55,6 +69,7 @@ import com.harness.agent.preview.PreviewAppPreferences
 import com.harness.agent.coreui.feedback.LocalAppToast
 import com.harness.agent.preview.PreviewSessionViewModel
 import com.harness.agent.ui.chat.ConversationScrollOnEnterAndUserSendEffect
+import com.harness.agent.ui.chat.isScrolledAwayFromBottom
 import com.harness.agent.ui.chat.rememberConversationListState
 import com.harness.agent.ui.chat.LoadOlderMessagesBanner
 import com.harness.agent.ui.chat.ServiceBanner
@@ -140,24 +155,57 @@ fun PreviewChatShellScreen(
     onOpenArtifactReader: (ReaderTarget) -> Unit,
 ) {
     val context = LocalContext.current
+    val state by viewModel.sessionState.collectAsState()
+    val toast = LocalAppToast.current
     val imagePicker =
-        rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-            uri?.let { viewModel.uploadComposerAttachment(context.contentResolver, it) }
+        rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
+            if (uris.isEmpty()) return@rememberLauncherForActivityResult
+            val currentImages = state.composer.attachmentItems.count { it.mediaType.startsWith("image/") }
+            val remaining = (MAX_IMAGE_ATTACHMENTS - currentImages).coerceAtLeast(0)
+            if (remaining == 0) {
+                toast.show("最多上传 $MAX_IMAGE_ATTACHMENTS 张图片")
+                return@rememberLauncherForActivityResult
+            }
+            val selected =
+                if (uris.size > remaining) {
+                    toast.show("最多上传 $MAX_IMAGE_ATTACHMENTS 张图片，已选择前 $remaining 张")
+                    uris.take(remaining)
+                } else {
+                    uris
+                }
+            viewModel.uploadComposerAttachments(context.contentResolver, selected) { msg ->
+                toast.show(msg)
+            }
         }
     val documentPicker =
-        rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-            uri?.let { viewModel.uploadComposerAttachment(context.contentResolver, it) }
+        rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+            if (uris.isEmpty()) return@rememberLauncherForActivityResult
+            val currentFiles = state.composer.attachmentItems.count { !it.mediaType.startsWith("image/") }
+            val remaining = (MAX_FILE_ATTACHMENTS - currentFiles).coerceAtLeast(0)
+            if (remaining == 0) {
+                toast.show("最多上传 $MAX_FILE_ATTACHMENTS 个文件")
+                return@rememberLauncherForActivityResult
+            }
+            val selected =
+                if (uris.size > remaining) {
+                    toast.show("最多上传 $MAX_FILE_ATTACHMENTS 个文件，已选择前 $remaining 个")
+                    uris.take(remaining)
+                } else {
+                    uris
+                }
+            viewModel.uploadComposerAttachments(context.contentResolver, selected) { msg ->
+                toast.show(msg)
+            }
         }
     val modelCatalog by viewModel.composerModelCatalog.collectAsState()
     val skillPickerNames by viewModel.skillPickerNames.collectAsState()
-    val state by viewModel.sessionState.collectAsState()
+    val skillPickerItems by viewModel.skillPickerItems.collectAsState()
     val drawerOpen by viewModel.drawerOpen.collectAsState()
     val drawerSessions by viewModel.drawerSessions.collectAsState()
     val drawerRefreshing by viewModel.drawerRefreshing.collectAsState()
     val menuTarget by viewModel.sessionMenuTarget.collectAsState()
     val selectedSessionId by viewModel.selectedSessionId.collectAsState()
     val inDraftMode = selectedSessionId?.startsWith("draft-") == true
-    val toast = LocalAppToast.current
     val scope = rememberCoroutineScope()
     var workbenchOpen by remember { mutableStateOf(false) }
     var focusedToolStepId by remember { mutableStateOf<String?>(null) }
@@ -307,16 +355,35 @@ fun PreviewChatShellScreen(
             }
         },
         useCoreAttachments = viewModel.coreEngineActive,
-        onPickImageAttachment = { imagePicker.launch("image/*") },
-        onPickDocumentAttachment = { documentPicker.launch(arrayOf("*/*")) },
+        onPickImageAttachment = {
+            val currentImages = state.composer.attachmentItems.count { it.mediaType.startsWith("image/") }
+            if (currentImages >= MAX_IMAGE_ATTACHMENTS) {
+                toast.show("最多上传 $MAX_IMAGE_ATTACHMENTS 张图片")
+            } else {
+                imagePicker.launch("image/*")
+            }
+        },
+        onPickDocumentAttachment = {
+            val currentFiles = state.composer.attachmentItems.count { !it.mediaType.startsWith("image/") }
+            if (currentFiles >= MAX_FILE_ATTACHMENTS) {
+                toast.show("最多上传 $MAX_FILE_ATTACHMENTS 个文件")
+            } else {
+                documentPicker.launch(arrayOf("*/*"))
+            }
+        },
         modelCatalog = modelCatalog,
         skillPickerNames = skillPickerNames,
+        skillPickerItems = skillPickerItems,
         onSkillSheetOpen = viewModel::onComposerSkillSheetOpen,
+        onWorkbenchFollowModeChange = viewModel::setWorkbenchFollowMode,
         coreEngineWorkbench = viewModel.coreEngineActive,
     )
 }
 
 /** Gate A 整屏快照：固定初始态（Drawer 关闭；Workbench 可选，无 Replay 进度）。 */
+private const val MAX_IMAGE_ATTACHMENTS = 9
+private const val MAX_FILE_ATTACHMENTS = 4
+
 @Composable
 fun PreviewChatShellSnapshot(
     state: com.harness.agent.model.ActiveSessionState,
@@ -398,12 +465,19 @@ private fun PreviewChatShellLayout(
     modelCatalog: List<com.harness.agent.model.ComposerModelOption> =
         com.harness.agent.model.PREVIEW_COMPOSER_MODELS,
     skillPickerNames: List<String> = emptyList(),
+    skillPickerItems: List<com.harness.agent.model.ComposerSkillOption> = emptyList(),
     onSkillSheetOpen: () -> Unit = {},
+    onWorkbenchFollowModeChange: (String) -> Unit = {},
     coreEngineWorkbench: Boolean = false,
 ) {
     val colors = LocalHarnessColors.current
     val dismissKeyboard = rememberDismissKeyboard()
+    val layoutScope = rememberCoroutineScope()
     val isLanding = state.conversation.isEmpty()
+
+    androidx.activity.compose.BackHandler(enabled = drawerOpen) {
+        onCloseDrawer()
+    }
     var serviceBannerDismissed by rememberSaveable(state.scenarioId) { mutableStateOf(false) }
     var composerChromeHeightPx by remember { mutableIntStateOf(0) }
     val density = LocalDensity.current
@@ -416,8 +490,18 @@ private fun PreviewChatShellLayout(
         hasLoadOlderHeader = state.canLoadOlderMessages,
     )
 
+    LaunchedEffect(state.scenarioId) {
+        dismissKeyboard()
+    }
+
     LaunchedEffect(drawerOpen, workbenchOpen) {
         if (drawerOpen || workbenchOpen) {
+            dismissKeyboard()
+        }
+    }
+
+    LaunchedEffect(conversationListState.isScrollInProgress) {
+        if (conversationListState.isScrollInProgress) {
             dismissKeyboard()
         }
     }
@@ -454,7 +538,18 @@ private fun PreviewChatShellLayout(
                     onWorkbenchOpenChange(true)
                 },
             )
-            Box(Modifier.weight(1f).fillMaxWidth()) {
+            val contentTapInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+            Box(
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .clickable(
+                        interactionSource = contentTapInteraction,
+                        indication = null,
+                    ) {
+                        dismissKeyboard()
+                    },
+            ) {
                 Column(Modifier.fillMaxSize()) {
                     if (!serviceBannerDismissed && state.chrome.serviceState != "ready") {
                         ServiceBanner(
@@ -483,10 +578,8 @@ private fun PreviewChatShellLayout(
                                 Box(Modifier.fillMaxSize()) {
                                 LazyColumn(
                                     state = conversationListState,
-                                    modifier =
-                                        Modifier
-                                            .fillMaxSize()
-                                            .padding(start = 12.dp, end = 12.dp, top = 4.dp),
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 14.dp, bottom = 10.dp),
                                     verticalArrangement = Arrangement.spacedBy(HarnessLayout.chatListTurnSpacing),
                                 ) {
                                     if (state.canLoadOlderMessages) {
@@ -506,6 +599,9 @@ private fun PreviewChatShellLayout(
                                             previewReduceMotion = previewReduceMotion,
                                             onOpenWorkbenchStep = onOpenWorkbenchFromProcess,
                                             onOpenArtifact = { artifact -> onOpenArtifactReader(artifact.toReaderTarget()) },
+                                            onOpenUserAttachment = { attachment ->
+                                                onOpenArtifactReader(attachment.toReaderTarget())
+                                            },
                                         )
                                     }
                                     item(key = "conversation-tail-spacer") {
@@ -516,20 +612,73 @@ private fun PreviewChatShellLayout(
                                     Modifier
                                         .align(Alignment.TopCenter)
                                         .fillMaxWidth()
-                                        .height(18.dp)
+                                        .height(44.dp)
                                         .background(
-                                            Brush.verticalGradient(listOf(colors.canvas, Color.Transparent)),
+                                            Brush.verticalGradient(
+                                                0.0f to colors.canvas,
+                                                0.25f to colors.canvas.copy(alpha = 0.92f),
+                                                0.55f to colors.canvas.copy(alpha = 0.56f),
+                                                0.82f to colors.canvas.copy(alpha = 0.18f),
+                                                1.0f to colors.canvas.copy(alpha = 0f),
+                                            ),
                                         ),
                                 )
                                 Box(
                                     Modifier
                                         .align(Alignment.BottomCenter)
                                         .fillMaxWidth()
-                                        .height(18.dp)
+                                        .height(44.dp)
                                         .background(
-                                            Brush.verticalGradient(listOf(Color.Transparent, colors.canvas)),
+                                            Brush.verticalGradient(
+                                                0.0f to colors.canvas.copy(alpha = 0f),
+                                                0.18f to colors.canvas.copy(alpha = 0.18f),
+                                                0.45f to colors.canvas.copy(alpha = 0.56f),
+                                                0.75f to colors.canvas.copy(alpha = 0.92f),
+                                                1.0f to colors.canvas,
+                                            ),
                                         ),
                                 )
+                                val showScrollToBottom by remember(conversationListState) {
+                                    derivedStateOf { conversationListState.isScrolledAwayFromBottom() }
+                                }
+                                androidx.compose.animation.AnimatedVisibility(
+                                    visible = showScrollToBottom,
+                                    enter = fadeIn(),
+                                    exit = fadeOut(),
+                                    modifier =
+                                        Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .padding(end = 14.dp, bottom = 14.dp),
+                                ) {
+                                    val scrollBtnInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+                                    Box(
+                                        modifier =
+                                            Modifier
+                                                .size(36.dp)
+                                                .clip(CircleShape)
+                                                .background(colors.surface, CircleShape)
+                                                .border(1.dp, colors.composerBorder, CircleShape)
+                                                .clickable(
+                                                    interactionSource = scrollBtnInteraction,
+                                                    indication = null,
+                                                ) {
+                                                    layoutScope.launch {
+                                                        val target =
+                                                            (conversationListState.layoutInfo.totalItemsCount - 1)
+                                                                .coerceAtLeast(0)
+                                                        conversationListState.animateScrollToItem(target)
+                                                    }
+                                                },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.ArrowDownward,
+                                            contentDescription = "回到底部",
+                                            modifier = Modifier.size(18.dp),
+                                            tint = colors.secondary,
+                                        )
+                                    }
+                                }
                                 }
                         }
                     }
@@ -547,6 +696,7 @@ private fun PreviewChatShellLayout(
                 onPickDocumentAttachment = onPickDocumentAttachment,
                 modelCatalog = modelCatalog,
                 skillPickerNames = skillPickerNames,
+                skillPickerItems = skillPickerItems,
                 onSkillSheetOpen = onSkillSheetOpen,
                 onClearComposerRevisionSeed = onClearComposerRevisionSeed,
                 draftPersistenceKey = state.scenarioId,
@@ -588,6 +738,9 @@ private fun PreviewChatShellLayout(
         WorkbenchSheetOverlay(
             visible = workbenchOpen,
             state = state.workbench,
+            followMode = state.uiHints.followMode,
+            isRunActive = state.composer.submitting || state.workbench.toolExecutions.any { it.status == "running" },
+            onFollowModeChange = onWorkbenchFollowModeChange,
             previewReduceMotion = previewReduceMotion,
             onDismiss = { onWorkbenchOpenChange(false) },
             onOpenReportReader = {

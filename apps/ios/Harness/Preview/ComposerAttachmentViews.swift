@@ -2,20 +2,31 @@ import SwiftUI
 
 struct ComposerSkillChipsView: View {
     let skills: [String]
+    var onRemove: ((String) -> Void)? = nil
 
     var body: some View {
         if skills.isEmpty { EmptyView() } else {
-            FlowLayout(spacing: 6) {
-                ForEach(skills, id: \.self) { name in
-                    HStack(spacing: 4) {
-                        Text("▣").font(.caption).foregroundStyle(HarnessColors.link)
-                        Text(name).font(.caption).foregroundStyle(HarnessColors.link)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(skills, id: \.self) { name in
+                        HStack(spacing: 4) {
+                            Text("#").font(.caption.weight(.semibold)).foregroundStyle(HarnessColors.link)
+                            Text(name).font(.caption).foregroundStyle(HarnessColors.link).lineLimit(1)
+                            if let onRemove {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(HarnessColors.muted)
+                            }
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(HarnessColors.subtle)
+                        .clipShape(Capsule())
+                        .overlay(Capsule().stroke(HarnessColors.composerBorder, lineWidth: 1))
+                        .onTapGesture {
+                            onRemove?(name)
+                        }
                     }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(HarnessColors.subtle)
-                    .clipShape(Capsule())
-                    .overlay(Capsule().stroke(HarnessColors.composerBorder, lineWidth: 1))
                 }
             }
         }
@@ -47,13 +58,15 @@ struct ComposerAttachmentStripView: View {
                                 Button {
                                     onRemove(item.id)
                                 } label: {
-                                    Image(systemName: "xmark.circle.fill")
-                                        .font(.system(size: 16))
-                                        .foregroundStyle(HarnessColors.muted)
-                                        .background(Circle().fill(HarnessColors.surface))
+                                    Image(systemName: "xmark")
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .foregroundStyle(HarnessColors.secondary)
+                                        .frame(width: 18, height: 18)
+                                        .background(Circle().fill(HarnessColors.surface.opacity(0.92)))
+                                        .overlay(Circle().stroke(HarnessColors.composerBorder, lineWidth: 0.75))
                                 }
                                 .buttonStyle(.plain)
-                                .padding(2)
+                                .padding(3)
                                 .accessibilityLabel("移除附件")
                             }
                         }
@@ -101,9 +114,11 @@ private struct ComposerAttachmentCardView: View {
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(HarnessColors.primary)
                     .lineLimit(1)
-                    .frame(maxWidth: fileMaxWidth - 72, alignment: .leading)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: fileMaxWidth - 88, alignment: .leading)
             }
-            .padding(.horizontal, 8)
+            .padding(.leading, 8)
+            .padding(.trailing, 26)
             .frame(height: stripHeight)
             .frame(maxWidth: fileMaxWidth)
             .background(HarnessColors.subtle)

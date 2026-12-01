@@ -67,7 +67,8 @@ fun ChatTopBarCircleChrome(
                 ),
         shape = CircleShape,
         color = colors.surface,
-        shadowElevation = HarnessLayout.chatTopBarChromeShadowElevation,
+        border = androidx.compose.foundation.BorderStroke(0.5.dp, colors.composerBorder),
+        shadowElevation = 0.dp,
         tonalElevation = 0.dp,
     ) {
         Box(contentAlignment = Alignment.Center) {
@@ -86,7 +87,8 @@ fun ChatTopBarActionCapsule(
         modifier = modifier,
         shape = RoundedCornerShape(percent = 50),
         color = colors.surface,
-        shadowElevation = HarnessLayout.chatTopBarChromeShadowElevation,
+        border = androidx.compose.foundation.BorderStroke(0.5.dp, colors.composerBorder),
+        shadowElevation = 0.dp,
         tonalElevation = 0.dp,
     ) {
         Row(

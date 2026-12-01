@@ -57,4 +57,5 @@ data class MobileWorkbenchSource(
     val snippet: String,
     val passageHeading: String? = null,
     val passageBody: String? = null,
+    val toolCallIds: List<String> = emptyList(),
 )

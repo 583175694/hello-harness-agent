@@ -58,6 +58,8 @@ targets:
       path: Harness/Info.plist
       properties:
         UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
         CFBundleShortVersionString: "0.1.0"
         CFBundleVersion: "1"
   HarnessTests:

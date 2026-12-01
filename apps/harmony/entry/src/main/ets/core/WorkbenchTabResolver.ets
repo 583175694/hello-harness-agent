@@ -4,12 +4,6 @@ import { WorkbenchPreviewState } from '../preview/PreviewModels';
 export class WorkbenchTabResolver {
   static visibleTabs(state: WorkbenchPreviewState): string[] {
     const tabs: string[] = ['activity'];
-    if (state.sources.length > 0) {
-      tabs.push('sources');
-    }
-    if ((state.reportMarkdown ?? '').trim().length > 0) {
-      tabs.push('report');
-    }
     if (WorkbenchTabResolver.hasArtifactTab(state)) {
       tabs.push('artifact');
     }

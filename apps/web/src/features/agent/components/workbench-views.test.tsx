@@ -805,4 +805,69 @@ describe('Workbench context view', () => {
     expect(screen.getByText('FETCH_JS_RENDER_REQUIRED')).toBeInTheDocument();
     expect(screen.getByText('网页需要执行 JavaScript 后才能读取正文。')).toBeInTheDocument();
   });
+
+  it('supports ArrowLeft, ArrowRight, Home, and End keyboard navigation across workbench tabs', () => {
+    const onViewChange = vi.fn();
+    renderWorkbench(
+      <WorkbenchShell
+        state={{
+          runId: 'run-1',
+          title: '工作台',
+          subtitle: '',
+          activeView: 'tool_results',
+          activityStatus: 'completed',
+          followMode: 'auto',
+          executions: [],
+          sources: [],
+          artifacts: [
+            {
+              artifactId: 'art-1',
+              fileId: 'file-1',
+              fileName: '报告.md',
+              mediaType: 'text/markdown',
+              fileKind: 'markdown',
+              size: 120,
+              status: 'ready',
+              createdAt: '2026-09-10T00:00:00.000Z',
+            },
+          ],
+          open: true,
+        }}
+        onClose={() => undefined}
+        onViewChange={onViewChange}
+        onExecutionSelect={() => undefined}
+      />,
+    );
+
+    const liveTab = screen.getByRole('tab', {
+      name: AGENT_UI_COPY.workbenchTabLabels.toolResults,
+    });
+    const deliverablesTab = screen.getByRole('tab', {
+      name: AGENT_UI_COPY.workbenchTabLabels.deliverables,
+    });
+    const contextTab = screen.getByRole('tab', {
+      name: AGENT_UI_COPY.workbenchTabLabels.context,
+    });
+
+    liveTab.focus();
+    fireEvent.keyDown(liveTab, { key: 'ArrowRight' });
+    expect(onViewChange).toHaveBeenCalledWith('deliverables');
+    expect(deliverablesTab).toHaveFocus();
+
+    fireEvent.keyDown(deliverablesTab, { key: 'End' });
+    expect(onViewChange).toHaveBeenCalledWith('context');
+    expect(contextTab).toHaveFocus();
+
+    fireEvent.keyDown(contextTab, { key: 'ArrowRight' });
+    expect(onViewChange).toHaveBeenCalledWith('tool_results');
+    expect(liveTab).toHaveFocus();
+
+    fireEvent.keyDown(liveTab, { key: 'ArrowLeft' });
+    expect(onViewChange).toHaveBeenCalledWith('context');
+    expect(contextTab).toHaveFocus();
+
+    fireEvent.keyDown(contextTab, { key: 'Home' });
+    expect(onViewChange).toHaveBeenCalledWith('tool_results');
+    expect(liveTab).toHaveFocus();
+  });
 });

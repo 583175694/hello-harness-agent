@@ -1,7 +1,13 @@
 package com.harness.agent.ui.workbench
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -12,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -19,15 +26,20 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import com.harness.agent.coreui.primitives.WorkbenchStepSlider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.harness.agent.coreui.primitives.AppText
@@ -44,8 +56,13 @@ import kotlin.math.roundToInt
 internal fun WorkbenchActivityFollowPane(
     state: WorkbenchState,
     modifier: Modifier = Modifier,
+    followMode: String = "auto",
+    isRunActive: Boolean = false,
+    onFollowModeChange: (String) -> Unit = {},
+    onOpenPassage: (WorkbenchSourceCard) -> Unit = {},
     initialStepId: String? = null,
 ) {
+    val colors = LocalHarnessColors.current
     val executions = state.toolExecutions
     if (executions.isEmpty()) {
         WorkbenchTabEmptyState(
@@ -59,13 +76,26 @@ internal fun WorkbenchActivityFollowPane(
         initialStepId?.let { id -> executions.indexOfFirst { it.id == id }.takeIf { it >= 0 } }
             ?: (executions.indexOfLast { it.status == "running" }.takeIf { it >= 0 }
                 ?: executions.lastIndex)
-    val executionKey = executions.joinToString(separator = ",") { it.id }
-    var stepIndex by rememberSaveable(executionKey, initialStepId) {
+    var stepIndex by rememberSaveable(state.runId) {
         mutableIntStateOf(initialIndex.coerceIn(0, executions.lastIndex))
+    }
+    LaunchedEffect(initialStepId, executions.size) {
+        if (!initialStepId.isNullOrBlank()) {
+            val targetIdx = executions.indexOfFirst { it.id == initialStepId }
+            if (targetIdx >= 0) {
+                stepIndex = targetIdx
+                return@LaunchedEffect
+            }
+        }
+        if (followMode == "auto") {
+            stepIndex = executions.lastIndex
+        }
     }
     stepIndex = stepIndex.coerceIn(0, executions.lastIndex)
     val selected = executions[stepIndex]
     val relatedSources = relatedSources(state.sources, selected)
+    val behindLatest = stepIndex < executions.lastIndex
+    val showResumeAutoFollow = followMode == "pinned" && (behindLatest || isRunActive)
 
     val scrollState = rememberScrollState()
     Column(modifier = modifier.fillMaxSize()) {
@@ -83,14 +113,56 @@ internal fun WorkbenchActivityFollowPane(
                         .verticalScroll(scrollState)
                         .padding(horizontal = 16.dp, vertical = 8.dp),
             ) {
-                ToolExecutionDetail(tool = selected, sources = relatedSources)
+                ToolExecutionDetail(
+                    tool = selected,
+                    sources = relatedSources,
+                    onOpenPassage = onOpenPassage,
+                )
+            }
+            androidx.compose.animation.AnimatedVisibility(
+                visible = showResumeAutoFollow,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier =
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 10.dp),
+            ) {
+                val resumeInteraction = androidx.compose.runtime.remember { MutableInteractionSource() }
+                Box(
+                    modifier =
+                        Modifier
+                            .clip(CircleShape)
+                            .background(colors.surface, CircleShape)
+                            .border(1.dp, colors.composerBorder, CircleShape)
+                            .clickable(
+                                interactionSource = resumeInteraction,
+                                indication = null,
+                            ) {
+                                stepIndex = executions.lastIndex
+                                onFollowModeChange("auto")
+                            },
+                ) {
+                    Text(
+                        text = "回到最新",
+                        color = colors.primary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                    )
+                }
             }
         }
-        HorizontalDivider(color = LocalHarnessColors.current.composerBorder)
+        HorizontalDivider(color = colors.composerBorder)
         WorkbenchStepFooter(
             stepIndex = stepIndex,
             stepCount = executions.size,
-            onStepIndexChange = { stepIndex = it.coerceIn(0, executions.lastIndex) },
+            onStepIndexChange = { nextIdx ->
+                stepIndex = nextIdx.coerceIn(0, executions.lastIndex)
+                if (followMode != "pinned") {
+                    onFollowModeChange("pinned")
+                }
+            },
         )
     }
 }
@@ -113,17 +185,45 @@ private fun relatedSources(
 private fun ToolExecutionDetail(
     tool: WorkbenchToolExecution,
     sources: List<WorkbenchSourceCard>,
+    onOpenPassage: (WorkbenchSourceCard) -> Unit = {},
 ) {
     val colors = LocalHarnessColors.current
+    val statusText =
+        when (tool.status) {
+            "running" -> "执行中"
+            "completed" -> "已完成"
+            "failed" -> "失败"
+            "cancelled" -> "已取消"
+            else -> tool.status
+        }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            AppText(text = tool.title.ifBlank { tool.toolName }, style = AppTextStyle.Title)
-            tool.elapsed?.let {
-                AppText(text = it, style = AppTextStyle.Caption)
+            AppText(
+                text = tool.title.ifBlank { tool.toolName },
+                style = AppTextStyle.Title,
+                modifier = Modifier.weight(1f),
+            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                tool.elapsed?.let {
+                    AppText(text = it, style = AppTextStyle.Caption)
+                }
+                Text(
+                    text = statusText,
+                    color = colors.secondary,
+                    fontSize = 11.sp,
+                    modifier =
+                        Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(colors.subtle)
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                )
             }
         }
         AppText(text = tool.toolName, style = AppTextStyle.Muted)
@@ -173,18 +273,35 @@ private fun ToolExecutionDetail(
         if (sources.isNotEmpty()) {
             AppText(text = "关联来源", style = AppTextStyle.Caption)
             sources.forEach { card ->
+                val hasPassage = !card.passageBody.isNullOrBlank()
+                val cardShape = RoundedCornerShape(HarnessLayout.panelRadius)
                 Column(
                     modifier =
                         Modifier
                             .fillMaxWidth()
                             .padding(bottom = 8.dp)
-                            .border(1.dp, colors.composerBorder, RoundedCornerShape(HarnessLayout.panelRadius))
+                            .clip(cardShape)
+                            .border(1.dp, colors.composerBorder, cardShape)
+                            .then(
+                                if (hasPassage) {
+                                    Modifier.clickable { onOpenPassage(card) }
+                                } else {
+                                    Modifier
+                                },
+                            )
                             .padding(12.dp),
                 ) {
                     AppText(text = card.title, style = AppTextStyle.Body)
                     AppText(text = card.url, style = AppTextStyle.Link)
                     if (card.snippet.isNotBlank()) {
                         AppText(text = card.snippet, style = AppTextStyle.Muted, modifier = Modifier.padding(top = 4.dp))
+                    }
+                    if (hasPassage) {
+                        AppText(
+                            text = "查看摘录",
+                            style = AppTextStyle.Link,
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
                     }
                 }
             }

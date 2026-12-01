@@ -12,21 +12,35 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ThumbDownOffAlt
+import androidx.compose.material.icons.rounded.ThumbUpOffAlt
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.harness.agent.coreui.feedback.LocalAppToast
 import com.harness.agent.media.HarnessAuthedAsyncImage
 import com.harness.agent.coreui.markdown.ChatMarkdown
 import com.harness.agent.coreui.markdown.StreamingChatMarkdown
@@ -45,6 +59,7 @@ fun ConversationTurnRow(
     modifier: Modifier = Modifier,
     onOpenWorkbenchStep: ((toolCallId: String) -> Unit)? = null,
     onOpenArtifact: ((ArtifactItem) -> Unit)? = null,
+    onOpenUserAttachment: ((UserAttachmentItem) -> Unit)? = null,
     previewReduceMotion: Boolean = false,
 ) {
     when (item) {
@@ -52,6 +67,7 @@ fun ConversationTurnRow(
             UserMessageBubble(
                 text = item.content,
                 attachments = item.attachments,
+                onOpenAttachment = onOpenUserAttachment,
                 modifier = modifier,
             )
         is ConversationItem.Assistant ->
@@ -69,6 +85,7 @@ fun ConversationTurnRow(
 fun UserMessageBubble(
     text: String,
     attachments: List<UserAttachmentItem> = emptyList(),
+    onOpenAttachment: ((UserAttachmentItem) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalHarnessColors.current
@@ -89,14 +106,19 @@ fun UserMessageBubble(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (attachments.isNotEmpty()) {
-                UserAttachmentStack(attachments = attachments)
+                UserAttachmentStack(
+                    attachments = attachments,
+                    onOpenAttachment = onOpenAttachment,
+                )
             }
             if (text.isNotBlank()) {
+                val bubbleShape = RoundedCornerShape(HarnessLayout.bubbleRadius)
                 Box(
                     modifier =
                         Modifier
                             .wrapContentWidth(Alignment.End)
-                            .background(colors.userBubble, RoundedCornerShape(HarnessLayout.bubbleRadius))
+                            .background(colors.userBubble, bubbleShape)
+                            .border(0.5.dp, colors.composerBorder, bubbleShape)
                             .padding(
                                 horizontal = HarnessLayout.chatBubblePaddingHorizontal,
                                 vertical = HarnessLayout.chatBubblePaddingVertical,
@@ -116,7 +138,10 @@ fun UserMessageBubble(
 }
 
 @Composable
-private fun UserAttachmentStack(attachments: List<UserAttachmentItem>) {
+private fun UserAttachmentStack(
+    attachments: List<UserAttachmentItem>,
+    onOpenAttachment: ((UserAttachmentItem) -> Unit)? = null,
+) {
     val colors = LocalHarnessColors.current
     val images = attachments.filter { it.isImage() && (!it.previewUrl.isNullOrBlank() || it.fileId.isNotBlank()) }
     val files = attachments.filterNot { it.isImage() && (!it.previewUrl.isNullOrBlank() || it.fileId.isNotBlank()) }
@@ -127,13 +152,23 @@ private fun UserAttachmentStack(attachments: List<UserAttachmentItem>) {
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 images.forEach { attachment ->
+                    val canOpen = onOpenAttachment != null && attachment.fileId.isNotBlank()
+                    val cardShape = RoundedCornerShape(12.dp)
                     Box(
                         modifier =
                             Modifier
                                 .height(112.dp)
                                 .width(112.dp)
-                                .background(colors.subtle, RoundedCornerShape(12.dp))
-                                .border(1.dp, colors.composerBorder, RoundedCornerShape(12.dp)),
+                                .clip(cardShape)
+                                .background(colors.subtle, cardShape)
+                                .border(1.dp, colors.composerBorder, cardShape)
+                                .then(
+                                    if (canOpen) {
+                                        Modifier.clickable { onOpenAttachment?.invoke(attachment) }
+                                    } else {
+                                        Modifier
+                                    },
+                                ),
                         contentAlignment = Alignment.Center,
                     ) {
                         if (!attachment.previewUrl.isNullOrBlank() || attachment.fileId.isNotBlank()) {
@@ -145,7 +180,7 @@ private fun UserAttachmentStack(attachments: List<UserAttachmentItem>) {
                                 modifier =
                                     Modifier
                                         .fillMaxSize()
-                                        .clip(RoundedCornerShape(12.dp)),
+                                        .clip(cardShape),
                                 contentScale = ContentScale.Crop,
                             )
                         } else {
@@ -163,19 +198,33 @@ private fun UserAttachmentStack(attachments: List<UserAttachmentItem>) {
             }
         }
         files.forEach { attachment ->
-            UserAttachmentFileChip(fileName = attachment.fileName)
+            UserAttachmentFileChip(
+                fileName = attachment.fileName,
+                onClick =
+                    if (onOpenAttachment != null && attachment.fileId.isNotBlank()) {
+                        { onOpenAttachment(attachment) }
+                    } else {
+                        null
+                    },
+            )
         }
     }
 }
 
 @Composable
-private fun UserAttachmentFileChip(fileName: String) {
+private fun UserAttachmentFileChip(
+    fileName: String,
+    onClick: (() -> Unit)? = null,
+) {
     val colors = LocalHarnessColors.current
+    val chipShape = RoundedCornerShape(HarnessLayout.controlRadius)
     Row(
         modifier =
             Modifier
-                .background(colors.subtle, RoundedCornerShape(HarnessLayout.controlRadius))
-                .border(1.dp, colors.composerBorder, RoundedCornerShape(HarnessLayout.controlRadius))
+                .clip(chipShape)
+                .background(colors.subtle, chipShape)
+                .border(1.dp, colors.composerBorder, chipShape)
+                .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
                 .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -272,7 +321,102 @@ fun AssistantMessageBubble(
         if (item.artifacts.isNotEmpty()) {
             AssistantArtifactCards(item.artifacts, onOpenArtifact)
         }
+        val copyBody = item.assistantBodyMarkdown()
+        if (!runInProgress && copyBody.isNotBlank()) {
+            val clipboard = LocalClipboardManager.current
+            val toast = LocalAppToast.current
+            val colors = LocalHarnessColors.current
+            val copyInteraction = androidx.compose.runtime.remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+            val likeInteraction = androidx.compose.runtime.remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+            val dislikeInteraction = androidx.compose.runtime.remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = RoundedCopyIcon,
+                    contentDescription = "复制回复",
+                    modifier =
+                        Modifier
+                            .clickable(
+                                interactionSource = copyInteraction,
+                                indication = null,
+                            ) {
+                                clipboard.setText(AnnotatedString(copyBody))
+                                toast.show("已复制到剪贴板")
+                            }
+                            .padding(4.dp)
+                            .size(17.dp),
+                    tint = colors.muted,
+                )
+                Icon(
+                    imageVector = Icons.Rounded.ThumbUpOffAlt,
+                    contentDescription = "点赞",
+                    modifier =
+                        Modifier
+                            .clickable(
+                                interactionSource = likeInteraction,
+                                indication = null,
+                            ) {}
+                            .padding(4.dp)
+                            .size(17.dp),
+                    tint = colors.muted,
+                )
+                Icon(
+                    imageVector = Icons.Rounded.ThumbDownOffAlt,
+                    contentDescription = "点踩",
+                    modifier =
+                        Modifier
+                            .clickable(
+                                interactionSource = dislikeInteraction,
+                                indication = null,
+                            ) {}
+                            .padding(4.dp)
+                            .size(17.dp),
+                    tint = colors.muted,
+                )
+            }
+        }
     }
+}
+
+private val RoundedCopyIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "RoundedCopyIcon",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        path(
+            fill = null,
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 1.9f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round,
+        ) {
+            // Front rounded square
+            moveTo(6.5f, 8.5f)
+            lineTo(13.5f, 8.5f)
+            quadTo(16f, 8.5f, 16f, 11f)
+            lineTo(16f, 18f)
+            quadTo(16f, 20.5f, 13.5f, 20.5f)
+            lineTo(6.5f, 20.5f)
+            quadTo(4f, 20.5f, 4f, 18f)
+            lineTo(4f, 11f)
+            quadTo(4f, 8.5f, 6.5f, 8.5f)
+            close()
+            // Back overlapping rounded square
+            moveTo(9f, 6.5f)
+            verticalLineTo(6f)
+            quadTo(9f, 3.5f, 11.5f, 3.5f)
+            lineTo(17.5f, 3.5f)
+            quadTo(20f, 3.5f, 20f, 6f)
+            lineTo(20f, 12f)
+            quadTo(20f, 14.5f, 17.5f, 14.5f)
+            horizontalLineTo(18f)
+        }
+    }.build()
 }
 
 @Composable

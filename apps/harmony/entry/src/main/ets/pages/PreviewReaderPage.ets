@@ -198,6 +198,20 @@ struct PreviewReaderPage {
     .alignItems(HorizontalAlign.Center)
   }
 
+  @Builder
+  readerTrailingAction() {
+    if (this.artifactId.length > 0 || this.fileId.length > 0) {
+      Text('下载')
+        .fontSize(14)
+        .fontColor(HarnessColors.linkText(this.themeDark))
+        .onClick(() => {
+          void this.downloadAndShare();
+        })
+    } else {
+      Blank().width(40)
+    }
+  }
+
   build() {
     Column() {
       AppScaffold({
@@ -208,6 +222,9 @@ struct PreviewReaderPage {
             leadingGlyph: '‹',
             showBottomBorder: false,
             onLeadingClick: () => router.back(),
+            trailing: () => {
+              this.readerTrailingAction();
+            },
           })
         },
         content: () => {

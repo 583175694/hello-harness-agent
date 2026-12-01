@@ -36,21 +36,26 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.harness.agent.coreui.primitives.AppSheet
 import com.harness.agent.coreui.primitives.AppText
 import com.harness.agent.coreui.primitives.AppTextStyle
-import com.harness.agent.coreui.primitives.ListRow
 import com.harness.agent.coreui.primitives.Spinner
 import com.harness.agent.coreui.tokens.HarnessLayout
 import com.harness.agent.coreui.tokens.LocalHarnessColors
+import com.harness.agent.model.ComposerSkillOption
+import com.harness.agent.model.PREVIEW_COMPOSER_SKILLS
 import com.harness.agent.model.PlanFixture
 import com.harness.agent.model.PlanStepFixture
 
@@ -244,6 +249,8 @@ fun ComposerAuxiliarySheets(
     modelCatalog: List<com.harness.agent.model.ComposerModelOption> =
         com.harness.agent.model.PREVIEW_COMPOSER_MODELS,
     skillPickerNames: List<String> = emptyList(),
+    skillPickerItems: List<ComposerSkillOption> = emptyList(),
+    selectedSkills: List<String> = emptyList(),
     previewReduceMotion: Boolean = false,
 ) {
     AppSheet(
@@ -310,25 +317,132 @@ fun ComposerAuxiliarySheets(
     AppSheet(
         visible = skillOpen,
         onDismiss = { onSkillOpenChange(false) },
-        title = "",
+        title = "选择 Skill",
         actionLabel = null,
         previewReduceMotion = previewReduceMotion,
-        contentMinHeight = 240.dp,
+        contentMinHeight = 260.dp,
         contentBottomPadding = 24.dp,
     ) {
         val skills =
-            skillPickerNames.ifEmpty {
-                listOf("research", "code-review", "summarize")
+            when {
+                skillPickerItems.isNotEmpty() -> skillPickerItems
+                skillPickerNames.isNotEmpty() -> skillPickerNames.map { ComposerSkillOption(name = it) }
+                else -> PREVIEW_COMPOSER_SKILLS
             }
-        skills.forEach { skill ->
-            ListRow(
-                title = "/$skill",
-                showDivider = false,
-                onClick = {
-                    onSkillPicked(skill)
-                    onSkillOpenChange(false)
-                },
+        SkillPickerSheetContent(
+            skills = skills,
+            selectedSkills = selectedSkills,
+            onSkillToggle = onSkillPicked,
+        )
+    }
+}
+
+private const val MAX_COMPOSER_SKILLS = 6
+
+@Composable
+private fun SkillPickerSheetContent(
+    skills: List<ComposerSkillOption>,
+    selectedSkills: List<String>,
+    onSkillToggle: (String) -> Unit,
+) {
+    val colors = LocalHarnessColors.current
+    val atCapacity = selectedSkills.size >= MAX_COMPOSER_SKILLS
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            AppText(
+                text = "点击可添加或取消关联（最多 $MAX_COMPOSER_SKILLS 个）",
+                style = AppTextStyle.Caption,
             )
+            AppText(
+                text = "已选 ${selectedSkills.size}/$MAX_COMPOSER_SKILLS",
+                style = AppTextStyle.Caption,
+                tabularNums = true,
+            )
+        }
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 360.dp)
+                    .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            skills.forEach { skill ->
+                val selected = skill.name in selectedSkills
+                val enabled = selected || !atCapacity
+                val itemShape = RoundedCornerShape(12.dp)
+                Row(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(itemShape)
+                            .background(if (selected) colors.subtle else colors.surface)
+                            .border(
+                                width = 1.dp,
+                                color = if (selected) colors.primary.copy(alpha = 0.45f) else colors.composerBorder,
+                                shape = itemShape,
+                            )
+                            .alpha(if (enabled) 1f else 0.48f)
+                            .clickable(enabled = enabled) { onSkillToggle(skill.name) }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Box(
+                        modifier =
+                            Modifier
+                                .size(32.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (selected) colors.surface else colors.subtle),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Tag,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                            tint = if (selected) colors.primary else colors.secondary,
+                        )
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        androidx.compose.material3.Text(
+                            text = "/${skill.name}",
+                            color = colors.primary,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (skill.description.isNotBlank()) {
+                            androidx.compose.material3.Text(
+                                text = skill.description,
+                                color = colors.muted,
+                                fontSize = 12.sp,
+                                lineHeight = 16.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    if (selected) {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = "已选中",
+                            modifier = Modifier.size(18.dp),
+                            tint = colors.primary,
+                        )
+                    }
+                }
+            }
         }
     }
 }

@@ -71,6 +71,7 @@ export struct PreviewWorkbenchSheet {
   /** 0=收起，1=完全展开；与 Android sheetProgress 对齐（280ms） */
   @State presentProgress: number = 0;
   @State stepIndex: number = 0;
+  @State followMode: string = 'auto';
   @State restoreConfirmOpen: boolean = false;
   @State restoreTargetId: string = '';
   @State restoreExpectedId: string = '';
@@ -78,6 +79,7 @@ export struct PreviewWorkbenchSheet {
   @State restorePresentOpacity: number = 1;
   private lastSessionKey: string = '';
   private lastInitialView: string = '';
+  private lastExecutionCount: number = 0;
 
   @Watch('visible')
   onVisibleChange(): void {
@@ -147,6 +149,13 @@ export struct PreviewWorkbenchSheet {
       const initial = this.state.initialView.length > 0 ? this.state.initialView : 'activity';
       this.activeTab = WorkbenchTabResolver.coerceActiveTab(this.state, initial);
     }
+    const execCount = this.state.toolExecutions.length;
+    if (execCount !== this.lastExecutionCount) {
+      this.lastExecutionCount = execCount;
+      if (this.followMode === 'auto' && execCount > 0) {
+        this.stepIndex = execCount - 1;
+      }
+    }
   }
 
   visibleTabs(): string[] {
@@ -200,8 +209,11 @@ export struct PreviewWorkbenchSheet {
       const idx = Math.min(Math.max(this.stepIndex, 0), executions.length - 1);
       const tool = executions[idx];
       const sources = this.relatedSources(tool);
+      const isRunning = executions.some((e: WorkbenchToolExecutionRow) => e.status === 'running');
+      const showResumeAutoFollow = this.followMode === 'pinned' && (idx < executions.length - 1 || isRunning);
       Column() {
-        Scroll() {
+        Stack({ alignContent: Alignment.Bottom }) {
+          Scroll() {
           Column({ space: 10 }) {
             Row() {
               Text(tool.title.length > 0 ? tool.title : tool.toolName)
@@ -257,8 +269,27 @@ export struct PreviewWorkbenchSheet {
           }
           .padding(16)
         }
-        .layoutWeight(1)
+        .width('100%')
+        .height('100%')
         .scrollBar(BarState.Auto)
+          if (showResumeAutoFollow) {
+            Text('回到最新')
+              .fontSize(12)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(HarnessColors.primaryText(this.useDark))
+              .padding({ left: 14, right: 14, top: 6, bottom: 6 })
+              .backgroundColor(HarnessColors.surface(this.useDark))
+              .borderRadius(999)
+              .border({ width: 1, color: HarnessColors.composerBorder(this.useDark) })
+              .margin({ bottom: 10 })
+              .onClick(() => {
+                this.followMode = 'auto';
+                this.stepIndex = executions.length - 1;
+              })
+          }
+        }
+        .layoutWeight(1)
+        .width('100%')
 
         Divider()
           .strokeWidth(1)
@@ -271,6 +302,7 @@ export struct PreviewWorkbenchSheet {
           Row({ space: WORKBENCH_STEP_FOOTER_CONTENT_GAP }) {
             this.stepNavButton('上一步', this.stepIndex > 0, () => {
               this.stepIndex -= 1;
+              this.followMode = 'pinned';
             })
             Slider({
               value: idx,
@@ -290,9 +322,11 @@ export struct PreviewWorkbenchSheet {
               .accessibilityText(`步骤 ${idx + 1}，共 ${executions.length}`)
               .onChange((v: number) => {
                 this.stepIndex = Math.round(v);
+                this.followMode = 'pinned';
               })
             this.stepNavButton('下一步', idx < executions.length - 1, () => {
               this.stepIndex += 1;
+              this.followMode = 'pinned';
             })
           }
           .width('100%')
@@ -481,9 +515,7 @@ export struct PreviewWorkbenchSheet {
 
   @Builder
   filesTabContent() {
-    if (this.state.artifactVersions.length > 0) {
-      this.artifactVersionsTabContent()
-    } else if (this.state.deliverableFiles.length === 0) {
+    if (this.state.deliverableFiles.length === 0) {
       WorkbenchTabEmptyState({
         title: '暂无文件',
         message: '运行完成后，报告与导出文件会显示在这里。',
@@ -500,10 +532,33 @@ export struct PreviewWorkbenchSheet {
             }
           }
           .layoutWeight(1)
+          .alignItems(HorizontalAlign.Start)
+          .onClick(() => {
+            this.openArtifact(
+              file.artifactId ?? '',
+              file.fileId ?? '',
+              file.fileName,
+              file.mediaType ?? '',
+              file.fileKind ?? '',
+            );
+          })
           Row({ space: 12 }) {
-            Text('打开')
+            Text('下载')
+              .fontSize(12)
+              .fontColor(HarnessColors.secondaryText(this.useDark))
+              .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+              .borderRadius(999)
+              .backgroundColor(HarnessColors.subtle(this.useDark))
+              .onClick(() => {
+                this.onDownloadDeliverable(
+                  file.artifactId ?? '',
+                  file.fileId ?? '',
+                  file.fileName,
+                );
+              })
+            Text('预览')
               .fontSize(13)
-              .fontColor(HarnessColors.linkText(this.useDark))
+              .fontColor(HarnessColors.primaryText(this.useDark))
               .onClick(() => {
                 this.openArtifact(
                   file.artifactId ?? '',
@@ -513,18 +568,6 @@ export struct PreviewWorkbenchSheet {
                   file.fileKind ?? '',
                 );
               })
-            if (this.coreRestoreEnabled) {
-              Text('下载')
-                .fontSize(13)
-                .fontColor(HarnessColors.linkText(this.useDark))
-                .onClick(() => {
-                  this.onDownloadDeliverable(
-                    file.artifactId ?? '',
-                    file.fileId ?? '',
-                    file.fileName,
-                  );
-                })
-            }
           }
         }
         .width('100%')
@@ -568,35 +611,51 @@ export struct PreviewWorkbenchSheet {
           })
 
         Column({ space: 8 }) {
-          Row() {
-            Column()
-              .width(36)
-              .height(4)
-              .backgroundColor(HarnessColors.mutedText(this.useDark))
-              .borderRadius(2)
-          }
-          .width('100%')
-          .justifyContent(FlexAlign.Center)
-          .padding({ top: 8 })
-          .onClick(() => {
-            this.detentIndex = (this.detentIndex + 1) % WB_DETENT_HEIGHTS.length;
-          })
+          Column({ space: 8 }) {
+            Row() {
+              Column()
+                .width(36)
+                .height(4)
+                .backgroundColor(HarnessColors.mutedText(this.useDark))
+                .borderRadius(2)
+            }
+            .width('100%')
+            .justifyContent(FlexAlign.Center)
+            .padding({ top: 8 })
+            .onClick(() => {
+              this.detentIndex = (this.detentIndex + 1) % WB_DETENT_HEIGHTS.length;
+            })
 
-          Row() {
-            Text('工作台').fontSize(16).fontWeight(FontWeight.Medium).layoutWeight(1)
-              .fontColor(HarnessColors.primaryText(this.useDark))
-            Text(`${this.detentIndex + 1}/3`).fontSize(11).fontColor(HarnessColors.mutedText(this.useDark))
-            Text('完成')
-              .fontSize(14)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(HarnessColors.linkText(this.useDark))
-              .margin({ left: 12 })
-              .onClick(() => {
-                this.visible = false;
-              })
+            Row() {
+              Text('工作台').fontSize(16).fontWeight(FontWeight.Medium).layoutWeight(1)
+                .fontColor(HarnessColors.primaryText(this.useDark))
+              Text(`${this.detentIndex + 1}/3`).fontSize(11).fontColor(HarnessColors.mutedText(this.useDark))
+              Text('完成')
+                .fontSize(14)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(HarnessColors.linkText(this.useDark))
+                .margin({ left: 12 })
+                .onClick(() => {
+                  this.visible = false;
+                })
+            }
+            .width('100%')
+            .padding({ left: 12, right: 12 })
           }
           .width('100%')
-          .padding({ left: 12, right: 12 })
+          .gesture(
+            PanGesture({ direction: PanDirection.Vertical })
+              .onActionEnd((event: GestureEvent) => {
+                const dy = event.offsetY;
+                if (dy < -48) {
+                  this.detentIndex = Math.min(this.detentIndex + 1, WB_DETENT_HEIGHTS.length - 1);
+                } else if (dy > 140 || (this.detentIndex === 0 && dy > 48)) {
+                  this.visible = false;
+                } else if (dy > 48) {
+                  this.detentIndex = Math.max(this.detentIndex - 1, 0);
+                }
+              }),
+          )
 
           WorkbenchSegmentedTabs({
             tabs: this.visibleTabs(),

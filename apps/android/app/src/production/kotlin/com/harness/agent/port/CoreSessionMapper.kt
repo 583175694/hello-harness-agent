@@ -101,6 +101,7 @@ object CoreSessionMapper {
                 uiHints =
                     com.harness.agent.model.UiHints(
                         workbenchOpen = snapshot?.workbenchOpen == true,
+                        followMode = snapshot?.followMode ?: "auto",
                         workbenchFocusedToolCallId = snapshot?.workbenchFocusedToolCallId,
                         workbenchFocusHint = snapshot?.workbenchFocusHint,
                     ),

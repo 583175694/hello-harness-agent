@@ -21,6 +21,7 @@ struct PreviewChatShellView: View {
     @State private var focusedToolStepId: String?
     @State private var serviceBannerDismissed = false
     @State private var composerChromeHeight: CGFloat = 0
+    @State private var isNearBottom = true
     @Environment(\.appToast) private var appToast
 
     init(
@@ -136,15 +137,10 @@ private extension PreviewChatShellView {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .overlay(alignment: .top) {
-                topFade
-            }
-            .overlay(alignment: .bottom) {
-                bottomFade
-            }
             composerInset
         }
         .background(HarnessColors.canvas)
+        .ignoresSafeArea(.container, edges: .bottom)
     }
 
     @ViewBuilder
@@ -189,21 +185,33 @@ private extension PreviewChatShellView {
 
     var topFade: some View {
         LinearGradient(
-            colors: [HarnessColors.canvas, HarnessColors.canvas.opacity(0)],
+            stops: [
+                .init(color: HarnessColors.canvas, location: 0.0),
+                .init(color: HarnessColors.canvas.opacity(0.92), location: 0.25),
+                .init(color: HarnessColors.canvas.opacity(0.56), location: 0.55),
+                .init(color: HarnessColors.canvas.opacity(0.18), location: 0.82),
+                .init(color: HarnessColors.canvas.opacity(0), location: 1.0),
+            ],
             startPoint: .top,
             endPoint: .bottom
         )
-        .frame(height: 18)
+        .frame(height: 44)
         .allowsHitTesting(false)
     }
 
     var bottomFade: some View {
         LinearGradient(
-            colors: [HarnessColors.canvas.opacity(0), HarnessColors.canvas],
+            stops: [
+                .init(color: HarnessColors.canvas.opacity(0), location: 0.0),
+                .init(color: HarnessColors.canvas.opacity(0.18), location: 0.18),
+                .init(color: HarnessColors.canvas.opacity(0.56), location: 0.45),
+                .init(color: HarnessColors.canvas.opacity(0.92), location: 0.75),
+                .init(color: HarnessColors.canvas, location: 1.0),
+            ],
             startPoint: .top,
             endPoint: .bottom
         )
-        .frame(height: 18)
+        .frame(height: 44)
         .allowsHitTesting(false)
     }
 
@@ -212,7 +220,7 @@ private extension PreviewChatShellView {
             ComposerStackView(
                 state: store.session.composer,
                 workbenchOpen: workbenchOpen,
-                composerBlock: preferences.resolveComposerBlock(),
+                composerBlock: preferences.resolveComposerBlock(coreEngineActive: store.coreEngineActive),
                 onLoginClick: onOpenLogin,
                 onPreviewAction: store.applyPreviewAction,
                 useCoreAttachments: store.coreEngineActive,
@@ -223,6 +231,7 @@ private extension PreviewChatShellView {
                 skillPickerNames: store.skillPickerNames,
                 onSkillSheetOpen: store.onComposerSkillSheetOpen,
                 onClearComposerRevisionSeed: store.clearComposerRevisionSeed,
+                sessionKey: store.session.scenarioId,
                 onSendComposerText: { text, modelId, reasoningEffort, skillNames, completion in
                     store.submitComposerText(
                         text: text,
@@ -247,6 +256,7 @@ private extension PreviewChatShellView {
             appToast.show(message)
             store.composerSubmitError = nil
         }
+        .padding(.bottom, 20)
         .background(HarnessColors.canvas)
     }
 
@@ -285,7 +295,9 @@ private extension PreviewChatShellView {
             onRestoreArtifactVersion: restoreArtifactVersion,
             onBeginArtifactRevision: beginArtifactRevision,
             onDownloadDeliverable: downloadWorkbenchDeliverable,
-            initialFocusedToolId: focusedToolStepId
+            initialFocusedToolId: focusedToolStepId,
+            sessionKey: store.session.scenarioId,
+            externalFollowMode: store.session.uiHints.followMode
         )
     }
 
@@ -353,10 +365,41 @@ private extension PreviewChatShellView {
 private extension PreviewChatShellView {
     @ViewBuilder
     func conversationScrollView(proxy: ScrollViewProxy) -> some View {
-        ScrollView {
-            conversationList
+        ZStack(alignment: .bottomTrailing) {
+            ScrollView {
+                conversationList
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .onTapGesture {
+                PreviewKeyboardDismiss.run()
+            }
+            .accessibilityIdentifier("conversation-scroll")
+            .overlay(alignment: .top) {
+                topFade
+            }
+            .overlay(alignment: .bottom) {
+                bottomFade
+            }
+            if !isNearBottom, !store.session.conversation.isEmpty {
+                Button {
+                    withAnimation {
+                        scrollToBottom(proxy)
+                    }
+                } label: {
+                    Image(systemName: "arrow.down")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(HarnessColors.secondary)
+                        .frame(width: 36, height: 36)
+                        .background(HarnessColors.surface)
+                        .clipShape(Circle())
+                        .overlay(Circle().stroke(HarnessColors.composerBorder, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .padding(.trailing, 14)
+                .padding(.bottom, 14)
+                .accessibilityLabel("回到底部")
+            }
         }
-        .accessibilityIdentifier("conversation-scroll")
         .onChange(of: fixtureFileName) { _, _ in
             scrollToBottom(proxy)
         }
@@ -399,6 +442,8 @@ private extension PreviewChatShellView {
             Color.clear
                 .frame(height: 28)
                 .id("conversation-tail-spacer")
+                .onAppear { isNearBottom = true }
+                .onDisappear { isNearBottom = false }
         }
         .padding(.horizontal, 12)
         .padding(.top, 4)
@@ -425,8 +470,19 @@ private extension PreviewChatShellView {
             item: item,
             previewReduceMotion: preferences.reduceMotion,
             onOpenWorkbenchStep: openWorkbenchStep,
-            onOpenArtifact: openArtifact
+            onOpenArtifact: openArtifact,
+            onOpenUserAttachment: openUserAttachment
         )
+    }
+
+    func openUserAttachment(_ attachment: UserAttachmentItem) {
+        onOpenArtifactReader(ReaderTarget(
+            artifactId: "",
+            fileId: attachment.fileId,
+            fileName: attachment.fileName,
+            mediaType: "",
+            fileKind: ""
+        ))
     }
 
     func openWorkbenchStep(_ toolId: String) {

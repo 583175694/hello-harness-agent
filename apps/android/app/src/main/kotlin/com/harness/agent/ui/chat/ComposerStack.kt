@@ -60,6 +60,7 @@ import com.harness.agent.coreui.tokens.HarnessLayout
 import com.harness.agent.coreui.tokens.LocalHarnessColors
 import com.harness.agent.model.ClarificationFixture
 import com.harness.agent.model.ComposerModelOption
+import com.harness.agent.model.ComposerSkillOption
 import com.harness.agent.model.ComposerState
 import com.harness.agent.model.PREVIEW_COMPOSER_MODELS
 import com.harness.agent.model.ToolApprovalFixture
@@ -80,6 +81,7 @@ fun ComposerStack(
     onPickDocumentAttachment: () -> Unit = {},
     modelCatalog: List<ComposerModelOption> = PREVIEW_COMPOSER_MODELS,
     skillPickerNames: List<String> = emptyList(),
+    skillPickerItems: List<ComposerSkillOption> = emptyList(),
     onSkillSheetOpen: () -> Unit = {},
     onClearComposerRevisionSeed: () -> Unit = {},
     draftPersistenceKey: Any? = null,
@@ -139,14 +141,6 @@ fun ComposerStack(
                         .border(1.dp, colors.composerBorder, RoundedCornerShape(HarnessLayout.bubbleRadius))
                         .background(colors.surface),
             ) {
-                if (state.followUps.isNotEmpty()) {
-                    FollowUpQueuePanel(
-                        items = state.followUps,
-                        onSend = { onPreviewAction(PreviewUiAction.SendFollowUp(it)) },
-                        onDismiss = { onPreviewAction(PreviewUiAction.DismissFollowUp(it)) },
-                    )
-                    HorizontalDivider(color = colors.composerBorder, thickness = 1.dp)
-                }
                 Column(
                     modifier =
                         Modifier
@@ -175,7 +169,10 @@ fun ComposerStack(
                             )
                         }
                     else -> {
-                        ComposerSkillChips(skills = state.selectedSkills)
+                        ComposerSkillChips(
+                            skills = state.selectedSkills,
+                            onRemoveSkill = { skill -> onPreviewAction(PreviewUiAction.RemoveSkill(skill)) },
+                        )
                         ComposerAttachmentStrip(
                             fileNames = state.attachmentNames,
                             items = state.attachmentItems,
@@ -216,8 +213,16 @@ fun ComposerStack(
         },
         modelCatalog = catalog,
         skillPickerNames = skillPickerNames,
+        skillPickerItems = skillPickerItems,
+        selectedSkills = state.selectedSkills,
         onReasoningChange = { reasoningEffort = it },
-        onSkillPicked = { onPreviewAction(PreviewUiAction.AddSkill(it)) },
+        onSkillPicked = { skill ->
+            if (skill in state.selectedSkills) {
+                onPreviewAction(PreviewUiAction.RemoveSkill(skill))
+            } else {
+                onPreviewAction(PreviewUiAction.AddSkill(skill))
+            }
+        },
         onAttachmentPicked = { onPreviewAction(PreviewUiAction.AddAttachment(it)) },
         useCoreAttachments = useCoreAttachments,
         onPickImageAttachment = onPickImageAttachment,
@@ -459,11 +464,14 @@ private fun ComposerInputRow(
     val running = state.submitting || state.composerTextMode == "steer"
     val enabled = state.composerTextMode != "disabled" && state.mode != "hitl" && !inputBlocked
     val placeholder =
-        when (state.composerTextMode) {
-            "steer" -> "补充方向，将从下一步骤应用……"
-            "clarification" -> "回答确认问题以继续……"
-            "disabled" -> "正在取消当前任务……"
-            else -> "描述你想完成的任务……"
+        if (running) {
+            "正在回复，请稍候……"
+        } else {
+            when (state.composerTextMode) {
+                "clarification" -> "回答确认问题以继续……"
+                "disabled" -> "正在取消当前任务……"
+                else -> "描述你想完成的任务……"
+            }
         }
     // 以会话为键保存草稿：旋转/临时 composerTextMode 变化不会清空输入。
     var draft by rememberSaveable(draftPersistenceKey ?: state.composerTextMode) { mutableStateOf("") }
@@ -474,8 +482,8 @@ private fun ComposerInputRow(
             onClearComposerRevisionSeed()
         }
     }
-    val canSend = enabled && draft.isNotBlank()
-    val canPressSend = enabled && (canSend || running)
+    val canSend = enabled && !running && draft.isNotBlank()
+    val canPressSend = enabled && (running || canSend)
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         TextField(
@@ -542,7 +550,7 @@ private fun ComposerInputRow(
                             .background(
                                 when {
                                     !enabled -> colors.subtle
-                                    running && draft.isBlank() -> colors.primary
+                                    running -> colors.primary
                                     canSend -> colors.primary
                                     else -> colors.subtle
                                 },
@@ -553,7 +561,7 @@ private fun ComposerInputRow(
                                 indication = null,
                             ) {
                                 when {
-                                    running && draft.isBlank() ->
+                                    running ->
                                         onPreviewAction(PreviewUiAction.StopRun)
                                     canSend -> {
                                         onDismissKeyboard()
@@ -572,7 +580,7 @@ private fun ComposerInputRow(
                             },
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (running && draft.isBlank()) {
+                    if (running) {
                         Icon(
                             imageVector = Icons.Rounded.Stop,
                             contentDescription = "停止当前任务",
@@ -582,7 +590,7 @@ private fun ComposerInputRow(
                     } else {
                         Icon(
                             imageVector = Icons.Rounded.ArrowUpward,
-                            contentDescription = if (running) "发送补充" else "发送任务",
+                            contentDescription = "发送任务",
                             modifier = Modifier.size(18.dp),
                             tint = colors.primaryForeground,
                         )

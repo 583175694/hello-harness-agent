@@ -10,6 +10,7 @@ enum PreviewUiAction: Equatable {
     case approveTools
     case rejectTools
     case addSkill(String)
+    case removeSkill(String)
     case addAttachment(String)
     case removeAttachment(String)
 }

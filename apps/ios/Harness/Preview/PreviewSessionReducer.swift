@@ -29,6 +29,8 @@ enum PreviewSessionReducer {
             return resolveHitl(state: state, approved: false)
         case .addSkill(let skill):
             return addSkill(state: state, skill: skill)
+        case .removeSkill(let skill):
+            return removeSkill(state: state, skill: skill)
         case .addAttachment(let fileName):
             return addAttachment(state: state, fileName: fileName)
         case .removeAttachment(let fileId):
@@ -118,6 +120,15 @@ enum PreviewSessionReducer {
         guard !next.composer.selectedSkills.contains(normalized),
               next.composer.selectedSkills.count < maxSkills else { return state }
         next.composer.selectedSkills.append(normalized)
+        return next
+    }
+
+    private static func removeSkill(state: ActiveSessionState, skill: String) -> ActiveSessionState {
+        var normalized = skill.trimmingCharacters(in: .whitespacesAndNewlines)
+        if normalized.hasPrefix("/") { normalized.removeFirst() }
+        guard !normalized.isEmpty else { return state }
+        var next = state
+        next.composer.selectedSkills.removeAll { $0 == normalized }
         return next
     }
 

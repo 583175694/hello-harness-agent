@@ -8,6 +8,9 @@ struct SessionDrawerOverlayView: View {
     var onOpenSettings: () -> Void = {}
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
     @Environment(\.colorScheme) private var colorScheme
+    @State private var renameTarget: SessionDrawerItem?
+    @State private var renameDraft: String = ""
+    @State private var deleteConfirm: AppConfirmRequest?
 
     private var reduceMotion: Bool { previewReduceMotion || accessibilityReduceMotion }
 
@@ -30,12 +33,20 @@ struct SessionDrawerOverlayView: View {
             }
             .animation(reduceMotion ? .easeOut(duration: 0.15) : .easeOut(duration: 0.28), value: store.drawerOpen)
         }
-        .allowsHitTesting(store.drawerOpen || store.sessionMenuTarget != nil)
+        .allowsHitTesting(store.drawerOpen || renameTarget != nil)
         .overlay {
-            if let target = store.sessionMenuTarget {
-                SessionDrawerContextMenuOverlay(store: store, target: target)
+            if let target = renameTarget {
+                SessionRenameOverlay(
+                    draft: $renameDraft,
+                    onCancel: { renameTarget = nil },
+                    onSave: {
+                        store.renameSession(id: target.id, title: renameDraft)
+                        renameTarget = nil
+                    }
+                )
             }
         }
+        .appConfirmDialog($deleteConfirm)
     }
 
     @ViewBuilder
@@ -135,6 +146,14 @@ struct SessionDrawerOverlayView: View {
         }
         .frame(maxHeight: .infinity)
         .background(HarnessColors.drawer)
+        .gesture(
+            DragGesture(minimumDistance: 20)
+                .onEnded { value in
+                    if value.translation.width < -56 {
+                        store.drawerOpen = false
+                    }
+                }
+        )
     }
 
     private func sectionLabel(_ text: String) -> some View {
@@ -168,16 +187,35 @@ struct SessionDrawerOverlayView: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            store.sessionMenuTarget?.id == item.id
-                ? HarnessColors.surface(colorScheme)
-                : (item.active ? HarnessColors.subtle(colorScheme) : Color.clear)
-        )
+        .background(item.active ? HarnessColors.subtle(colorScheme) : Color.clear)
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .shadow(color: store.sessionMenuTarget?.id == item.id ? Color.black.opacity(0.08) : .clear, radius: 6, y: 2)
         .contentShape(Rectangle())
         .onTapGesture { store.selectSession(id: item.id) }
-        .onLongPressGesture { store.sessionMenuTarget = item }
+        .contextMenu {
+            Button {
+                renameDraft = item.title
+                renameTarget = item
+            } label: {
+                Label("重命名", systemImage: "pencil")
+            }
+            Button {
+                store.togglePinSession(id: item.id)
+            } label: {
+                Label(item.pinned ? "取消置顶" : "置顶", systemImage: "pin")
+            }
+            Button(role: .destructive) {
+                deleteConfirm = AppConfirmRequest(
+                    title: "删除会话",
+                    message: "确定删除「\(item.title)」？Preview 中仅从侧栏列表移除。",
+                    confirmLabel: "删除",
+                    destructive: true
+                ) {
+                    store.deleteSession(id: item.id)
+                }
+            } label: {
+                Label("删除", systemImage: "trash")
+            }
+        }
     }
 }
 

@@ -20,4 +20,5 @@ struct UiHints: Equatable {
     var workbenchOpen: Bool = false
     var workbenchFocusedToolCallId: String?
     var workbenchFocusHint: String?
+    var followMode: String? = nil
 }

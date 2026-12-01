@@ -14,7 +14,7 @@ fun rememberDismissKeyboard(): () -> Unit {
     val view = LocalView.current
     return remember(focusManager, view) {
         {
-            focusManager.clearFocus()
+            focusManager.clearFocus(force = true)
             val imm = view.context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
             imm?.hideSoftInputFromWindow(view.windowToken, 0)
         }

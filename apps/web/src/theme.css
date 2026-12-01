@@ -110,10 +110,12 @@
   transform: translateY(-50%);
 }
 
-.toaster [data-sonner-toast][data-styled='true'] [data-close-button]:hover,
-.toaster .harness-sonner-close:hover {
-  color: var(--theme-text-primary);
-  background: var(--theme-surface-hover);
+@media (hover: hover) {
+  .toaster [data-sonner-toast][data-styled='true'] [data-close-button]:hover,
+  .toaster .harness-sonner-close:hover {
+    color: var(--theme-text-primary);
+    background: var(--theme-surface-hover);
+  }
 }
 
 .toaster [data-sonner-toast][data-styled='true'] [data-close-button]:focus-visible {
@@ -364,9 +366,11 @@
   border-color: var(--theme-border);
 }
 
-:root[data-theme='dark'] .session-item:hover {
-  border-color: transparent;
-  background: #292929;
+@media (hover: hover) {
+  :root[data-theme='dark'] .session-item:hover {
+    border-color: transparent;
+    background: #292929;
+  }
 }
 
 :root[data-theme='dark'] .session-item.is-active {
@@ -382,9 +386,13 @@
   color: var(--theme-text-secondary);
 }
 
-:root[data-theme='dark'] .session-more:hover,
 :root[data-theme='dark'] .session-more:focus-visible {
   color: var(--theme-text-primary);
+}
+@media (hover: hover) {
+  :root[data-theme='dark'] .session-more:hover {
+    color: var(--theme-text-primary);
+  }
 }
 
 :root[data-theme='dark'] .session-menu .session-menu__danger {
@@ -428,10 +436,15 @@
   border-color: #303030;
 }
 
-:root[data-theme='dark'] .resource-workspace .execution-item:hover,
 :root[data-theme='dark'] .resource-workspace .execution-item.is-selected {
   border-color: #383838;
   background: #202020;
+}
+@media (hover: hover) {
+  :root[data-theme='dark'] .resource-workspace .execution-item:hover {
+    border-color: #383838;
+    background: #202020;
+  }
 }
 
 :root[data-theme='dark'] .resource-workspace .execution-detail,
@@ -470,7 +483,7 @@
     .markdown-content pre,
     .markdown-table-scroll,
     .candidate-passage .markdown-content
-  ):is(:hover, :focus-within)::-webkit-scrollbar-thumb,
+  ):focus-within::-webkit-scrollbar-thumb,
 :is(
     .session-list,
     .conversation-scroll,
@@ -478,25 +491,57 @@
     .markdown-content pre,
     .markdown-table-scroll,
     .candidate-passage .markdown-content
-  ):is(:hover, :focus-within)::-webkit-scrollbar-thumb:hover,
-:is(
-    .session-list,
-    .conversation-scroll,
-    .workspace-content,
-    .markdown-content pre,
-    .markdown-table-scroll,
-    .candidate-passage .markdown-content
-  ):is(:hover, :focus-within)::-webkit-scrollbar-thumb:active {
+  ):focus-within::-webkit-scrollbar-thumb:active {
   background: var(--theme-scrollbar);
+}
+@media (hover: hover) {
+  :is(
+    .session-list,
+    .conversation-scroll,
+    .workspace-content,
+    .markdown-content pre,
+    .markdown-table-scroll,
+    .candidate-passage .markdown-content
+  ):focus-within::-webkit-scrollbar-thumb:hover,
+  :is(
+    .session-list,
+    .conversation-scroll,
+    .workspace-content,
+    .markdown-content pre,
+    .markdown-table-scroll,
+    .candidate-passage .markdown-content
+  ):hover::-webkit-scrollbar-thumb,
+  :is(
+    .session-list,
+    .conversation-scroll,
+    .workspace-content,
+    .markdown-content pre,
+    .markdown-table-scroll,
+    .candidate-passage .markdown-content
+  ):hover::-webkit-scrollbar-thumb:hover,
+  :is(
+    .session-list,
+    .conversation-scroll,
+    .workspace-content,
+    .markdown-content pre,
+    .markdown-table-scroll,
+    .candidate-passage .markdown-content
+  ):hover::-webkit-scrollbar-thumb:active {
+    background: var(--theme-scrollbar);
+  }
 }
 
 .session-list.is-scroll-active::-webkit-scrollbar-thumb,
-.session-list.is-scroll-active::-webkit-scrollbar-thumb:hover,
 .session-list.is-scroll-active::-webkit-scrollbar-thumb:active,
 .conversation-scroll.is-scroll-active::-webkit-scrollbar-thumb,
-.conversation-scroll.is-scroll-active::-webkit-scrollbar-thumb:hover,
 .conversation-scroll.is-scroll-active::-webkit-scrollbar-thumb:active {
   background: var(--theme-scrollbar) !important;
+}
+@media (hover: hover) {
+  .session-list.is-scroll-active::-webkit-scrollbar-thumb:hover,
+  .conversation-scroll.is-scroll-active::-webkit-scrollbar-thumb:hover {
+    background: var(--theme-scrollbar) !important;
+  }
 }
 
 @supports not selector(::-webkit-scrollbar) {
@@ -522,7 +567,19 @@
     .markdown-content pre,
     .markdown-table-scroll,
     .candidate-passage .markdown-content
-  ):is(:hover, :focus-within) {
+  ):focus-within {
     scrollbar-color: var(--theme-scrollbar) transparent;
   }
+@media (hover: hover) {
+  :is(
+    .session-list,
+    .conversation-scroll,
+    .workspace-content,
+    .markdown-content pre,
+    .markdown-table-scroll,
+    .candidate-passage .markdown-content
+  ):hover {
+      scrollbar-color: var(--theme-scrollbar) transparent;
+    }
+}
 }

@@ -27,7 +27,7 @@ fun ArtifactItem.toReaderTarget(): ReaderTarget =
         fileId = fileId.takeIf { it.isNotBlank() },
         fileName = fileName,
         mediaType = mediaType,
-        fileKind = fileKind,
+        fileKind = fileKind.orEmpty(),
     )
 
 fun WorkbenchDeliverableFile.toReaderTarget(): ReaderTarget =
@@ -36,5 +36,14 @@ fun WorkbenchDeliverableFile.toReaderTarget(): ReaderTarget =
         fileId = fileId.takeIf { it.isNotBlank() },
         fileName = fileName,
         mediaType = mediaType,
-        fileKind = fileKind,
+        fileKind = fileKind.orEmpty(),
+    )
+
+fun UserAttachmentItem.toReaderTarget(): ReaderTarget =
+    ReaderTarget(
+        artifactId = null,
+        fileId = fileId.takeIf { it.isNotBlank() },
+        fileName = fileName,
+        mediaType = mediaType,
+        fileKind = fileKind.orEmpty(),
     )

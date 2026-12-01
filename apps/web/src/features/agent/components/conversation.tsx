@@ -2585,6 +2585,26 @@ export function Composer({
             </ConfirmationRequest>
             <ConfirmationActions>
               <ConfirmationAction
+                className="ai-confirmation__action--secondary"
+                aria-label="拒绝"
+                disabled={currentInterruptState.submitting || !onApprovalSubmit}
+                onClick={() => {
+                  const items = activeInterrupt.payload.items;
+                  updateInterruptState({ submitting: true });
+                  onApprovalSubmit?.(
+                    activeInterrupt.interruptId,
+                    items.map((entry) => ({
+                      itemId: entry.itemId,
+                      toolCallId: entry.toolCallId,
+                      argumentsHash: entry.argumentsHash,
+                      decision: 'reject' as const,
+                    })),
+                  );
+                }}
+              >
+                拒绝
+              </ConfirmationAction>
+              <ConfirmationAction
                 aria-label="批准"
                 disabled={currentInterruptState.submitting || !onApprovalSubmit}
                 onClick={() => {

@@ -35,21 +35,24 @@
   transition: background 150ms ease;
 }
 
-.sidebar-settings-btn:focus,
-.sidebar-settings-btn:focus-visible {
+.sidebar-settings-btn:focus:not(:focus-visible) {
   outline: none;
 }
 
-.sidebar-settings-btn:hover {
-  background: var(--sidebar-interactive-hover, rgb(38 49 72 / 6%));
+@media (hover: hover) {
+  .sidebar-settings-btn:hover {
+    background: var(--sidebar-interactive-hover, rgb(38 49 72 / 6%));
+  }
 }
 
 .sidebar-settings-btn[aria-expanded='true'] {
   background: var(--settings-nav-active, #edf3fe);
 }
 
-:root[data-theme='dark'] .sidebar-settings-btn:hover {
-  background: var(--theme-surface-hover);
+@media (hover: hover) {
+  :root[data-theme='dark'] .sidebar-settings-btn:hover {
+    background: var(--theme-surface-hover);
+  }
 }
 
 :root[data-theme='dark'] .sidebar-settings-btn[aria-expanded='true'] {
@@ -288,8 +291,10 @@
   cursor: pointer;
 }
 
-.settings-dialog__nav-cell:hover {
-  background: var(--theme-surface-hover);
+@media (hover: hover) {
+  .settings-dialog__nav-cell:hover {
+    background: var(--theme-surface-hover);
+  }
 }
 
 .settings-dialog__nav-cell.is-active {
@@ -349,12 +354,13 @@
   cursor: pointer;
 }
 
-.settings-dialog__close:hover {
-  background: var(--theme-surface-hover);
+@media (hover: hover) {
+  .settings-dialog__close:hover {
+    background: var(--theme-surface-hover);
+  }
 }
 
-.settings-dialog__close:focus,
-.settings-dialog__close:focus-visible {
+.settings-dialog__close:focus:not(:focus-visible) {
   outline: none;
 }
 
@@ -415,8 +421,10 @@
   cursor: pointer;
 }
 
-.settings-dialog__theme-cube:hover:not(.is-selected) {
-  background: var(--theme-surface-hover);
+@media (hover: hover) {
+  .settings-dialog__theme-cube:hover:not(.is-selected) {
+    background: var(--theme-surface-hover);
+  }
 }
 
 .settings-dialog__theme-cube.is-selected {
@@ -495,9 +503,13 @@
   transition: opacity 150ms ease;
 }
 
-.settings-dialog__stepper:hover .settings-dialog__stepper-arrows,
 .settings-dialog__stepper:focus-within .settings-dialog__stepper-arrows {
   opacity: 1;
+}
+@media (hover: hover) {
+  .settings-dialog__stepper:hover .settings-dialog__stepper-arrows {
+    opacity: 1;
+  }
 }
 
 .settings-dialog__stepper-arrow {
@@ -514,8 +526,10 @@
   cursor: pointer;
 }
 
-.settings-dialog__stepper-arrow:hover:not(:disabled) {
-  background: var(--theme-surface);
+@media (hover: hover) {
+  .settings-dialog__stepper-arrow:hover:not(:disabled) {
+    background: var(--theme-surface);
+  }
 }
 
 .settings-dialog__stepper-arrow:disabled {
@@ -581,8 +595,10 @@
   cursor: pointer;
 }
 
-.settings-dialog__outline-btn:hover:not(:disabled) {
-  background: var(--theme-surface-hover);
+@media (hover: hover) {
+  .settings-dialog__outline-btn:hover:not(:disabled) {
+    background: var(--theme-surface-hover);
+  }
 }
 
 .settings-dialog__outline-btn:disabled {
@@ -595,9 +611,11 @@
   border-color: color-mix(in srgb, var(--theme-danger) 35%, var(--settings-border-l3));
 }
 
-.settings-dialog__outline-btn--danger:hover:not(:disabled) {
-  color: var(--theme-danger);
-  background: color-mix(in srgb, var(--theme-danger) 8%, transparent);
+@media (hover: hover) {
+  .settings-dialog__outline-btn--danger:hover:not(:disabled) {
+    color: var(--theme-danger);
+    background: color-mix(in srgb, var(--theme-danger) 8%, transparent);
+  }
 }
 
 .settings-dialog__account-block {
@@ -901,8 +919,10 @@
   text-align: left;
 }
 
-.settings-dialog__memory-nav-row:hover {
-  opacity: 0.85;
+@media (hover: hover) {
+  .settings-dialog__memory-nav-row:hover {
+    opacity: 0.85;
+  }
 }
 
 .settings-dialog__memory-nav-meta {
@@ -924,8 +944,10 @@
   cursor: pointer;
 }
 
-.settings-dialog__memory-back:hover {
-  color: var(--theme-text-primary);
+@media (hover: hover) {
+  .settings-dialog__memory-back:hover {
+    color: var(--theme-text-primary);
+  }
 }
 
 .settings-dialog__memory-list-head {
@@ -1017,9 +1039,11 @@
   color: var(--theme-danger);
 }
 
-.settings-dialog__link-btn--danger:hover:not(:disabled) {
-  color: var(--theme-danger);
-  background: color-mix(in srgb, var(--theme-danger) 8%, transparent);
+@media (hover: hover) {
+  .settings-dialog__link-btn--danger:hover:not(:disabled) {
+    color: var(--theme-danger);
+    background: color-mix(in srgb, var(--theme-danger) 8%, transparent);
+  }
 }
 
 .settings-dialog__field-input--select {
@@ -1165,9 +1189,11 @@
   cursor: pointer;
 }
 
-.settings-dialog__icon-btn:hover:not(:disabled) {
-  color: var(--theme-text-primary);
-  background: var(--theme-surface-hover);
+@media (hover: hover) {
+  .settings-dialog__icon-btn:hover:not(:disabled) {
+    color: var(--theme-text-primary);
+    background: var(--theme-surface-hover);
+  }
 }
 
 .settings-dialog__icon-btn:disabled {
@@ -1175,9 +1201,11 @@
   cursor: default;
 }
 
-.settings-dialog__icon-btn--danger:hover:not(:disabled) {
-  color: var(--theme-danger);
-  background: color-mix(in srgb, var(--theme-danger) 12%, transparent);
+@media (hover: hover) {
+  .settings-dialog__icon-btn--danger:hover:not(:disabled) {
+    color: var(--theme-danger);
+    background: color-mix(in srgb, var(--theme-danger) 12%, transparent);
+  }
 }
 
 .settings-dialog__notice {
@@ -1283,8 +1311,10 @@
   background: transparent;
 }
 
-.settings-dialog__form-footer.ui-dialog-footer .secondary-button:hover:not(:disabled) {
-  background: var(--theme-surface-hover);
+@media (hover: hover) {
+  .settings-dialog__form-footer.ui-dialog-footer .secondary-button:hover:not(:disabled) {
+    background: var(--theme-surface-hover);
+  }
 }
 
 .settings-dialog__form-footer.ui-dialog-footer .primary-button {
@@ -1293,8 +1323,10 @@
   background: #2563eb;
 }
 
-.settings-dialog__form-footer.ui-dialog-footer .primary-button:hover:not(:disabled) {
-  background: #1d4ed8;
+@media (hover: hover) {
+  .settings-dialog__form-footer.ui-dialog-footer .primary-button:hover:not(:disabled) {
+    background: #1d4ed8;
+  }
 }
 
 .settings-dialog__form-footer.ui-dialog-footer .primary-button:disabled,
@@ -1330,9 +1362,11 @@
   cursor: pointer;
 }
 
-.settings-dialog__link-btn:hover:not(:disabled) {
-  background: var(--theme-surface-hover);
-  color: var(--theme-text-secondary);
+@media (hover: hover) {
+  .settings-dialog__link-btn:hover:not(:disabled) {
+    background: var(--theme-surface-hover);
+    color: var(--theme-text-secondary);
+  }
 }
 
 .settings-dialog__link-btn:disabled {

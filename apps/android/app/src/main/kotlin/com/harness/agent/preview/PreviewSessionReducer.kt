@@ -27,6 +27,7 @@ object PreviewSessionReducer {
             PreviewUiAction.ApproveTools -> resolveHitl(state, approved = true)
             PreviewUiAction.RejectTools -> resolveHitl(state, approved = false)
             is PreviewUiAction.AddSkill -> addSkill(state, action.skill)
+            is PreviewUiAction.RemoveSkill -> removeSkill(state, action.skill)
             is PreviewUiAction.AddAttachment -> addAttachment(state, action.fileName)
             is PreviewUiAction.RemoveAttachment -> removeAttachment(state, action.fileId)
         }
@@ -163,6 +164,20 @@ object PreviewSessionReducer {
         if (current.contains(normalized) || current.size >= MAX_SKILLS) return state
         return state.copy(
             composer = state.composer.copy(selectedSkills = current + normalized),
+        )
+    }
+
+    private fun removeSkill(
+        state: ActiveSessionState,
+        skill: String,
+    ): ActiveSessionState {
+        val normalized = skill.trim().removePrefix("/")
+        if (normalized.isEmpty()) return state
+        return state.copy(
+            composer =
+                state.composer.copy(
+                    selectedSkills = state.composer.selectedSkills.filterNot { it == normalized },
+                ),
         )
     }
 

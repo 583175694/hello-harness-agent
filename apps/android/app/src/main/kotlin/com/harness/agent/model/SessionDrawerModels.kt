@@ -18,6 +18,7 @@ data class SessionDrawerState(
 data class UiHints(
     val initialDrawerOpen: Boolean = false,
     val workbenchOpen: Boolean = false,
+    val followMode: String = "auto",
     val workbenchFocusedToolCallId: String? = null,
     val workbenchFocusHint: String? = null,
 )

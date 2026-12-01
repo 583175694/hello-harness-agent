@@ -7,11 +7,13 @@ import com.harness.agent.model.ArtifactDownloadPayload
 import com.harness.agent.model.ArtifactPreviewPayload
 import com.harness.agent.model.ComposerAttachmentItem
 import com.harness.agent.model.ComposerModelOption
+import com.harness.agent.model.ComposerSkillOption
 import com.harness.mobile.core.api.FileRef
 import com.harness.mobile.core.engine.DefaultHarnessMobileEngineFactory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import com.harness.agent.media.resolveAttachmentPreviewUri
 import com.harness.agent.ui.chat.formatApiProblemToast
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -45,6 +47,9 @@ class CoreAgentSessionPort(
 
     private val _skillPickerNames = MutableStateFlow<List<String>>(emptyList())
     override val skillPickerNames: StateFlow<List<String>> = _skillPickerNames.asStateFlow()
+
+    private val _skillPickerItems = MutableStateFlow<List<ComposerSkillOption>>(emptyList())
+    override val skillPickerItems: StateFlow<List<ComposerSkillOption>> = _skillPickerItems.asStateFlow()
 
     private val _apiErrorToasts = MutableSharedFlow<String>(extraBufferCapacity = 8)
     override val apiErrorToasts: SharedFlow<String> = _apiErrorToasts.asSharedFlow()
@@ -111,11 +116,13 @@ class CoreAgentSessionPort(
 
     override suspend fun selectSession(sessionId: String) {
         clearComposerAttachments()
+        clearComposerSkills()
         engine.selectSession(sessionId)
     }
 
     override suspend fun beginNewConversation() {
         clearComposerAttachments()
+        clearComposerSkills()
         engine.beginNewConversation()
     }
 
@@ -135,6 +142,7 @@ class CoreAgentSessionPort(
     override suspend fun deleteSession(sessionId: String) {
         if (engine.activeSnapshot.value?.sessionId == sessionId) {
             clearComposerAttachments()
+            clearComposerSkills()
         }
         engine.deleteSession(sessionId)
     }
@@ -144,21 +152,56 @@ class CoreAgentSessionPort(
         publishComposerAttachments()
     }
 
+    private fun clearComposerSkills() {
+        if (composerSkills.isEmpty()) return
+        composerSkills.clear()
+        _sessionState.value =
+            _sessionState.value.copy(
+                composer = _sessionState.value.composer.copy(selectedSkills = emptyList()),
+            )
+    }
+
     override suspend fun refreshSkillPicker() {
         engine.listSkills(null).onSuccess { response ->
-            val names = response.skills.map { it.name.trim() }.filter { it.isNotEmpty() }
-            _skillPickerNames.value = names
+            val items =
+                response.skills
+                    .mapNotNull { item ->
+                        val name = item.name.trim()
+                        if (name.isEmpty()) null
+                        else ComposerSkillOption(
+                            name = name,
+                            description = item.description.trim(),
+                            source = item.source.trim(),
+                        )
+                    }
+            _skillPickerItems.value = items
+            _skillPickerNames.value = items.map { it.name }
         }
     }
 
     override fun addComposerSkill(skill: String) {
         val normalized = skill.trim()
-        if (normalized.isEmpty() || normalized in composerSkills || composerSkills.size >= 6) return
+        if (normalized.isEmpty() || normalized in composerSkills) return
+        if (composerSkills.size >= 6) {
+            _apiErrorToasts.tryEmit("最多选择 6 个 Skill")
+            return
+        }
         composerSkills.add(normalized)
         _sessionState.value =
             _sessionState.value.copy(
                 composer = _sessionState.value.composer.copy(selectedSkills = composerSkills.toList()),
             )
+    }
+
+    override fun removeComposerSkill(skill: String) {
+        val normalized = skill.trim()
+        if (normalized.isEmpty()) return
+        if (composerSkills.remove(normalized)) {
+            _sessionState.value =
+                _sessionState.value.copy(
+                    composer = _sessionState.value.composer.copy(selectedSkills = composerSkills.toList()),
+                )
+        }
     }
 
     override suspend fun uploadComposerAttachment(
@@ -171,8 +214,14 @@ class CoreAgentSessionPort(
         val isImage = mediaType.startsWith("image/")
         val imageCount = composerAttachmentItems.count { it.mediaType.startsWith("image/") }
         val fileCount = composerAttachmentItems.size - imageCount
-        if (isImage && imageCount >= MAX_IMAGE_ATTACHMENTS) return
-        if (!isImage && fileCount >= MAX_FILE_ATTACHMENTS) return
+        if (isImage && imageCount >= MAX_IMAGE_ATTACHMENTS) {
+            _apiErrorToasts.tryEmit("最多上传 $MAX_IMAGE_ATTACHMENTS 张图片")
+            return
+        }
+        if (!isImage && fileCount >= MAX_FILE_ATTACHMENTS) {
+            _apiErrorToasts.tryEmit("最多上传 $MAX_FILE_ATTACHMENTS 个文件")
+            return
+        }
         val selectionAtStart = engine.activeSnapshot.value?.sessionId
         val localId = "pending-${System.currentTimeMillis()}-${composerAttachmentItems.size}"
         composerAttachmentItems.add(
@@ -259,6 +308,10 @@ class CoreAgentSessionPort(
         reasoningEffort: String?,
         skillNames: List<String>,
     ): Boolean {
+        if (composerAttachmentItems.any { it.status == "processing" || it.id.startsWith("pending-") }) {
+            _apiErrorToasts.tryEmit("附件仍在上传中，请稍候再发送")
+            return false
+        }
         val skills = skillNames.ifEmpty { composerSkills.toList() }
         val attachmentIds =
             composerAttachmentItems
@@ -351,6 +404,10 @@ class CoreAgentSessionPort(
         engine.setWorkbenchOpen(open)
     }
 
+    override fun setWorkbenchFollowMode(mode: String) {
+        engine.setFollowMode(mode)
+    }
+
     override fun clearWorkbenchFocusHint() {
         engine.clearWorkbenchFocusHint()
     }
@@ -426,8 +483,13 @@ class CoreAgentSessionPort(
 
     override suspend fun resetForAuthChange() {
         clearComposerAttachments()
-        composerSkills.clear()
+        clearComposerSkills()
         engine.resetForAuthChange()
+    }
+
+    override fun close() {
+        engine.onAppBackground()
+        scope.cancel()
     }
 
     private suspend fun bootstrapIfConfigured() {

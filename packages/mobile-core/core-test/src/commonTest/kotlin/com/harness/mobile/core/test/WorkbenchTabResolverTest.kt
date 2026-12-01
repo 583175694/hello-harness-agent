@@ -14,7 +14,7 @@ class WorkbenchTabResolverTest {
     }
 
     @Test
-    fun fullTabSet() {
+    fun onlyActivityAndArtifactTabsVisible() {
         val snap =
             MobileWorkbenchSnapshot(
                 sources = listOf(com.harness.mobile.core.api.MobileWorkbenchSource("t", "https://x", "s")),
@@ -28,16 +28,18 @@ class WorkbenchTabResolverTest {
                         ),
                     ),
             )
-        assertEquals(listOf("activity", "sources", "report", "artifact"), WorkbenchTabResolver.visibleTabs(snap))
+        assertEquals(listOf("activity", "artifact"), WorkbenchTabResolver.visibleTabs(snap))
     }
 
     @Test
-    fun coerceFallsBackWhenInvalid() {
+    fun coerceFallsBackToActivityWhenInvalidOrRemoved() {
         val snap =
             MobileWorkbenchSnapshot(
                 sources = listOf(com.harness.mobile.core.api.MobileWorkbenchSource("t", "https://x", "s")),
                 initialView = "sources",
             )
-        assertEquals("sources", WorkbenchTabResolver.coerceActiveTab(snap, "context"))
+        assertEquals("activity", WorkbenchTabResolver.coerceActiveTab(snap, "context"))
+        assertEquals("activity", WorkbenchTabResolver.coerceActiveTab(snap, "report"))
+        assertEquals("activity", WorkbenchTabResolver.coerceActiveTab(snap, "sources"))
     }
 }

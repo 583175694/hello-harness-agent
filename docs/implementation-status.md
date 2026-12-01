@@ -2,7 +2,7 @@
 
 > 文档类型：研发状态快照。它记录当前代码、验证结果和已知限制，不替代产品契约、架构文档或实施计划。
 >
-> 最后更新：2026-10-19（**K5-B 已落地**（MCP deferred + Host `tool_search`，§10 MVP）；Agent **当前研发**：**K5-C** 多来源预算/trace；**C5/C6/C7** 状态见下；**C8 Browser**、**C9/C10 市场** 后置）
+> 最后更新：2026-11-30（新增 §14 后端工程化与生产稳定性改造规划（待实施）；2026-10-19：**K5-B 已落地**（MCP deferred + Host `tool_search`，§10 MVP）；Agent **当前研发**：**K5-C** 多来源预算/trace；**C5/C6/C7** 状态见下；**C8 Browser**、**C9/C10 市场** 后置）
 
 **用户反馈 / Bug 台账**：[38-user-feedback-bugs.md](./38-user-feedback-bugs.md)（解决后在该文档更新状态为「已解决」）。
 
@@ -846,3 +846,58 @@ C7 MVP 完成「写 Tool + 写入时 embed + 编译前向量召回 + K5 注入 +
 ### 13.3 未实现范围
 
 **C7-C**（Worker 读/写门控、ConsolidationJob）、Run-terminal Extractor、`memory-candidate` 审核 API 接线、读记忆 Tool、project/org scope。Embedding/pgvector 未配置时读路径降级或空注入，Settings 应展示 indexing 状态而非假装已召回。
+
+## 14. 后端工程化与生产稳定性改造规划（2026-11-30，待实施）
+
+> 本节记录 `planned` 状态的后端工程化与生产稳定性改造项，用于指导后续从“功能可用”向“生产级高可用、可观测、可运维、可评估”演进。
+
+### 14.1 背景与现状缺口
+
+- **线上卡死事故复盘（2026-11-30）**：生产 `hello-harness-agent.service` 发生 Node.js 主线程（Event Loop）持续 100% CPU 阻塞事故，触发于 `web_fetch` / `mcp__stock_api__rt_us_k` 工具调用期间，导致 `127.0.0.1:4318` 监听队列（`Recv-Q`）与已建立连接缓冲区大量积压、全站请求无响应；同时由于进程未退出，systemd `Restart=on-failure` 无法触发自愈。
+- **当前部署与运维约束**：生产单机（约 `3.6Gi` 内存，Swap 已使用约 `1.1Gi`）混部多套应用与数据库（`hello-harness-agent`、`hello-deepseek`、`recruitment-system`、`daily-stock-analysis`、`opensandbox`、`PostgreSQL`、`MySQL`），缺少进程级资源硬隔离、集中式日志/指标/告警、自动备份与自动化发布回滚机制。
+
+### 14.2 改造项清单（Planned）
+
+1. **稳定性与抗崩溃能力**
+   - **CPU 密集型与不可信任务隔离**：将 `web_fetch`（`JSDOM` / `Readability` / `Turndown`）、文档解析（`pdf-parse` / `officeparser` / `docx` / `exceljs`）、图片处理（`sharp`）及大体积 token 估算迁移至 `worker_threads`（如 `piscina` 线程池）或独立子进程，并增加硬超时（超时 `terminate()`）与输入体积上限。
+   - **进程假死自愈与资源限额**：为 `deploy/hello-harness-agent.service` 增加 Watchdog 或外部 `/healthz` 探活自动重启机制；配置 `MemoryMax`、`CPUQuota` 与 Node `--max-old-space-size`，防止单服务拖垮整机。
+   - **过载保护**：补齐接口限流（Nginx `limit_req` / `@nestjs/throttler`）、单用户与全局并发 Run 上限（超限排队或快速返回 `429`），以及外部依赖（LLM / MCP / 网页抓取）的熔断与降级策略。
+   - **服务隔离与架构解耦**：将核心服务与混部项目隔离（独立机器或容器 cgroup 限额）；后续将长耗时 Run 队列与 SSE 事件总线外置（如 Redis / BullMQ），支持零停机发布与多实例横向扩展。
+
+2. **可观测性体系（日志 / 指标 / 追踪 / 告警）**
+   - **日志集中检索**：基于现有 `nestjs-pino` 结构化 JSON 日志接入腾讯云 CLS 或轻量 Grafana + Loki，替代手工 SSH + `journalctl` 排查。
+   - **核心指标监控**：暴露 Event Loop Lag（主线程卡顿预警）、HTTP QPS / P95 / P99 / 5xx 率、活跃 SSE 连接数、并发 Run 数、堆内存与 GC 耗时、工具耗时与失败率。
+   - **异常追踪与主动告警**：接入 Sentry（或轻量 GlitchTip）聚合线上异常堆栈；配置飞书 / 钉钉 / 企微 Webhook 告警（`/healthz` 探测失败、5xx 突增、CPU 持续 >90%、内存/磁盘 >85%）。
+   - **Agent 链路追踪**：接入 Langfuse，可视化每次 Run 的多轮调用树、完整 Prompt/Completion、Token 成本与 Prompt Cache 命中率。
+
+3. **数据管理与持久化治理**
+   - **自动备份与恢复演练**：每日定时执行 `pg_dump` 压缩并上传腾讯云 COS（复用现有 COS SDK 能力），定期开展真实恢复演练。
+   - **生命周期与磁盘清理**：为 `artifacts/`、`.cache`、临时文件及持续膨胀的历史表建立 TTL 与冷数据归档清理任务，防止磁盘写满（当前 `/` 使用率已达 `72%`）。
+   - **内部运维与数据管理后台（Admin Console）**：提供活跃 Run 监控与一键强制终止、用户用量与 Token 成本统计、会话/Trace 回放、模型路由与功能开关管理。
+   - **数据库治理**：开启 Postgres `pg_stat_statements` 慢查询监控、严格控制连接池上限、规范无锁/兼容 Schema 迁移。
+
+4. **Agent 评估与成本治理**
+   - **离线评测集（Offline Evals）**：建设 30–50 条核心场景 Golden Dataset，结合确定性断言（工具选择、参数 Schema 校验、耗时与 Token 预算）和 LLM-as-a-Judge 回归打分。
+   - **线上 Bad Case 回流**：将用户点踩、重试、工具报错、异常取消样本沉淀回评测集，形成“发现问题 → 入库评测 → 修复验证”闭环。
+   - **Token 成本与预算治理（FinOps）**：落地单用户/单日费用熔断、单次 Run 预算上限与 Prompt Cache 命中率监控（重点治理上下文前缀抖动与超大 MCP definitions 占用）。
+
+5. **发布、部署与环境隔离（CI/CD）**
+   - **自动化发布与回滚**：通过 GitHub Actions 自动构建、执行 `prisma migrate deploy`、发布后自动运行冒烟测试（`deploy/smoke-chat.cjs`），失败自动回滚至上一版本。
+   - **环境隔离**：建设与生产隔离的 Staging 预发环境（独立数据库、COS 与 API Key），避免直接在生产环境试错。
+
+6. **安全与风控基线**
+   - 补齐 `web_fetch` 302 重定向后的 SSRF 二次校验、响应体大小硬上限、上传文件类型与大小白名单。
+   - 持续审计日志与异常堆栈脱敏，确保 `.env` 密钥、用户 Token 与 MCP 凭证不泄露。
+
+### 14.3 落地优先级路线图（P0 / P1 / P2）
+
+| 优先级 | 改造项 | 目标 | 状态 |
+| --- | --- | --- | --- |
+| P0 | `web_fetch` 与重解析 Worker 隔离 + 硬超时 + 体积上限 | 杜绝单请求阻塞 Node 主线程导致全站卡死 | planned |
+| P0 | 服务探活自愈 + 资源硬限额 + Webhook 告警 | 进程假死自动恢复、资源不互踩、故障分钟级感知 | planned |
+| P0 | 每日 Postgres 自动备份至 COS + 基础限流与并发 Run 控制 | 保障核心数据可恢复、防止突发流量打垮服务 | planned |
+| P1 | 集中日志（CLS/Loki）+ Sentry + Langfuse 接入 | 故障与 Agent 链路可快速检索、可追踪 | planned |
+| P1 | 最小化 Admin 运维后台 + 定时磁盘/冷数据清理脚本 | 支持活跃 Run 强停、成本排查与磁盘水位控制 | planned |
+| P1 | GitHub Actions 自动发布、迁移与冒烟回滚 + Staging 环境 | 消除手工部署风险，隔离研发测试与生产环境 | planned |
+| P2 | Agent 离线评测集（Eval）+ 线上 Bad Case 回流 + FinOps 预算 | 保障 Prompt/工具迭代质量可控、Token 成本可治理 | planned |
+| P2 | 核心服务独立部署 + Run 队列/SSE 总线外置解耦 | 消除混部干扰，支持零停机发布与多实例扩展 | planned |

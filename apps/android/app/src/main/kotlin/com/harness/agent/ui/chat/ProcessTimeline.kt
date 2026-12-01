@@ -41,11 +41,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import com.harness.agent.coreui.motion.rememberHarnessReduceMotion
 import com.harness.agent.coreui.markdown.ChatMarkdown
@@ -70,13 +66,12 @@ private const val REASONING_BODY_PADDING_TOP_DP = 6
 private const val REASONING_BODY_PADDING_END_DP = 12
 private const val REASONING_BODY_PADDING_BOTTOM_DP = 8
 private const val REASONING_STEP_EXTRA_BOTTOM_DP = 2
-private const val REASONING_CONTENT_ANIM_MS = 220
-private const val REASONING_FADE_IN_MS = 160
-private const val REASONING_CHEVRON_ANIM_MS = 140
+private const val REASONING_CONTENT_ANIM_MS = 160
+private const val REASONING_FADE_IN_MS = 140
+private const val REASONING_EXIT_ANIM_MS = 120
+private const val REASONING_CHEVRON_ANIM_MS = 150
 /** 对齐 Web `.ai-reasoning__content`（略低于 Web 420px，移动端更紧凑）。 */
 private const val REASONING_CONTENT_MAX_HEIGHT_DP = 240
-/** 对齐 Web `.ai-reasoning__content::before/::after`。 */
-private const val REASONING_EDGE_FADE_HEIGHT_DP = 18
 /** 对齐 Web `ai-elements/reasoning.tsx` `AUTO_CLOSE_DELAY`。 */
 private const val REASONING_AUTO_CLOSE_MS = 1000L
 /** 对齐 Web `.ai-reasoning__trigger` gap，Chevron 紧贴文案而非行尾。 */
@@ -485,7 +480,6 @@ private fun ProcessTimelineReasoningScrollBody(
     streaming: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val colors = LocalHarnessColors.current
     val scrollState = rememberScrollState()
     var userPinnedAway by remember { mutableStateOf(false) }
     LaunchedEffect(scrollState.isScrollInProgress) {
@@ -501,34 +495,10 @@ private fun ProcessTimelineReasoningScrollBody(
             scrollState.scrollTo(scrollState.maxValue)
         }
     }
-    val fadeHeight = REASONING_EDGE_FADE_HEIGHT_DP.dp
     Box(
         modifier =
             modifier
-                .heightIn(max = REASONING_CONTENT_MAX_HEIGHT_DP.dp)
-                .drawWithContent {
-                    drawContent()
-                    val fadeHeightPx = fadeHeight.toPx()
-                    drawRect(
-                        brush =
-                            Brush.verticalGradient(
-                                colors = listOf(colors.canvas, Color.Transparent),
-                                startY = 0f,
-                                endY = fadeHeightPx,
-                            ),
-                        size = Size(size.width, fadeHeightPx),
-                    )
-                    drawRect(
-                        brush =
-                            Brush.verticalGradient(
-                                colors = listOf(Color.Transparent, colors.canvas),
-                                startY = size.height - fadeHeightPx,
-                                endY = size.height,
-                            ),
-                        topLeft = Offset(0f, size.height - fadeHeightPx),
-                        size = Size(size.width, fadeHeightPx),
-                    )
-                },
+                .heightIn(max = REASONING_CONTENT_MAX_HEIGHT_DP.dp),
     ) {
         Column(
             modifier =
@@ -665,7 +635,7 @@ private fun ProcessTimelineStep(
 /** 展开：高度 + 淡入；收起：仅纵向收缩（内容随高度裁剪，避免先 fadeOut 再缩盒）。 */
 private fun processTimelineBodyEnter(reduceMotion: Boolean) =
     if (reduceMotion) {
-        fadeIn(animationSpec = tween(durationMillis = 0))
+        fadeIn(animationSpec = tween(durationMillis = REASONING_EXIT_ANIM_MS))
     } else {
         expandVertically(
             animationSpec = tween(durationMillis = REASONING_CONTENT_ANIM_MS),
@@ -675,11 +645,11 @@ private fun processTimelineBodyEnter(reduceMotion: Boolean) =
 
 private fun processTimelineBodyExit(reduceMotion: Boolean) =
     if (reduceMotion) {
-        fadeOut(animationSpec = tween(durationMillis = 0))
+        fadeOut(animationSpec = tween(durationMillis = REASONING_EXIT_ANIM_MS))
     } else {
         shrinkVertically(
-            animationSpec = tween(durationMillis = REASONING_CONTENT_ANIM_MS),
+            animationSpec = tween(durationMillis = REASONING_EXIT_ANIM_MS),
             shrinkTowards = UiAlignment.Top,
-        )
+        ) + fadeOut(animationSpec = tween(durationMillis = REASONING_EXIT_ANIM_MS))
     }
 

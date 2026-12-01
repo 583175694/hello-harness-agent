@@ -274,6 +274,7 @@ export class HarmonyMobileEngine {
   async selectSession(sessionId: string): Promise<void> {
     if (this.selectedSessionId !== sessionId) {
       this.resetWorkbenchChrome();
+      this.composerSkills = [];
     }
     this.selectedSessionId = sessionId;
     if (this.pendingSessions.has(sessionId)) {
@@ -414,6 +415,7 @@ export class HarmonyMobileEngine {
     this.selectedSessionId = undefined;
     this.liveRun = undefined;
     this.workbenchRunId = undefined;
+    this.composerSkills = [];
     this.resetWorkbenchChrome();
     this.snapshot = HarmonyCoreSessionMapper.emptyLanding();
     this.snapshot.sessionDrawer.sessions =
@@ -871,7 +873,7 @@ export class HarmonyMobileEngine {
       return;
     }
     const sessionId = this.selectedSessionId;
-    if (sessionId !== undefined && this.pendingSessions.has(sessionId)) {
+    if (sessionId !== undefined) {
       await this.loadSessionDetail(sessionId, true);
     }
   }
@@ -951,7 +953,10 @@ export class HarmonyMobileEngine {
       return;
     }
     const msgs = this.sessionMessages.get(sessionId) ?? [];
-    const runId = this.workbenchRunId ?? HarmonyMobileEngine.latestAssistantRunIdFromMessages(msgs);
+    const activeRunId = this.liveRun !== undefined && !HarmonyRunLiveReducer.isTerminal(this.liveRun.deliveryStatus)
+      ? this.liveRun.runId
+      : undefined;
+    const runId = activeRunId ?? this.workbenchRunId ?? HarmonyMobileEngine.latestAssistantRunIdFromMessages(msgs);
     if (runId === undefined) {
       return;
     }

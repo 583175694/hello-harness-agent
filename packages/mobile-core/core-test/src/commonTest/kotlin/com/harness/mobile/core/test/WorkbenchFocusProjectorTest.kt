@@ -54,7 +54,9 @@ class WorkbenchFocusProjectorTest {
     }
 
     @Test
-    fun sourceKindMapsToSourcesTab() {
-        assertEquals("sources", WorkbenchFocusProjector.viewFromKind("source"))
+    fun sourceAndReportKindsMapToActivityTab() {
+        assertEquals("activity", WorkbenchFocusProjector.viewFromKind("source"))
+        assertEquals("activity", WorkbenchFocusProjector.viewFromKind("report"))
+        assertEquals("artifact", WorkbenchFocusProjector.viewFromKind("artifact"))
     }
 }

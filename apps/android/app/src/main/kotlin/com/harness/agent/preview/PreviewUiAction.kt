@@ -26,6 +26,8 @@ sealed interface PreviewUiAction {
 
     data class AddSkill(val skill: String) : PreviewUiAction
 
+    data class RemoveSkill(val skill: String) : PreviewUiAction
+
     data class AddAttachment(val fileName: String) : PreviewUiAction
 
     data class RemoveAttachment(val fileId: String) : PreviewUiAction

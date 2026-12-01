@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import WebKit
 
 struct PreviewSettingsRootView: View {
     @Bindable var preferences: PreviewAppPreferences
@@ -12,8 +13,7 @@ struct PreviewSettingsRootView: View {
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        AppScaffold(title: "设置") {
-            VStack(spacing: 0) {
+        VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     settingsGroup(sectionLabel: "通用") {
@@ -76,8 +76,11 @@ struct PreviewSettingsRootView: View {
                 .padding(.top, 12)
                 .padding(.bottom, 8)
             }
-            }
         }
+        .padding(.horizontal, 16)
+        .background(HarnessColors.canvas(colorScheme).ignoresSafeArea())
+        .navigationTitle("设置")
+        .navigationBarTitleDisplayMode(.inline)
     }
 
     private func settingsFontSizeRow(value: Int, onDecrement: @escaping () -> Void, onIncrement: @escaping () -> Void) -> some View {
@@ -150,7 +153,7 @@ struct PreviewConnectionSettingsView: View {
                 .padding(.vertical, 8)
             }
         }
-        .background(HarnessColors.canvas(colorScheme))
+        .background(HarnessColors.canvas(colorScheme).ignoresSafeArea())
         .navigationTitle("连接")
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -205,8 +208,9 @@ struct PreviewMcpListView: View {
             .padding(.top, 12)
             .padding(.bottom, 8)
         }
-        .background(HarnessColors.canvas(colorScheme))
+        .background(HarnessColors.canvas(colorScheme).ignoresSafeArea())
         .navigationTitle("MCP 服务器")
+        .navigationBarTitleDisplayMode(.inline)
         .task(id: preferences.apiBaseUrl) {
             await reloadMcpList()
         }
@@ -291,8 +295,9 @@ struct PreviewMcpFormView: View {
             .padding(.top, 12)
             .padding(.bottom, 8)
         }
-        .background(HarnessColors.canvas(colorScheme))
+        .background(HarnessColors.canvas(colorScheme).ignoresSafeArea())
         .navigationTitle(serverId == "new" ? "新建 MCP" : "编辑 MCP")
+        .navigationBarTitleDisplayMode(.inline)
         .task(id: serverId) {
             await loadMcpForm()
         }
@@ -430,11 +435,11 @@ struct PreviewLoginView: View {
                     Text("良朋在侧，虚席以待")
                         .font(.system(size: 28, weight: .bold))
                         .multilineTextAlignment(.center)
-                        .foregroundStyle(Color.black)
+                        .foregroundStyle(HarnessColors.primary)
                         .padding(.top, heroToTitleGap)
                     Text("言未尽而可续，事未已而随形")
                         .font(.system(size: 15))
-                        .foregroundStyle(Color(red: 0.60, green: 0.60, blue: 0.60))
+                        .foregroundStyle(HarnessColors.muted)
                         .multilineTextAlignment(.center)
                         .padding(.top, 8)
                     loginPhoneField
@@ -455,7 +460,22 @@ struct PreviewLoginView: View {
             }
             .scrollDismissesKeyboard(.interactively)
         }
-        .background(Color.white.ignoresSafeArea())
+        .background(HarnessColors.canvas.ignoresSafeArea())
+        .overlay(alignment: .topLeading) {
+            Button {
+                dismiss()
+            } label: {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(HarnessColors.primary)
+                    .frame(width: 40, height: 40)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .padding(.leading, 12)
+            .padding(.top, 8)
+            .accessibilityLabel("返回")
+        }
         .toolbar(.hidden, for: .navigationBar)
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { notification in
             guard let frame = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
@@ -501,21 +521,21 @@ struct PreviewLoginView: View {
     private var loginPhoneField: some View {
         HStack(spacing: 10) {
             HarnessSymbol.image("iphone", size: 20)
-                .foregroundStyle(Color(red: 0.67, green: 0.67, blue: 0.67))
+                .foregroundStyle(HarnessColors.muted)
                 .padding(.trailing, 2)
             TextField("Enter your phone number", text: $phone)
                 .keyboardType(.phonePad)
                 .font(.system(size: 16))
-                .foregroundStyle(Color(red: 0.20, green: 0.20, blue: 0.20))
+                .foregroundStyle(HarnessColors.primary)
                 .focused($focusedField, equals: .phone)
         }
         .padding(.horizontal, 16)
         .frame(height: 52)
-        .background(Color.white)
+        .background(HarnessColors.surface)
         .clipShape(RoundedRectangle(cornerRadius: fieldCornerRadius, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: fieldCornerRadius, style: .continuous)
-                .stroke(Color(red: 0.90, green: 0.90, blue: 0.90), lineWidth: 1)
+                .stroke(HarnessColors.composerBorder, lineWidth: 1)
         )
     }
 
@@ -523,15 +543,15 @@ struct PreviewLoginView: View {
         TextField("Enter verification code", text: $code)
             .keyboardType(.numberPad)
             .font(.system(size: 16))
-            .foregroundStyle(Color(red: 0.20, green: 0.20, blue: 0.20))
+            .foregroundStyle(HarnessColors.primary)
             .focused($focusedField, equals: .code)
             .padding(.horizontal, 16)
             .frame(height: 52)
-            .background(Color.white)
+            .background(HarnessColors.surface)
             .clipShape(RoundedRectangle(cornerRadius: fieldCornerRadius, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: fieldCornerRadius, style: .continuous)
-                    .stroke(Color(red: 0.90, green: 0.90, blue: 0.90), lineWidth: 1)
+                    .stroke(HarnessColors.composerBorder, lineWidth: 1)
             )
     }
 
@@ -539,10 +559,10 @@ struct PreviewLoginView: View {
         Button(action: submit) {
             Text(buttonLabel)
                 .font(.system(size: 16, weight: .medium))
-                .foregroundStyle(Color.white)
+                .foregroundStyle(HarnessColors.primaryForeground)
                 .frame(maxWidth: .infinity)
                 .frame(height: 52)
-                .background(Color(red: 0.10, green: 0.10, blue: 0.10).opacity(canSubmit ? 1 : 0.35))
+                .background(HarnessColors.primary.opacity(canSubmit ? 1 : 0.35))
                 .clipShape(RoundedRectangle(cornerRadius: fieldCornerRadius, style: .continuous))
         }
         .buttonStyle(.plain)
@@ -668,8 +688,9 @@ struct PreviewMemoryHubView: View {
             }
             .padding(.vertical, 8)
         }
-        .background(HarnessColors.canvas(colorScheme))
+        .background(HarnessColors.canvas(colorScheme).ignoresSafeArea())
         .navigationTitle("记忆")
+        .navigationBarTitleDisplayMode(.inline)
         .task(id: preferences.apiBaseUrl) {
             await reloadMemoryHub()
         }
@@ -908,6 +929,8 @@ struct SettingsNavRowLabelView: View {
                     .foregroundStyle(HarnessColors.composerPlaceholder(colorScheme))
             }
         }
+        .frame(maxWidth: .infinity)
+        .contentShape(Rectangle())
     }
 }
 
@@ -943,6 +966,7 @@ struct PreviewReportReaderView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dismiss) private var dismiss
     @State private var state: ReaderContentState = .loading
+    @State private var downloading = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -959,7 +983,31 @@ struct PreviewReportReaderView: View {
                     .foregroundStyle(HarnessColors.secondary(colorScheme))
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                Color.clear.frame(width: 40, height: 48)
+                if let target, let loadDownload {
+                    Button {
+                        guard !downloading else { return }
+                        downloading = true
+                        Task {
+                            defer { downloading = false }
+                            switch await loadDownload(target) {
+                            case .success(let result):
+                                ReaderFileSharing.present(data: result.bytes, fileName: result.fileName, contentType: result.contentType)
+                            case .failure(let error):
+                                state = .error(readerMessage(error))
+                            }
+                        }
+                    } label: {
+                        Image(systemName: "square.and.arrow.down")
+                            .font(.system(size: 16, weight: .medium))
+                            .foregroundStyle(HarnessColors.secondary(colorScheme))
+                            .frame(width: 40, height: 48)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(downloading)
+                    .accessibilityLabel("下载或分享文件")
+                } else {
+                    Color.clear.frame(width: 40, height: 48)
+                }
             }
             .padding(.horizontal, 4)
             .background(HarnessColors.canvas(colorScheme))
@@ -984,10 +1032,12 @@ struct PreviewReportReaderView: View {
                     }
                 case .image(let data):
                     ZoomableReaderImage(data: data)
+                case .html(let html):
+                    ReaderHtmlWebView(html: html)
                 }
             }
         }
-        .background(HarnessColors.canvas(colorScheme))
+        .background(HarnessColors.canvas(colorScheme).ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
         .task(id: target) { await load() }
     }
@@ -1069,6 +1119,7 @@ enum ReaderContentState: Equatable {
     case unsupported(String)
     case text(String)
     case image(Data)
+    case html(String)
 }
 
 private extension ReaderPreviewContent {
@@ -1081,12 +1132,37 @@ private extension ReaderPreviewContent {
         }
         if type.hasPrefix("image/") || kind == "image" { return .image(bytes) }
         if type.contains("html") || kind == "html" {
-            return .unsupported("HTML 文件需用浏览器或系统应用打开。")
+            return .html(String(data: bytes, encoding: .utf8) ?? "")
         }
         if type.hasPrefix("text/") || type.contains("json") || ["markdown", "json", "text"].contains(kind) {
             return .text(String(data: bytes, encoding: .utf8) ?? "")
         }
         return .unsupported("\(type.isEmpty ? target.fileName : type) 需用系统应用打开。")
+    }
+}
+
+private struct ReaderHtmlWebView: UIViewRepresentable {
+    let html: String
+
+    final class Coordinator {
+        var lastLoadedHtml: String?
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> WKWebView {
+        let config = WKWebViewConfiguration()
+        let webView = WKWebView(frame: .zero, configuration: config)
+        webView.isOpaque = false
+        webView.backgroundColor = .clear
+        webView.scrollView.backgroundColor = .clear
+        return webView
+    }
+
+    func updateUIView(_ webView: WKWebView, context: Context) {
+        guard context.coordinator.lastLoadedHtml != html else { return }
+        context.coordinator.lastLoadedHtml = html
+        webView.loadHTMLString(html, baseURL: nil)
     }
 }
 

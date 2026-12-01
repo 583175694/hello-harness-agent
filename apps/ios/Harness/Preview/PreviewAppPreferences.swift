@@ -70,7 +70,8 @@ final class PreviewAppPreferences {
         memoryEntries = Self.loadMemory(from: defaults) ?? Self.defaultMemory
     }
 
-    func resolveComposerBlock() -> PreviewComposerBlockKind {
+    func resolveComposerBlock(coreEngineActive: Bool = true) -> PreviewComposerBlockKind {
+        guard coreEngineActive else { return .none }
         if !apiBaseUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !isLoggedIn {
             return .loginRequired
         }

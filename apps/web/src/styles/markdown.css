@@ -62,9 +62,11 @@
     color 140ms ease,
     text-decoration-color 140ms ease;
 }
-.markdown-content a:hover {
-  color: var(--markdown-link-hover);
-  text-decoration-color: currentColor;
+@media (hover: hover) {
+  .markdown-content a:hover {
+    color: var(--markdown-link-hover);
+    text-decoration-color: currentColor;
+  }
 }
 .markdown-content strong {
   color: var(--markdown-heading);
@@ -268,8 +270,10 @@
   background: var(--theme-sidebar);
   font-weight: 500;
 }
-.markdown-content tbody tr:hover {
-  background: var(--theme-surface-subtle);
+@media (hover: hover) {
+  .markdown-content tbody tr:hover {
+    background: var(--theme-surface-subtle);
+  }
 }
 .markdown-content img {
   display: block;
@@ -409,10 +413,15 @@
   border-radius: 5px;
   color: var(--theme-terminal-icon);
 }
-.markdown-content [data-streamdown='code-block-actions'] button:hover,
 .markdown-content [data-streamdown='code-block-actions'] button:focus-visible {
   color: var(--theme-terminal-fg);
   background: var(--theme-terminal-icon-hover-bg);
+}
+@media (hover: hover) {
+  .markdown-content [data-streamdown='code-block-actions'] button:hover {
+    color: var(--theme-terminal-fg);
+    background: var(--theme-terminal-icon-hover-bg);
+  }
 }
 .markdown-content [data-streamdown='code-block-body'] code span {
   color: var(--sdm-c, inherit) !important;

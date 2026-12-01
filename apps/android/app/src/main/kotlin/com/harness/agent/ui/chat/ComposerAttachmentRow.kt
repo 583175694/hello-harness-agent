@@ -3,7 +3,9 @@ package com.harness.agent.ui.chat
 import androidx.compose.foundation.background
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -14,15 +16,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Tag
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -38,22 +43,51 @@ import com.harness.agent.model.ComposerAttachmentItem
 fun ComposerSkillChips(
     skills: List<String>,
     modifier: Modifier = Modifier,
+    onRemoveSkill: ((String) -> Unit)? = null,
 ) {
     if (skills.isEmpty()) return
     val colors = LocalHarnessColors.current
-    Row(modifier = modifier, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    Row(
+        modifier = modifier.horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
         skills.forEach { name ->
+            val chipInteraction = androidx.compose.runtime.remember { MutableInteractionSource() }
             Row(
                 modifier =
                     Modifier
+                        .clip(RoundedCornerShape(999.dp))
                         .background(colors.subtle, RoundedCornerShape(999.dp))
                         .border(1.dp, colors.composerBorder, RoundedCornerShape(999.dp))
+                        .then(
+                            if (onRemoveSkill != null) {
+                                Modifier.clickable(
+                                    interactionSource = chipInteraction,
+                                    indication = null,
+                                ) { onRemoveSkill(name) }
+                            } else {
+                                Modifier
+                            },
+                        )
                         .padding(horizontal = 8.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Text(text = "▣", fontSize = 12.sp, color = colors.link)
+                Icon(
+                    imageVector = Icons.Rounded.Tag,
+                    contentDescription = null,
+                    modifier = Modifier.size(12.dp),
+                    tint = colors.link,
+                )
                 Text(text = name, fontSize = 12.sp, color = colors.link, maxLines = 1)
+                if (onRemoveSkill != null) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "移除 Skill $name",
+                        modifier = Modifier.size(12.dp),
+                        tint = colors.muted,
+                    )
+                }
             }
         }
     }
@@ -110,18 +144,6 @@ private fun ComposerAttachmentItemCard(
             .border(1.dp, colors.composerBorder, shape)
     if (isImageAttachment(item.fileName) || item.mediaType.startsWith("image/")) {
         Box(modifier = cardModifier.size(stripHeight).clip(shape)) {
-            if (onRemove != null) {
-                androidx.compose.material3.IconButton(
-                    onClick = onRemove,
-                    modifier = Modifier.align(Alignment.TopEnd).size(24.dp),
-                ) {
-                    Icon(
-                        Icons.Rounded.Close,
-                        contentDescription = "移除附件 ${item.fileName}",
-                        modifier = Modifier.size(14.dp),
-                    )
-                }
-            }
             if (!item.previewUri.isNullOrBlank()) {
                 HarnessAuthedAsyncImage(
                     fileId = item.id,
@@ -152,6 +174,32 @@ private fun ComposerAttachmentItemCard(
                     contentAlignment = Alignment.Center,
                 ) {
                     CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                }
+            }
+            if (onRemove != null) {
+                val closeInteraction = androidx.compose.runtime.remember { MutableInteractionSource() }
+                Box(
+                    modifier =
+                        Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(3.dp)
+                            .size(18.dp)
+                            .clip(CircleShape)
+                            .background(colors.surface.copy(alpha = 0.92f))
+                            .border(0.75.dp, colors.composerBorder, CircleShape)
+                            .clickable(
+                                interactionSource = closeInteraction,
+                                indication = null,
+                                onClick = onRemove,
+                            ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Rounded.Close,
+                        contentDescription = "移除附件 ${item.fileName}",
+                        modifier = Modifier.size(11.dp),
+                        tint = colors.secondary,
+                    )
                 }
             }
         }
@@ -194,14 +242,28 @@ private fun ComposerAttachmentCard(
                 overflow = TextOverflow.Clip,
             )
             if (onRemove != null) {
-                androidx.compose.material3.IconButton(
-                    onClick = onRemove,
-                    modifier = Modifier.align(Alignment.TopEnd).size(24.dp),
+                val closeInteraction = androidx.compose.runtime.remember { MutableInteractionSource() }
+                Box(
+                    modifier =
+                        Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(3.dp)
+                            .size(18.dp)
+                            .clip(CircleShape)
+                            .background(colors.surface.copy(alpha = 0.92f))
+                            .border(0.75.dp, colors.composerBorder, CircleShape)
+                            .clickable(
+                                interactionSource = closeInteraction,
+                                indication = null,
+                                onClick = onRemove,
+                            ),
+                    contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         Icons.Rounded.Close,
                         contentDescription = "移除附件 $fileName",
-                        modifier = Modifier.size(14.dp),
+                        modifier = Modifier.size(11.dp),
+                        tint = colors.secondary,
                     )
                 }
             }
@@ -245,7 +307,19 @@ private fun ComposerAttachmentCard(
                 modifier = Modifier.weight(1f, fill = false),
             )
             if (onRemove != null) {
-                androidx.compose.material3.IconButton(onClick = onRemove, modifier = Modifier.size(24.dp)) {
+                val closeInteraction = androidx.compose.runtime.remember { MutableInteractionSource() }
+                Box(
+                    modifier =
+                        Modifier
+                            .size(20.dp)
+                            .clip(CircleShape)
+                            .clickable(
+                                interactionSource = closeInteraction,
+                                indication = null,
+                                onClick = onRemove,
+                            ),
+                    contentAlignment = Alignment.Center,
+                ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
                         contentDescription = "移除附件 $fileName",

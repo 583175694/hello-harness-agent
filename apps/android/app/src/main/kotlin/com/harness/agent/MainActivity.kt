@@ -1,9 +1,14 @@
 package com.harness.agent
 
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -40,23 +45,33 @@ import com.harness.agent.BuildConfig
 
 class MainActivity : ComponentActivity() {
     private lateinit var sessionViewModel: PreviewSessionViewModel
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    @Volatile
+    private var networkLost = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val preferencesHolder = PreviewAppPreferences(applicationContext)
-        val port = AgentSessionPortModule.create(applicationContext, preferencesHolder)
-        MainActivityFlavor.wirePreviewAuth(preferencesHolder)
-        sessionViewModel = PreviewSessionViewModel(port)
+        val factory =
+            object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                    val createdPort = AgentSessionPortModule.create(applicationContext, preferencesHolder)
+                    MainActivityFlavor.wirePreviewAuth(preferencesHolder)
+                    return PreviewSessionViewModel(createdPort) as T
+                }
+            }
+        sessionViewModel = ViewModelProvider(this, factory)[PreviewSessionViewModel::class.java]
         val viewModel = sessionViewModel
+        val port = viewModel.sessionPort
         val mcpBackend = MainActivityFlavor.mcpSettingsBackend(preferencesHolder)
         val memoryBackend = MainActivityFlavor.memorySettingsBackend(preferencesHolder)
         val initialFixture = intent?.getStringExtra(EXTRA_PREVIEW_FIXTURE) ?: DEFAULT_PREVIEW_FIXTURE
-        if (BuildConfig.USE_PREVIEW_PORT) {
-            viewModel.selectFixture(initialFixture)
-        } else {
-            viewModel.bootstrapCoreConnection()
-        }
+        viewModel.bootstrapIfNeeded(
+            usePreviewPort = BuildConfig.USE_PREVIEW_PORT,
+            initialFixture = initialFixture,
+        )
 
         setContent {
             val preferences = remember { preferencesHolder }
@@ -207,14 +222,44 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         if (!BuildConfig.USE_PREVIEW_PORT) {
             sessionViewModel.onAppForeground()
+            registerNetworkCallback()
         }
     }
 
     override fun onStop() {
         if (!BuildConfig.USE_PREVIEW_PORT) {
+            unregisterNetworkCallback()
             sessionViewModel.onAppBackground()
         }
         super.onStop()
+    }
+
+    private fun registerNetworkCallback() {
+        if (networkCallback != null) return
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        val callback =
+            object : ConnectivityManager.NetworkCallback() {
+                override fun onLost(network: Network) {
+                    networkLost = true
+                }
+
+                override fun onAvailable(network: Network) {
+                    if (!networkLost) return
+                    networkLost = false
+                    runOnUiThread { sessionViewModel.onNetworkRestored() }
+                }
+            }
+        runCatching {
+            cm.registerDefaultNetworkCallback(callback)
+            networkCallback = callback
+        }
+    }
+
+    private fun unregisterNetworkCallback() {
+        val callback = networkCallback ?: return
+        networkCallback = null
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        runCatching { cm.unregisterNetworkCallback(callback) }
     }
 
     companion object {

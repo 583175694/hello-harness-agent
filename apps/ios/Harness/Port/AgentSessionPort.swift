@@ -70,6 +70,7 @@ extension AgentSessionPort {
     func deleteSession(sessionId: String) async {}
     func submitComposerText(_ text: String, modelId: String? = nil, reasoningEffort: String? = nil, skillNames: [String] = []) async -> Bool { true }
     func addComposerSkill(_ skill: String) {}
+    func removeComposerSkill(_ skill: String) {}
     func uploadComposerAttachment(fileName: String, data: Data, mediaType: String) async throws {}
     func removeComposerAttachment(fileId: String) {}
     func respondClarification(_ answer: String) async {}

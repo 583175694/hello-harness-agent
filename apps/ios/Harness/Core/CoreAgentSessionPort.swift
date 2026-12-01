@@ -118,17 +118,26 @@ final class CoreAgentSessionPort: AgentSessionPort {
 
     func selectSession(sessionId: String) async {
         clearComposerAttachments()
+        clearComposerSkills()
         bridge.selectSession(sessionId: sessionId)
     }
 
     func beginNewConversation() async {
         clearComposerAttachments()
+        clearComposerSkills()
         bridge.beginNewConversation()
     }
 
     private func clearComposerAttachments() {
         composerAttachments.removeAll()
         sessionState = mergeComposerState(sessionState)
+        onSessionStateChange?(sessionState)
+    }
+
+    private func clearComposerSkills() {
+        guard !composerSkills.isEmpty else { return }
+        composerSkills.removeAll()
+        sessionState = sessionState.withComposerSkills([])
         onSessionStateChange?(sessionState)
     }
 
@@ -143,6 +152,7 @@ final class CoreAgentSessionPort: AgentSessionPort {
     func deleteSession(sessionId: String) async {
         if sessionState.scenarioId == sessionId {
             clearComposerAttachments()
+            clearComposerSkills()
         }
         bridge.deleteSession(sessionId: sessionId)
     }
@@ -151,6 +161,14 @@ final class CoreAgentSessionPort: AgentSessionPort {
         let normalized = skill.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !normalized.isEmpty, !composerSkills.contains(normalized), composerSkills.count < 6 else { return }
         composerSkills.append(normalized)
+        sessionState = sessionState.withComposerSkills(composerSkills)
+        onSessionStateChange?(sessionState)
+    }
+
+    func removeComposerSkill(_ skill: String) {
+        let normalized = skill.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !normalized.isEmpty else { return }
+        composerSkills.removeAll { $0 == normalized }
         sessionState = sessionState.withComposerSkills(composerSkills)
         onSessionStateChange?(sessionState)
     }

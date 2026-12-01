@@ -66,6 +66,8 @@ interface AgentSessionPort {
 
     fun setWorkbenchOpen(open: Boolean) {}
 
+    fun setWorkbenchFollowMode(mode: String) {}
+
     fun clearWorkbenchFocusHint() {}
 
     suspend fun loadOlderMessages(sessionId: String) {}
@@ -102,6 +104,8 @@ interface AgentSessionPort {
     /** B3：Core 联调时本地累积 Skill，随下次 createRun 提交。 */
     fun addComposerSkill(skill: String) {}
 
+    fun removeComposerSkill(skill: String) {}
+
     suspend fun uploadComposerAttachment(
         fileName: String,
         bytes: ByteArray,
@@ -111,6 +115,7 @@ interface AgentSessionPort {
 
     fun removeComposerAttachment(fileId: String) {}
 
+    fun close() {}
 }
 
 data class PreviewFixtureDescriptor(

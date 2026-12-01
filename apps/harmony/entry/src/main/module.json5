@@ -7,6 +7,11 @@
     deviceTypes: ['phone'],
     deliveryWithInstall: true,
     pages: '$profile:main_pages',
+    requestPermissions: [
+      {
+        name: 'ohos.permission.GET_NETWORK_INFO',
+      },
+    ],
     abilities: [
       {
         name: 'EntryAbility',
@@ -16,6 +21,7 @@
         label: '$string:EntryAbility_label',
         startWindowIcon: '$media:icon',
         startWindowBackground: '$color:start_window_background',
+        orientation: 'portrait',
         exported: true,
         skills: [
           {

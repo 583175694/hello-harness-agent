@@ -1,5 +1,11 @@
+import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
+
+private enum PendingAttachmentPicker {
+    case photos
+    case files
+}
 
 struct ComposerStackView: View {
     let state: ComposerState
@@ -13,15 +19,27 @@ struct ComposerStackView: View {
     var skillPickerNames: [String] = ComposerCatalogDefaults.previewSkills
     var onSkillSheetOpen: () -> Void = {}
     var onClearComposerRevisionSeed: () -> Void = {}
+    var sessionKey: String = ""
     var onSendComposerText: ((String, String?, String?, [String], @escaping (Bool) -> Void) -> Void)? = nil
     @State private var draft: String = ""
+    @State private var draftsBySession: [String: String] = [:]
     @State private var fileImporterOpen = false
+    @State private var photoPickerOpen = false
+    @State private var selectedPhotoItems: [PhotosPickerItem] = []
+    @State private var pendingPicker: PendingAttachmentPicker?
     @State private var clarificationAnswer: String = ""
     @State private var modelOpen = false
     @State private var attachOpen = false
     @State private var skillOpen = false
     @State private var selectedModelId: String
     @State private var reasoningEffort: String
+    @State private var pickingImagesOnly = false
+    @Environment(\.appToast) private var appToast
+
+    private static let maxImageAttachments = 9
+    private static let maxFileAttachments = 4
+    private static let maxComposerSkills = 6
+    private static let maxAttachmentBytes = 20 * 1024 * 1024
 
     private var modelChipLabel: String {
         let catalog = modelCatalog.isEmpty ? ComposerCatalogDefaults.previewModels : modelCatalog
@@ -63,6 +81,7 @@ struct ComposerStackView: View {
         skillPickerNames: [String] = ComposerCatalogDefaults.previewSkills,
         onSkillSheetOpen: @escaping () -> Void = {},
         onClearComposerRevisionSeed: @escaping () -> Void = {},
+        sessionKey: String = "",
         onSendComposerText: ((String, String?, String?, [String], @escaping (Bool) -> Void) -> Void)? = nil
     ) {
         self.state = state
@@ -76,6 +95,7 @@ struct ComposerStackView: View {
         self.skillPickerNames = skillPickerNames
         self.onSkillSheetOpen = onSkillSheetOpen
         self.onClearComposerRevisionSeed = onClearComposerRevisionSeed
+        self.sessionKey = sessionKey
         self.onSendComposerText = onSendComposerText
         _selectedModelId = State(initialValue: ComposerModelMenuLabels.resolveModelId(from: state.selectedModelLabel))
         _reasoningEffort = State(initialValue: ComposerModelMenuLabels.resolveReasoning(from: state.selectedModelLabel))
@@ -87,7 +107,16 @@ struct ComposerStackView: View {
             composerBubbleShell
         }
         .padding(.horizontal, 12)
-        .sheet(isPresented: $attachOpen) {
+        .sheet(isPresented: $attachOpen, onDismiss: {
+            guard let next = pendingPicker else { return }
+            pendingPicker = nil
+            switch next {
+            case .photos:
+                photoPickerOpen = true
+            case .files:
+                fileImporterOpen = true
+            }
+        }) {
             attachmentSheet
         }
         .sheet(isPresented: $modelOpen) {
@@ -95,6 +124,26 @@ struct ComposerStackView: View {
         }
         .sheet(isPresented: $skillOpen) {
             skillSheet
+        }
+        .photosPicker(
+            isPresented: $photoPickerOpen,
+            selection: $selectedPhotoItems,
+            maxSelectionCount: max(Self.maxImageAttachments - state.attachmentItems.filter { $0.mediaType.hasPrefix("image/") }.count, 1),
+            matching: .images
+        )
+        .onChange(of: selectedPhotoItems) { _, items in
+            guard !items.isEmpty else { return }
+            let snapshot = items
+            selectedPhotoItems = []
+            Task {
+                await handlePickedPhotos(snapshot)
+            }
+        }
+        .onChange(of: sessionKey) { oldKey, newKey in
+            if !oldKey.isEmpty {
+                draftsBySession[oldKey] = draft
+            }
+            draft = draftsBySession[newKey] ?? ""
         }
         .onChange(of: state.revisionDraftSeed) { _, seed in
             guard let seed, !seed.isEmpty else { return }
@@ -115,50 +164,126 @@ struct ComposerStackView: View {
         }
         .fileImporter(
             isPresented: $fileImporterOpen,
-            allowedContentTypes: [.item],
-            allowsMultipleSelection: false
+            allowedContentTypes: pickingImagesOnly ? [.image] : [.item],
+            allowsMultipleSelection: true
         ) { result in
-            guard useCoreAttachments, let onUploadAttachmentData else { return }
             switch result {
             case .success(let urls):
-                guard let url = urls.first else { return }
-                guard url.startAccessingSecurityScopedResource() else { return }
-                defer { url.stopAccessingSecurityScopedResource() }
-                let name = url.lastPathComponent
-                let data = (try? Data(contentsOf: url)) ?? Data()
-                guard !data.isEmpty else { return }
-                let mime = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
-                onUploadAttachmentData(name, data, mime)
+                guard !urls.isEmpty else { return }
+                Task {
+                    await handlePickedFiles(urls)
+                }
             case .failure:
                 break
             }
         }
     }
 
-    private var composerSheetHandle: some View {
-        RoundedRectangle(cornerRadius: 2, style: .continuous)
-            .fill(HarnessColors.border)
-            .frame(width: 36, height: 4)
-            .padding(.top, 10)
-            .padding(.bottom, 8)
+    private func handlePickedPhotos(_ items: [PhotosPickerItem]) async {
+        let currentImages = state.attachmentItems.filter { $0.mediaType.hasPrefix("image/") }.count
+        var remainingImages = max(Self.maxImageAttachments - currentImages, 0)
+        var skippedForLimit = 0
+        var oversizedCount = 0
+
+        for (index, item) in items.enumerated() {
+            if remainingImages <= 0 {
+                skippedForLimit += 1
+                continue
+            }
+            guard let data = try? await item.loadTransferable(type: Data.self), !data.isEmpty else {
+                continue
+            }
+            if data.count > Self.maxAttachmentBytes {
+                oversizedCount += 1
+                continue
+            }
+            remainingImages -= 1
+            let contentType = item.supportedContentTypes.first
+            let ext = contentType?.preferredFilenameExtension ?? "jpg"
+            let mime = contentType?.preferredMIMEType ?? "image/jpeg"
+            let name = "photo-\(Int(Date().timeIntervalSince1970) % 100_000)-\(index + 1).\(ext)"
+            if useCoreAttachments, let onUploadAttachmentData {
+                onUploadAttachmentData(name, data, mime)
+            } else {
+                onPreviewAction(.addAttachment(name))
+            }
+        }
+        if oversizedCount > 0 {
+            appToast.show("部分图片超过 20MB 限制，已跳过")
+        }
+        if skippedForLimit > 0 {
+            appToast.show("最多上传 \(Self.maxImageAttachments) 张图片")
+        }
+    }
+
+    private func handlePickedFiles(_ urls: [URL]) async {
+        let currentImages = state.attachmentItems.filter { $0.mediaType.hasPrefix("image/") }.count
+        let currentFiles = state.attachmentItems.count - currentImages
+        var remainingImages = max(Self.maxImageAttachments - currentImages, 0)
+        var remainingFiles = max(Self.maxFileAttachments - currentFiles, 0)
+        var skippedForLimit = 0
+        var oversizedCount = 0
+
+        for url in urls {
+            let ext = url.pathExtension
+            let mime = UTType(filenameExtension: ext)?.preferredMIMEType ?? "application/octet-stream"
+            let isImage = mime.hasPrefix("image/")
+            if isImage {
+                if remainingImages <= 0 {
+                    skippedForLimit += 1
+                    continue
+                }
+                remainingImages -= 1
+            } else {
+                if remainingFiles <= 0 {
+                    skippedForLimit += 1
+                    continue
+                }
+                remainingFiles -= 1
+            }
+            let name = url.lastPathComponent
+            let data: Data? = await Task.detached(priority: .userInitiated) {
+                guard url.startAccessingSecurityScopedResource() else { return nil }
+                defer { url.stopAccessingSecurityScopedResource() }
+                return try? Data(contentsOf: url)
+            }.value
+            guard let data, !data.isEmpty else { continue }
+            if data.count > Self.maxAttachmentBytes {
+                oversizedCount += 1
+                continue
+            }
+            if useCoreAttachments, let onUploadAttachmentData {
+                onUploadAttachmentData(name, data, mime)
+            } else {
+                onPreviewAction(.addAttachment(name))
+            }
+        }
+        if oversizedCount > 0 {
+            appToast.show("部分文件超过 20MB 限制，已跳过")
+        }
+        if skippedForLimit > 0 {
+            appToast.show("超出数量限制，部分附件未添加（图片最多 9 张，文件最多 4 个）")
+        }
     }
 
     private var attachmentSheet: some View {
         VStack(spacing: 0) {
-            composerSheetHandle
             composerSheetAction("照片与图片") {
-                if useCoreAttachments {
-                    fileImporterOpen = true
+                let currentImages = state.attachmentItems.filter { $0.mediaType.hasPrefix("image/") }.count
+                if currentImages >= Self.maxImageAttachments {
+                    appToast.show("最多上传 \(Self.maxImageAttachments) 张图片")
                 } else {
-                    onPreviewAction(.addAttachment("preview-photo.jpg"))
+                    pendingPicker = .photos
                 }
                 attachOpen = false
             }
             composerSheetAction("文件") {
-                if useCoreAttachments {
-                    fileImporterOpen = true
+                let currentFiles = state.attachmentItems.filter { !$0.mediaType.hasPrefix("image/") }.count
+                if currentFiles >= Self.maxFileAttachments {
+                    appToast.show("最多上传 \(Self.maxFileAttachments) 个文件")
                 } else {
-                    onPreviewAction(.addAttachment("document-preview.pdf"))
+                    pickingImagesOnly = false
+                    pendingPicker = .files
                 }
                 attachOpen = false
             }
@@ -166,39 +291,100 @@ struct ComposerStackView: View {
                 attachOpen = false
                 skillOpen = true
             }
-            Spacer(minLength: 28)
         }
-        .padding(.bottom, 24)
-        .presentationDetents([.fraction(0.34)])
+        .padding(.top, 16)
+        .padding(.bottom, 12)
+        .presentationDetents([.height(192)])
         .presentationDragIndicator(.visible)
     }
 
     private var modelSheet: some View {
-        VStack(spacing: 0) {
-            composerSheetHandle
-            ComposerModelMenuSheetView(
-                selectedModelId: $selectedModelId,
-                reasoningEffort: $reasoningEffort,
-                catalog: modelCatalog
-            )
-        }
-        .presentationDetents([.fraction(0.44)])
+        let count = max((modelCatalog.isEmpty ? ComposerCatalogDefaults.previewModels : modelCatalog).count, 1)
+        let sheetHeight = min(max(CGFloat(count) * 48 + 124, 220), 420)
+        return ComposerModelMenuSheetView(
+            selectedModelId: $selectedModelId,
+            reasoningEffort: $reasoningEffort,
+            catalog: modelCatalog,
+            onDismiss: { modelOpen = false }
+        )
+        .presentationDetents([.height(sheetHeight)])
         .presentationDragIndicator(.visible)
     }
 
     private var skillSheet: some View {
-        VStack(spacing: 0) {
-            composerSheetHandle
-            ForEach(skillPickerNames.map { "/\($0)" }, id: \.self) { skill in
-                composerSheetAction(skill) {
-                    onPreviewAction(.addSkill(String(skill.dropFirst())))
-                    skillOpen = false
-                }
+        let skills = skillPickerNames.isEmpty ? ComposerCatalogDefaults.previewSkills : skillPickerNames
+        let atCapacity = state.selectedSkills.count >= Self.maxComposerSkills
+        let sheetHeight = min(max(CGFloat(skills.count) * 66 + 76, 220), 420)
+        return VStack(spacing: 12) {
+            HStack {
+                Text("选择 Skill")
+                    .font(.headline)
+                    .foregroundStyle(HarnessColors.primary)
+                Spacer()
+                Text("已选 \(state.selectedSkills.count)/\(Self.maxComposerSkills)")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(HarnessColors.muted)
             }
-            Spacer(minLength: 28)
+            .padding(.horizontal, 20)
+            ScrollView {
+                VStack(spacing: 8) {
+                    ForEach(skills, id: \.self) { raw in
+                        let name = raw.hasPrefix("/") ? String(raw.dropFirst()) : raw
+                        let desc = ComposerCatalogDefaults.skillDescription(for: name)
+                        let selected = state.selectedSkills.contains(name)
+                        let enabled = selected || !atCapacity
+                        Button {
+                            if selected {
+                                onPreviewAction(.removeSkill(name))
+                            } else if !atCapacity {
+                                onPreviewAction(.addSkill(name))
+                            }
+                        } label: {
+                            HStack(spacing: 12) {
+                                Text("#")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(selected ? HarnessColors.primary : HarnessColors.secondary)
+                                    .frame(width: 30, height: 30)
+                                    .background(selected ? HarnessColors.surface : HarnessColors.subtle)
+                                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(name)
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(HarnessColors.primary)
+                                    if !desc.isEmpty {
+                                        Text(desc)
+                                            .font(.caption)
+                                            .foregroundStyle(HarnessColors.muted)
+                                            .lineLimit(1)
+                                    }
+                                }
+                                Spacer()
+                                if selected {
+                                    Image(systemName: "checkmark")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(HarnessColors.primary)
+                                }
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 10)
+                            .background(selected ? HarnessColors.subtle : HarnessColors.surface)
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .stroke(selected ? HarnessColors.primary.opacity(0.45) : HarnessColors.composerBorder, lineWidth: 1)
+                            )
+                            .opacity(enabled ? 1.0 : 0.48)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!enabled)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 12)
+            }
         }
-        .padding(.bottom, 24)
-        .presentationDetents([.fraction(0.36)])
+        .padding(.top, 24)
+        .presentationDetents([.height(sheetHeight)])
         .presentationDragIndicator(.visible)
     }
 
@@ -210,8 +396,9 @@ struct ComposerStackView: View {
                     .foregroundStyle(HarnessColors.primary)
                 Spacer()
             }
-            .frame(minHeight: 52, alignment: .leading)
+            .frame(minHeight: 50, alignment: .leading)
             .padding(.horizontal, 16)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
@@ -259,20 +446,15 @@ struct ComposerStackView: View {
 
     private var composerBubbleShell: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if !state.followUps.isEmpty {
-                FollowUpQueuePanelView(
-                    items: state.followUps,
-                    onSend: { onPreviewAction(.sendFollowUp(id: $0)) },
-                    onDismiss: { onPreviewAction(.dismissFollowUp(id: $0)) }
-                )
-                Divider().overlay(HarnessColors.composerBorder)
-            }
             if state.mode == "clarification", let clar = state.clarification {
                 clarificationPanel(clar)
             } else if state.mode == "hitl", let approval = state.toolApproval {
                 toolApprovalPanel(approval)
             } else {
-                ComposerSkillChipsView(skills: state.selectedSkills)
+                ComposerSkillChipsView(
+                    skills: state.selectedSkills,
+                    onRemove: { skill in onPreviewAction(.removeSkill(skill)) }
+                )
                 ComposerAttachmentStripView(
                     items: state.attachmentItems,
                     onRemove: { fileId in onPreviewAction(.removeAttachment(fileId)) }
@@ -280,12 +462,12 @@ struct ComposerStackView: View {
                 composerInputRow
             }
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .background(HarnessColors.surface)
-        .clipShape(RoundedRectangle(cornerRadius: HarnessLayout.bubbleRadius, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: HarnessLayout.bubbleRadius, style: .continuous)
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
                 .stroke(HarnessColors.composerBorder, lineWidth: 1)
         )
     }
@@ -294,32 +476,34 @@ struct ComposerStackView: View {
         let running = state.submitting || state.composerTextMode == "steer"
         let enabled = state.composerTextMode != "disabled" && state.mode != "hitl" && composerBlock == .none
         let showModel = state.composerTextMode != "clarification"
-        let canSend = enabled && !draft.isEmpty
-        let canPressSend = enabled && (canSend || running)
+        let canSend = enabled && !running && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let canPressSend = enabled && (running || canSend)
         let placeholder: String = {
+            if running { return "正在回复，请稍候……" }
             switch state.composerTextMode {
-            case "steer": return "补充方向，将从下一步骤应用……"
             case "clarification": return "回答确认问题以继续……"
             case "disabled": return "正在取消当前任务……"
             default: return "描述你想完成的任务……"
             }
         }()
-        return VStack(alignment: .leading, spacing: 8) {
+        return VStack(alignment: .leading, spacing: 6) {
             TextField(placeholder, text: $draft, axis: .vertical)
                 .lineLimit(1...HarnessLayout.composerInputMaxLines)
                 .font(.system(size: 14))
-                .frame(
-                    minHeight: HarnessLayout.composerMinInputHeight,
-                    maxHeight: HarnessLayout.composerMaxInputHeight,
-                    alignment: .topLeading
-                )
+                .tint(HarnessColors.primary)
+                .padding(.horizontal, 4)
+                .padding(.top, 4)
+                .padding(.bottom, 2)
+                .fixedSize(horizontal: false, vertical: true)
                 .disabled(!enabled)
             HStack(alignment: .center, spacing: 8) {
                 Button {
                     attachOpen = true
                 } label: {
-                    HarnessSymbol.image("plus", size: 20)
-                        .frame(width: HarnessLayout.composerPlusSize, height: HarnessLayout.composerPlusSize)
+                    HarnessSymbol.image("plus", size: 18)
+                        .foregroundStyle(HarnessColors.primary)
+                        .frame(width: 34, height: 34)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(HarnessPressScaleButtonStyle())
                 .disabled(!enabled)
@@ -330,28 +514,35 @@ struct ComposerStackView: View {
                     Button {
                         modelOpen = true
                     } label: {
-                        HStack(spacing: 2) {
+                        HStack(spacing: 3) {
                             Text(modelChipLabel)
-                                .font(.caption)
+                                .font(.system(size: 13))
                                 .foregroundStyle(HarnessColors.secondary)
                                 .lineLimit(1)
-                            HarnessSymbol.image("chevron.down", size: 12)
+                            HarnessSymbol.image("chevron.down", size: 11)
                                 .foregroundStyle(HarnessColors.muted)
                         }
-                        .frame(minHeight: HarnessLayout.composerPlusSize)
-                        .padding(.horizontal, 8)
+                        .frame(minHeight: 34)
+                        .padding(.horizontal, 4)
                     }
                     .buttonStyle(HarnessPressScaleButtonStyle())
                     .disabled(!enabled)
                 }
 
                 Button {
-                    if running && draft.isEmpty {
+                    if running {
                         onPreviewAction(.stopRun)
                     } else if canSend {
+                        if state.attachmentItems.contains(where: { $0.status == "uploading" }) {
+                            appToast.show("附件上传中，请稍候再发送")
+                            return
+                        }
                         if let onSendComposerText {
                             onSendComposerText(draft, selectedModelId, reasoningEffort, state.selectedSkills) { accepted in
-                                if accepted { draft = "" }
+                                if accepted {
+                                    draft = ""
+                                    if !sessionKey.isEmpty { draftsBySession.removeValue(forKey: sessionKey) }
+                                }
                             }
                         } else {
                             onPreviewAction(
@@ -362,24 +553,27 @@ struct ComposerStackView: View {
                                     skillNames: state.selectedSkills
                                 )
                             )
+                            draft = ""
+                            if !sessionKey.isEmpty { draftsBySession.removeValue(forKey: sessionKey) }
                         }
                     }
                 } label: {
                     Group {
-                        if running && draft.isEmpty {
+                        let iconColor = canPressSend ? HarnessColors.primaryForeground : HarnessColors.muted
+                        if running {
                             RoundedRectangle(cornerRadius: 3)
-                                .fill(HarnessColors.primaryForeground)
+                                .fill(iconColor)
                                 .frame(width: 12, height: 12)
                         } else {
                             HarnessSymbol.image("arrow.up", size: 16)
-                                .foregroundStyle(HarnessColors.primaryForeground)
+                                .foregroundStyle(iconColor)
                         }
                     }
                     .frame(width: HarnessLayout.composerSendSize, height: HarnessLayout.composerSendSize)
                     .background(canPressSend ? HarnessColors.primary : HarnessColors.subtle)
                     .clipShape(Circle())
                 }
-                .accessibilityLabel(running && draft.isEmpty ? "停止当前任务" : (running ? "发送补充" : "发送任务"))
+                .accessibilityLabel(running ? "停止当前任务" : "发送任务")
                 .buttonStyle(HarnessPressScaleButtonStyle())
                 .disabled(!canPressSend)
             }

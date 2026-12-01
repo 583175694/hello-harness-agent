@@ -7,7 +7,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.harness.agent.model.ActiveSessionState
 import com.harness.agent.model.ComposerModelOption
+import com.harness.agent.model.ComposerSkillOption
 import com.harness.agent.model.PREVIEW_COMPOSER_MODELS
+import com.harness.agent.model.PREVIEW_COMPOSER_SKILLS
 import com.harness.agent.model.SessionDrawerItem
 import com.harness.agent.model.ReaderTarget
 import com.harness.agent.model.ArtifactDownloadPayload
@@ -16,8 +18,10 @@ import com.harness.agent.port.ComposerCatalogPort
 import java.util.UUID
 import com.harness.agent.port.AgentSessionPort
 import com.harness.agent.port.PreviewFixtureDescriptor
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import com.harness.agent.port.ApiErrorToastSource
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -30,6 +34,9 @@ import kotlinx.coroutines.launch
 class PreviewSessionViewModel(
     private val port: AgentSessionPort,
 ) : ViewModel() {
+    internal val sessionPort: AgentSessionPort
+        get() = port
+    private var bootstrapped = false
     private val previewPort: PreviewAgentSessionPort?
         get() = port as? PreviewAgentSessionPort
     private val isCorePort: Boolean
@@ -43,12 +50,16 @@ class PreviewSessionViewModel(
 
     private val previewModelCatalog = MutableStateFlow(PREVIEW_COMPOSER_MODELS)
     private val previewSkillNames = MutableStateFlow<List<String>>(emptyList())
+    private val previewSkillItems = MutableStateFlow(PREVIEW_COMPOSER_SKILLS)
 
     val composerModelCatalog: StateFlow<List<ComposerModelOption>> =
         catalogPort?.composerModelOptions ?: previewModelCatalog.asStateFlow()
 
     val skillPickerNames: StateFlow<List<String>> =
         catalogPort?.skillPickerNames ?: previewSkillNames.asStateFlow()
+
+    val skillPickerItems: StateFlow<List<ComposerSkillOption>> =
+        catalogPort?.skillPickerItems ?: previewSkillItems.asStateFlow()
 
     val sessionState: StateFlow<ActiveSessionState> = port.sessionState
 
@@ -201,37 +212,80 @@ class PreviewSessionViewModel(
         contentResolver: ContentResolver,
         uri: Uri,
     ) {
-        if (!isCorePort) return
+        uploadComposerAttachments(contentResolver, listOf(uri))
+    }
+
+    fun uploadComposerAttachments(
+        contentResolver: ContentResolver,
+        uris: List<Uri>,
+        onError: (String) -> Unit = {},
+    ) {
+        if (!isCorePort || uris.isEmpty()) return
         viewModelScope.launch {
-            val mime = contentResolver.getType(uri) ?: "application/octet-stream"
-            val name = displayNameForUri(contentResolver, uri)
-            val bytes =
-                contentResolver.openInputStream(uri)?.use { stream -> stream.readBytes() }
-                    ?: return@launch
-            if (bytes.isEmpty()) return@launch
-            port.uploadComposerAttachment(name, bytes, mime, uri.toString())
+            for (uri in uris) {
+                val payload =
+                    withContext(Dispatchers.IO) {
+                        readAttachmentUri(contentResolver, uri)
+                    }
+                if (payload == null) continue
+                if (payload.tooLarge) {
+                    onError("文件「${payload.name}」超过 20MB 限制，已跳过")
+                    continue
+                }
+                if (payload.bytes.isEmpty()) continue
+                port.uploadComposerAttachment(payload.name, payload.bytes, payload.mime, uri.toString())
+            }
         }
     }
 
-    private fun displayNameForUri(
+    private data class ReadAttachmentResult(
+        val name: String,
+        val mime: String,
+        val bytes: ByteArray,
+        val tooLarge: Boolean = false,
+    )
+
+    private fun readAttachmentUri(
         contentResolver: ContentResolver,
         uri: Uri,
-    ): String {
+    ): ReadAttachmentResult? {
+        val mime = contentResolver.getType(uri) ?: "application/octet-stream"
+        var name = uri.lastPathSegment ?: "upload.bin"
+        var declaredSize = -1L
         contentResolver.query(uri, null, null, null, null)?.use { cursor ->
             if (cursor.moveToFirst()) {
-                val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                if (index >= 0) {
-                    return cursor.getString(index) ?: "upload.bin"
+                val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (nameIndex >= 0) {
+                    name = cursor.getString(nameIndex) ?: name
+                }
+                val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
+                if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) {
+                    declaredSize = cursor.getLong(sizeIndex)
                 }
             }
         }
-        return uri.lastPathSegment ?: "upload.bin"
+        if (declaredSize > MAX_ATTACHMENT_BYTES) {
+            return ReadAttachmentResult(name = name, mime = mime, bytes = ByteArray(0), tooLarge = true)
+        }
+        val bytes =
+            contentResolver.openInputStream(uri)?.use { stream -> stream.readBytes() }
+                ?: return null
+        if (bytes.size > MAX_ATTACHMENT_BYTES) {
+            return ReadAttachmentResult(name = name, mime = mime, bytes = ByteArray(0), tooLarge = true)
+        }
+        return ReadAttachmentResult(name = name, mime = mime, bytes = bytes)
+    }
+
+    private companion object {
+        const val MAX_ATTACHMENT_BYTES = 20L * 1024L * 1024L
     }
 
     fun applyPreviewAction(action: PreviewUiAction) {
         when {
             isCorePort && action is PreviewUiAction.AddSkill ->
                 port.addComposerSkill(action.skill)
+            isCorePort && action is PreviewUiAction.RemoveSkill ->
+                port.removeComposerSkill(action.skill)
             isCorePort && action is PreviewUiAction.SendComposerText ->
                 viewModelScope.launch {
                     val ok =
@@ -322,6 +376,11 @@ class PreviewSessionViewModel(
         port.setWorkbenchOpen(open)
     }
 
+    fun setWorkbenchFollowMode(mode: String) {
+        if (!isCorePort) return
+        port.setWorkbenchFollowMode(mode)
+    }
+
     fun clearWorkbenchFocusHint() {
         if (previewPort != null) return
         port.clearWorkbenchFocusHint()
@@ -380,6 +439,14 @@ class PreviewSessionViewModel(
         }
     }
 
+    fun onNetworkRestored() {
+        if (previewPort != null) return
+        viewModelScope.launch {
+            port.refreshReadiness()
+            port.onAppForeground()
+        }
+    }
+
     fun restoreArtifactVersion(
         artifactId: String,
         expectedCurrentArtifactId: String,
@@ -404,6 +471,24 @@ class PreviewSessionViewModel(
         val drawer = port.sessionState.value.sessionDrawer.sessions
         _drawerSessions.value = drawer
         _selectedSessionId.value = drawer.firstOrNull { it.active }?.id
+    }
+
+    fun bootstrapIfNeeded(
+        usePreviewPort: Boolean,
+        initialFixture: String,
+    ) {
+        if (bootstrapped) return
+        bootstrapped = true
+        if (usePreviewPort) {
+            selectFixture(initialFixture)
+        } else {
+            bootstrapCoreConnection()
+        }
+    }
+
+    override fun onCleared() {
+        port.close()
+        super.onCleared()
     }
 
     init {

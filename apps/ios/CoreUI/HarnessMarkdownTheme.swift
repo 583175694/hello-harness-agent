@@ -3,9 +3,15 @@ import SwiftUI
 
 extension Theme {
     /// 对话 Markdown 主题：对齐 Android Markwon + `HarnessColors` / 用户字号。
-    static func harnessChat(colorScheme: ColorScheme, contentFontSize: CGFloat) -> Theme {
-        let body = max(13, min(20, contentFontSize))
-        let primary = HarnessColors.primary(colorScheme)
+    static func harnessChat(
+        colorScheme: ColorScheme,
+        contentFontSize: CGFloat,
+        mutedText: Bool = false
+    ) -> Theme {
+        let body = mutedText
+            ? max(13, min(15, contentFontSize - 1))
+            : max(13, min(20, contentFontSize))
+        let primary = mutedText ? HarnessColors.muted(colorScheme) : HarnessColors.primary(colorScheme)
         let secondary = HarnessColors.secondary(colorScheme)
         let link = HarnessColors.link(colorScheme)
         let subtle = HarnessColors.subtle(colorScheme)
@@ -104,8 +110,19 @@ extension Theme {
                         ForegroundColor(secondary)
                     }
             }
+            .paragraph { configuration in
+                configuration.label
+                    .relativeLineSpacing(.em(0.38))
+                    .markdownMargin(top: .zero, bottom: .em(0.85))
+            }
+            .listItem { configuration in
+                configuration.label
+                    .relativeLineSpacing(.em(0.35))
+                    .markdownMargin(top: .em(0.3))
+            }
             .blockquote { configuration in
                 configuration.label
+                    .relativeLineSpacing(.em(0.35))
                     .padding(.leading, 12)
                     .markdownTextStyle {
                         ForegroundColor(secondary)

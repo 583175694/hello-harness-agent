@@ -4,11 +4,7 @@ import Foundation
 enum WorkbenchTabResolver {
     static func visibleTabs(state: WorkbenchState) -> [String] {
         var tabs = ["activity"]
-        if !state.sources.isEmpty { tabs.append("sources") }
-        if let md = state.reportMarkdown, !md.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            tabs.append("report")
-        }
-        if hasArtifactTab(state) { tabs.append("artifact") }
+        if hasArtifactTab(state: state) { tabs.append("artifact") }
         return tabs
     }
 

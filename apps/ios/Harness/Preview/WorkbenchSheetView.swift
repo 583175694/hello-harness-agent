@@ -18,6 +18,8 @@ struct WorkbenchSheetView: View {
     var onBeginArtifactRevision: ((String) -> Void)? = nil
     var onDownloadDeliverable: ((WorkbenchDeliverableFile) -> Void)? = nil
     var initialFocusedToolId: String? = nil
+    var sessionKey: String = ""
+    var externalFollowMode: String? = nil
     @State private var detentIndex: Int
     @State private var activeTab: String
     @State private var passageCard: WorkbenchSourceCard?
@@ -34,12 +36,16 @@ struct WorkbenchSheetView: View {
         onRestoreArtifactVersion: ((String, String) -> Void)? = nil,
         onBeginArtifactRevision: ((String) -> Void)? = nil,
         onDownloadDeliverable: ((WorkbenchDeliverableFile) -> Void)? = nil,
-        initialFocusedToolId: String? = nil
+        initialFocusedToolId: String? = nil,
+        sessionKey: String = "",
+        externalFollowMode: String? = nil
     ) {
         self.previewReduceMotion = previewReduceMotion
         self.visible = visible
         self.state = state
         self.initialFocusedToolId = initialFocusedToolId
+        self.sessionKey = sessionKey
+        self.externalFollowMode = externalFollowMode
         self.onDismiss = onDismiss
         self.onOpenReportReader = onOpenReportReader
         self.onOpenArtifactReader = onOpenArtifactReader
@@ -52,7 +58,7 @@ struct WorkbenchSheetView: View {
         _presentProgress = State(initialValue: visible ? 1 : 0)
     }
 
-    private let detents: [CGFloat] = [0.44, 0.72, 0.98]
+    private let detents: [CGFloat] = [0.44, 0.72, 0.90]
 
     var body: some View {
         Group {
@@ -61,36 +67,68 @@ struct WorkbenchSheetView: View {
         } else {
         GeometryReader { geo in
             let bottomInset = geo.safeAreaInsets.bottom
-            let sheetHeight = geo.size.height * detents[detentIndex] - bottomInset
+            let totalHeightFromSafeTop = geo.size.height + bottomInset
+            let maxSheetHeight = max(totalHeightFromSafeTop - 12, 0)
+            let sheetHeight = min(totalHeightFromSafeTop * detents[detentIndex], maxSheetHeight)
             ZStack(alignment: .bottom) {
                 Color.black
                     .opacity((reduceMotion ? 0.5 : 0.35) * Double(presentProgress))
                     .ignoresSafeArea()
                     .onTapGesture(perform: onDismiss)
                 VStack(spacing: 0) {
-                    Capsule()
-                        .fill(HarnessColors.border)
-                        .frame(width: 36, height: 4)
-                        .padding(.top, 8)
-                        .onTapGesture { detentIndex = (detentIndex + 1) % detents.count }
-                    HStack {
-                        Text("工作台").font(.headline)
-                        Spacer()
-                        Button("关闭", action: onDismiss)
+                    VStack(spacing: 0) {
+                        Capsule()
+                            .fill(HarnessColors.border)
+                            .frame(width: 36, height: 4)
+                            .padding(.top, 8)
+                            .onTapGesture { detentIndex = (detentIndex + 1) % detents.count }
+                        HStack {
+                            Text("工作台")
+                                .font(.headline)
+                                .foregroundStyle(HarnessColors.primary)
+                            Spacer()
+                            Button("关闭", action: onDismiss)
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(HarnessColors.secondary)
+                                .buttonStyle(.plain)
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 8)
                     }
-                    .padding(.horizontal, 12)
+                    .contentShape(Rectangle())
+                    .gesture(
+                        DragGesture(minimumDistance: 20)
+                            .onEnded { value in
+                                let dy = value.translation.height
+                                if dy < -48 {
+                                    detentIndex = min(detentIndex + 1, detents.count - 1)
+                                } else if dy > 140 || (detentIndex == 0 && dy > 48) {
+                                    onDismiss()
+                                } else if dy > 48 {
+                                    detentIndex = max(detentIndex - 1, 0)
+                                }
+                            }
+                    )
                     tabBar
-                    tabBody
+                    tabBody(bottomInset: bottomInset)
                         .frame(maxHeight: .infinity)
                 }
                 .frame(height: max(sheetHeight, 0))
                 .frame(maxWidth: .infinity)
                 .background(HarnessColors.surface)
-                .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-                .offset(y: (1 - presentProgress) * (sheetHeight + bottomInset))
-                .padding(.bottom, bottomInset)
+                .clipShape(
+                    UnevenRoundedRectangle(
+                        topLeadingRadius: 20,
+                        bottomLeadingRadius: 0,
+                        bottomTrailingRadius: 0,
+                        topTrailingRadius: 20,
+                        style: .continuous
+                    )
+                )
+                .offset(y: (1 - presentProgress) * sheetHeight)
                 .opacity(Double(presentProgress))
             }
+            .ignoresSafeArea(edges: .bottom)
         }
         }
     }
@@ -106,7 +144,6 @@ struct WorkbenchSheetView: View {
         .onChange(of: state.initialView) { _, view in
             activeTab = WorkbenchTabResolver.coerceActiveTab(state: state, requested: view.isEmpty ? "activity" : view)
         }
-        .ignoresSafeArea()
         .sheet(item: $passageCard) { card in
             NavigationStack {
                 ScrollView {
@@ -152,40 +189,33 @@ struct WorkbenchSheetView: View {
         .padding(.vertical, 6)
     }
 
+    private func resolvedDeliverableFiles() -> [WorkbenchDeliverableFile] {
+        if !state.deliverableFiles.isEmpty { return state.deliverableFiles }
+        return state.artifactVersions.map { ver in
+            WorkbenchDeliverableFile(
+                id: ver.id,
+                fileName: ver.label,
+                subtitle: ver.selected ? "当前版本" : "",
+                artifactId: ver.id,
+                versionNumber: ver.versionNumber,
+                isCurrent: ver.selected
+            )
+        }
+    }
+
     @ViewBuilder
-    private var tabBody: some View {
-        if activeTab == "sources" {
-            WorkbenchSourcesListView(
-                state: state,
-                onOpenPassage: { passageCard = $0 }
-            )
-        } else if activeTab == "report" {
-            WorkbenchReportTabView(
-                state: state,
-                onOpenFullScreen: { onOpenReportReader?() }
-            )
-        } else if activeTab == "artifact" {
-            ScrollView {
-                if !state.artifactVersions.isEmpty {
-                    WorkbenchArtifactVersionsSection(
-                        state: state,
-                        onRequestRestore: { restoreId, expectedId in
-                            guard onRestoreArtifactVersion != nil else { return }
-                            restoreConfirm = AppConfirmRequest(
-                                title: "恢复版本",
-                                message: state.artifactRestorePrompt ?? "将恢复所选版本。",
-                                confirmLabel: "确认恢复",
-                                onConfirm: { onRestoreArtifactVersion?(restoreId, expectedId) }
-                            )
-                        },
-                        onBeginRevision: { artifactId in
-                            onBeginArtifactRevision?(artifactId)
-                        }
-                    )
-                    .padding(.vertical, 8)
-                } else {
+    private func tabBody(bottomInset: CGFloat) -> some View {
+        if activeTab == "artifact" {
+            let files = resolvedDeliverableFiles()
+            if files.isEmpty {
+                WorkbenchTabEmptyStateView(
+                    title: "暂无文件",
+                    message: "运行完成后，报告与导出文件会显示在这里。"
+                )
+            } else {
+                ScrollView {
                     WorkbenchFilesView(
-                        files: state.deliverableFiles,
+                        files: files,
                         onDownload: onDownloadDeliverable,
                         onPreview: { file in
                             if !file.artifactId.isEmpty || !file.fileId.isEmpty {
@@ -195,11 +225,18 @@ struct WorkbenchSheetView: View {
                             }
                         }
                     )
-                    .padding(.vertical, 8)
+                    .padding(.top, 8)
+                    .padding(.bottom, max(bottomInset, 16))
                 }
             }
         } else {
-            WorkbenchActivityFollowView(state: state, initialStepId: initialFocusedToolId)
+            WorkbenchActivityFollowView(
+                state: state,
+                initialStepId: initialFocusedToolId,
+                bottomSafeArea: bottomInset,
+                sessionKey: sessionKey,
+                externalFollowMode: externalFollowMode
+            )
         }
     }
 }
@@ -209,7 +246,11 @@ struct WorkbenchSheetView: View {
 struct WorkbenchActivityFollowView: View {
     let state: WorkbenchState
     var initialStepId: String? = nil
+    var bottomSafeArea: CGFloat = 0
+    var sessionKey: String = ""
+    var externalFollowMode: String? = nil
     @State private var stepIndex: Int = 0
+    @State private var followMode: String = "auto"
 
     var body: some View {
         let executions = state.toolExecutions
@@ -222,23 +263,69 @@ struct WorkbenchActivityFollowView: View {
             let idx = min(max(stepIndex, 0), executions.count - 1)
             let tool = executions[idx]
             let sources = relatedSources(for: tool)
+            let isRunning = executions.contains { $0.status == "running" }
+            let behindLatest = idx < executions.count - 1
+            let showResumeAutoFollow = followMode == "pinned" && (behindLatest || isRunning)
             VStack(spacing: 0) {
-                ScrollView {
-                    ToolExecutionDetailView(tool: tool, sources: sources)
-                        .padding(16)
+                ZStack(alignment: .bottom) {
+                    ScrollView {
+                        ToolExecutionDetailView(tool: tool, sources: sources)
+                            .padding(16)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    if showResumeAutoFollow {
+                        Button {
+                            followMode = "auto"
+                            stepIndex = max(executions.count - 1, 0)
+                        } label: {
+                            Text("回到最新")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(HarnessColors.primary)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 6)
+                                .background(HarnessColors.surface)
+                                .clipShape(Capsule())
+                                .overlay(Capsule().stroke(HarnessColors.composerBorder, lineWidth: 1))
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.bottom, 10)
+                    }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 Divider().overlay(HarnessColors.composerBorder)
                 WorkbenchStepFooterView(
                     stepIndex: idx,
                     stepCount: executions.count,
-                    onStepIndexChange: { stepIndex = $0 }
+                    bottomSafeArea: bottomSafeArea,
+                    onStepIndexChange: { nextIdx in
+                        stepIndex = nextIdx
+                        followMode = "pinned"
+                    }
                 )
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .onAppear { stepIndex = resolvedStepIndex(in: executions) }
-            .onChange(of: initialStepId) { _, _ in
+            .onAppear {
+                followMode = externalFollowMode ?? "auto"
                 stepIndex = resolvedStepIndex(in: executions)
+            }
+            .onChange(of: sessionKey) { _, _ in
+                followMode = externalFollowMode ?? "auto"
+                stepIndex = resolvedStepIndex(in: executions)
+            }
+            .onChange(of: externalFollowMode) { _, mode in
+                if let mode, !mode.isEmpty {
+                    followMode = mode
+                }
+            }
+            .onChange(of: initialStepId) { _, newId in
+                if newId != nil {
+                    followMode = "pinned"
+                }
+                stepIndex = resolvedStepIndex(in: executions)
+            }
+            .onChange(of: executions.count) { _, newCount in
+                if followMode == "auto", newCount > 0 {
+                    stepIndex = newCount - 1
+                }
             }
         }
     }
@@ -277,9 +364,16 @@ private struct ToolExecutionDetailView: View {
                     Text(elapsed).font(.caption).foregroundStyle(HarnessColors.muted)
                 }
             }
-            Text(tool.toolName).font(.caption).foregroundStyle(HarnessColors.muted)
-            if !tool.inputSummary.isEmpty {
-                Text("输入").font(.caption2).foregroundStyle(HarnessColors.muted)
+            Text(tool.toolName)
+                .font(.caption)
+                .foregroundStyle(HarnessColors.muted)
+            let trimmedTitle = tool.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            let trimmedInput = tool.inputSummary.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedInput.isEmpty && trimmedInput != trimmedTitle {
+                Text("输入")
+                    .font(.caption2)
+                    .foregroundStyle(HarnessColors.muted)
+                    .padding(.top, 4)
                 Text(tool.inputSummary)
                     .font(.body)
                     .padding(12)
@@ -301,8 +395,12 @@ private struct ToolExecutionDetailView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(HarnessColors.subtle)
                     .clipShape(RoundedRectangle(cornerRadius: HarnessLayout.panelRadius, style: .continuous))
+                    .padding(.top, 4)
             } else {
-                Text("结果").font(.caption2).foregroundStyle(HarnessColors.muted)
+                Text("结果")
+                    .font(.caption2)
+                    .foregroundStyle(HarnessColors.muted)
+                    .padding(.top, 4)
                 Text(bodyText)
                     .font(.body)
                     .padding(12)
@@ -335,11 +433,12 @@ private struct ToolExecutionDetailView: View {
 private struct WorkbenchStepFooterView: View {
     let stepIndex: Int
     let stepCount: Int
+    var bottomSafeArea: CGFloat = 0
     let onStepIndexChange: (Int) -> Void
 
     var body: some View {
         let maxIndex = max(stepCount - 1, 0)
-        VStack(alignment: .leading, spacing: HarnessLayout.workbenchStepFooterContentGap) {
+        VStack(alignment: .leading, spacing: 6) {
             Text("步骤 \(stepIndex + 1) / \(stepCount)")
                 .font(.caption)
                 .monospacedDigit()
@@ -365,9 +464,9 @@ private struct WorkbenchStepFooterView: View {
                 )
             }
         }
-        .padding(.top, HarnessLayout.workbenchStepFooterTopPadding)
+        .padding(.top, 10)
         .padding(.horizontal, HarnessLayout.workbenchStepFooterHorizontalPadding)
-        .padding(.bottom, HarnessLayout.workbenchStepFooterBottomPadding)
+        .padding(.bottom, max(bottomSafeArea, HarnessLayout.workbenchStepFooterBottomPadding))
         .background(HarnessColors.surface)
     }
 }
@@ -378,9 +477,9 @@ private struct WorkbenchStepSlider: View {
     let stepCount: Int
     let onStepIndexChange: (Int) -> Void
 
-    private let trackHeight: CGFloat = 5
-    private let thumbSize: CGFloat = 16
-    private let thumbBorder: CGFloat = 2
+    private let trackHeight: CGFloat = 4
+    private let thumbSize: CGFloat = 14
+    private let thumbBorder: CGFloat = 1.5
 
     var body: some View {
         let maxIndex = max(stepCount - 1, 0)
@@ -530,16 +629,28 @@ struct WorkbenchFilesView: View {
                             Text(file.subtitle).font(.caption).foregroundStyle(HarnessColors.muted)
                         }
                     }
-                    Spacer()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .onTapGesture { onPreview(file) }
                     if let onDownload {
                         Button("下载") { onDownload(file) }
-                            .font(.subheadline)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(HarnessColors.secondary)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(HarnessColors.subtle)
+                            .clipShape(Capsule())
+                            .buttonStyle(.plain)
                     }
                     Button {
                         onPreview(file)
                     } label: {
                         Image(systemName: "eye")
+                            .font(.subheadline)
+                            .foregroundStyle(HarnessColors.primary)
+                            .frame(width: 30, height: 30)
                     }
+                    .buttonStyle(.plain)
                     .accessibilityLabel("预览 \(file.fileName)")
                 }
                 .padding(.horizontal, 14)
@@ -608,34 +719,52 @@ private struct WorkbenchArtifactVersionsSection: View {
     var body: some View {
         let current = state.artifactVersions.first(where: { $0.selected }) ?? state.artifactVersions.first
         VStack(alignment: .leading, spacing: 10) {
-            if let prompt = state.artifactRestorePrompt, !prompt.isEmpty {
-                Text(prompt).font(.caption).foregroundStyle(HarnessColors.muted)
-            }
             ForEach(state.artifactVersions) { version in
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(version.label).font(.body)
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(version.label)
+                            .font(.subheadline.weight(version.selected ? .semibold : .medium))
+                            .foregroundStyle(HarnessColors.primary)
                         if version.selected {
-                            Text("当前版本").font(.caption).foregroundStyle(HarnessColors.muted)
+                            Text("当前版本")
+                                .font(.caption)
+                                .foregroundStyle(HarnessColors.muted)
                         }
                     }
                     Spacer()
-                    HStack(spacing: 12) {
+                    HStack(spacing: 8) {
                         Button("修改") {
                             onBeginRevision(version.id)
                         }
-                        .font(.subheadline)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(HarnessColors.secondary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(HarnessColors.subtle)
+                        .clipShape(Capsule())
+                        .buttonStyle(.plain)
                         if !version.selected, let current {
                             Button("恢复") {
                                 onRequestRestore(version.id, current.id)
                             }
-                            .font(.subheadline)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(HarnessColors.primary)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(HarnessColors.subtle)
+                            .clipShape(Capsule())
+                            .buttonStyle(.plain)
                         }
                     }
                 }
-                .padding(12)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
                 .background(HarnessColors.surface)
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .stroke(HarnessColors.composerBorder, lineWidth: 1)
+                )
             }
         }
         .padding(.horizontal, 16)
@@ -695,6 +824,7 @@ struct HarnessSlidingSegmentedControl<Option: Hashable>: View {
                                 .font(.caption.weight(selected ? .semibold : .regular))
                                 .foregroundStyle(selected ? HarnessColors.primaryForeground : HarnessColors.secondary)
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .frame(width: segmentWidth)

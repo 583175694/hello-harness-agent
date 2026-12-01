@@ -4,6 +4,7 @@ import com.harness.mobile.core.api.MobileComposerClarification
 import com.harness.mobile.core.api.MobileComposerToolApproval
 import com.harness.mobile.core.api.MobileConversationLine
 import com.harness.mobile.core.api.MobilePlanSnapshot
+import com.harness.mobile.core.api.MobileWorkbenchSnapshot
 import com.harness.mobile.core.api.RunSnapshot
 import com.harness.mobile.core.api.RunStreamEvent
 import com.harness.mobile.core.api.SessionActiveRun
@@ -29,6 +30,7 @@ data class LiveRunState(
     val composerToolApproval: MobileComposerToolApproval? = null,
     val latestToolCallId: String? = null,
     val plan: MobilePlanSnapshot? = null,
+    val workbench: MobileWorkbenchSnapshot? = null,
 )
 
 class RunLiveReducer {
@@ -65,6 +67,7 @@ class RunLiveReducer {
             blocks = blocks,
             deliveryStatus = snapshotDeliveryStatus(activeRun.status.ifBlank { "streaming" }),
             cursor = activeRun.lastEventSequence,
+            workbench = WorkbenchLiveProjector.fromBlocks(activeRun.runId, blocks),
         )
     }
 
@@ -110,6 +113,7 @@ class RunLiveReducer {
                     } else {
                         snapshotDeliveryStatus(snapshot.status)
                     },
+                workbench = state.workbench ?: WorkbenchLiveProjector.fromBlocks(state.runId, nextBlocks),
             )
         if (snapshot.activeInterrupt != null) {
             val pending =
@@ -168,6 +172,18 @@ class RunLiveReducer {
                     if (!toolCallId.isNullOrBlank()) {
                         next = next.copy(latestToolCallId = toolCallId)
                     }
+                }
+                if (event.type.startsWith("tool.")) {
+                    next =
+                        next.copy(
+                            workbench =
+                                WorkbenchLiveProjector.applyToolEvent(
+                                    current = next.workbench,
+                                    runId = next.runId,
+                                    eventType = event.type,
+                                    payload = payloadObject,
+                                ),
+                        )
                 }
             }
             "run.completed" -> next = next.copy(deliveryStatus = "completed")

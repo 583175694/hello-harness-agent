@@ -329,6 +329,26 @@ internal class SessionEngineController(
             if (active == null || abandonedRunBySession[sessionId] == active.runId) {
                 pendingSessions.remove(sessionId)
                 liveRunBySession.remove(sessionId)
+                if (detail != null) {
+                    loadedSessions.add(sessionId)
+                    paginationBefore[sessionId] = detail.pagination?.nextBefore
+                    paginationHasMore[sessionId] = detail.pagination?.hasMore == true
+                    sessionMessages[sessionId] = detail.messages
+                    sessionArtifactSeries[sessionId] = detail.artifactSeries
+                    if (selectedSessionId == sessionId) {
+                        val merged =
+                            mergeDetailWithLive(
+                                detail = detail,
+                                runningSessionIds = pendingSessions.toSet(),
+                            )
+                        publishActive(merged.copy(sessionDetailLoading = false))
+                        latestAssistantRunId(detail.messages)?.let { runId ->
+                            scope.launch { hydrateRunDetail(sessionId, runId) }
+                        }
+                    } else {
+                        publishSnapshot()
+                    }
+                }
                 continue
             }
             val snapshot = runCatching { runsClient.getRun(active.runId) }.getOrNull()
@@ -345,7 +365,7 @@ internal class SessionEngineController(
             attachRunObserver(live, publishToUi = selectedSessionId == sessionId)
         }
         val sessionId = selectedSessionId
-        if (sessionId != null && pendingSessions.contains(sessionId)) {
+        if (sessionId != null && !pendingSessions.contains(sessionId)) {
             loadSessionDetail(sessionId, force = true)
         }
     }
@@ -368,11 +388,20 @@ internal class SessionEngineController(
     suspend fun openWorkbenchPanel(hydrateOnly: Boolean = false) {
         val sessionId = selectedSessionId ?: return
         val snap = _activeSnapshot.value
+        val activeLive = activeLiveForSelection()
         val runId =
-            snap?.workbenchRunId
+            activeLive?.runId
+                ?: snap?.workbenchRunId
                 ?: latestAssistantRunId(sessionMessages[sessionId].orEmpty())
                 ?: return
-        runCatching { hydrateRunDetail(sessionId, runId) }
+        val skipHydrateForLive =
+            activeLive != null &&
+                activeLive.runId == runId &&
+                activeLive.workbench != null &&
+                activeLive.workbench.toolExecutions.isNotEmpty()
+        if (!skipHydrateForLive) {
+            runCatching { hydrateRunDetail(sessionId, runId) }
+        }
         if (!hydrateOnly) {
             workbenchChrome = workbenchChrome.copy(open = true)
             _activeSnapshot.value?.let { publishActive(it) }
@@ -1092,6 +1121,9 @@ internal class SessionEngineController(
                         onState = { updated, immediate ->
                             liveRunBySession[sessionId] = updated
                             if (selectedSessionId == sessionId) {
+                                if (workbenchChrome.followMode == "auto" && workbenchChrome.focusedToolCallId != null) {
+                                    workbenchChrome = workbenchChrome.copy(focusedToolCallId = null)
+                                }
                                 liveRun = updated
                                 activeRunId = updated.runId
                                 publishLiveRun(updated, submitting = false, immediate = immediate)
@@ -1271,10 +1303,8 @@ internal class SessionEngineController(
                 metadata = metadata,
                 runId = assistantLine.runId ?: runId.takeIf { it.isNotBlank() },
             )
-        sessionMessages[sessionId] =
-            byId.values.sortedWith(
-                compareBy<PersistedMessage> { it.createdAt }.thenBy { if (it.role == "user") 0 else 1 },
-            )
+        // 保留服务端已有顺序并在末尾追加终态新消息；避免空 createdAt 被 sortedWith 排到索引 0。
+        sessionMessages[sessionId] = byId.values.toList()
     }
 
     private fun syncFollowUpAfterTerminal(sessionId: String) {
@@ -1441,6 +1471,15 @@ internal class SessionEngineController(
                 else -> _activeSnapshot.value?.conversation.orEmpty()
             }
         val prior = _activeSnapshot.value
+        val liveWorkbench =
+            live?.workbench?.let { wb ->
+                WorkbenchArtifactProjector.applySeries(
+                    wb,
+                    sessionId?.let { sessionArtifactSeries[it] }.orEmpty(),
+                )
+            }
+        val resolvedWorkbench = liveWorkbench ?: prior?.workbench
+        val resolvedWorkbenchRunId = if (liveWorkbench != null) live.runId else prior?.workbenchRunId
         publishActive(
             MobileActiveSessionSnapshot(
                 sessionId = sessionId,
@@ -1456,8 +1495,8 @@ internal class SessionEngineController(
                 followUps = prior?.followUps.orEmpty(),
                 sessionDetailLoading = submitting,
                 composerSubmitting = submitting,
-                workbench = prior?.workbench,
-                workbenchRunId = prior?.workbenchRunId,
+                workbench = resolvedWorkbench,
+                workbenchRunId = resolvedWorkbenchRunId,
                 canLoadOlderMessages = paginationHasMore[sessionId] == true,
                 canLoadOlderSessionSummaries = sessionListHasMore,
                 loadingOlderSessionSummaries = loadingOlderSessionSummaries,

@@ -53,6 +53,7 @@ struct ComposerModelMenuSheetView: View {
     @Binding var selectedModelId: String
     @Binding var reasoningEffort: String
     var catalog: [ComposerModelOption] = ComposerCatalogDefaults.previewModels
+    var onDismiss: () -> Void = {}
 
     private var models: [ComposerModelOption] {
         catalog.isEmpty ? ComposerCatalogDefaults.previewModels : catalog
@@ -66,8 +67,12 @@ struct ComposerModelMenuSheetView: View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(models) { model in
                 Button {
-                    selectedModelId = model.id
-                    reasoningEffort = coerceReasoning(modelId: model.id, effort: reasoningEffort)
+                    if selectedModelId == model.id {
+                        onDismiss()
+                    } else {
+                        selectedModelId = model.id
+                        reasoningEffort = coerceReasoning(modelId: model.id, effort: reasoningEffort)
+                    }
                 } label: {
                     HStack {
                         Text(model.label)
@@ -79,11 +84,12 @@ struct ComposerModelMenuSheetView: View {
                         if model.id == selectedModelId {
                             Image(systemName: "checkmark")
                                 .font(.body.weight(.semibold))
-                                .foregroundStyle(HarnessColors.link)
+                                .foregroundStyle(HarnessColors.primary)
                         }
                     }
                     .frame(minHeight: 48, alignment: .leading)
                     .padding(.horizontal, 16)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
@@ -101,10 +107,9 @@ struct ComposerModelMenuSheetView: View {
                 label: ComposerModelMenuLabels.reasoningShortLabel
             )
             .padding(.horizontal, 12)
-
-            Spacer(minLength: 28)
         }
-        .padding(.bottom, 24)
+        .padding(.top, 14)
+        .padding(.bottom, 16)
     }
 
     private func coerceReasoning(modelId: String, effort: String) -> String {

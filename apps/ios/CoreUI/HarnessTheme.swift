@@ -102,6 +102,9 @@ enum HarnessColors {
     static func link(_ scheme: ColorScheme) -> Color {
         scheme == .dark ? linkDark : Color(red: 0.25, green: 0.37, blue: 0.47)
     }
+    static func border(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? composerBorderDark : Color(red: 0.87, green: 0.87, blue: 0.86)
+    }
     static func composerBorder(_ scheme: ColorScheme) -> Color {
         scheme == .dark ? composerBorderDark : Color(red: 0.93, green: 0.93, blue: 0.92)
     }

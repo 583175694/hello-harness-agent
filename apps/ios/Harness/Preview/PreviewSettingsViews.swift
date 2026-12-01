@@ -527,6 +527,7 @@ struct PreviewLoginView: View {
                 .keyboardType(.phonePad)
                 .font(.system(size: 16))
                 .foregroundStyle(HarnessColors.primary)
+                .tint(HarnessColors.primary)
                 .focused($focusedField, equals: .phone)
         }
         .padding(.horizontal, 16)
@@ -544,6 +545,7 @@ struct PreviewLoginView: View {
             .keyboardType(.numberPad)
             .font(.system(size: 16))
             .foregroundStyle(HarnessColors.primary)
+            .tint(HarnessColors.primary)
             .focused($focusedField, equals: .code)
             .padding(.horizontal, 16)
             .frame(height: 52)

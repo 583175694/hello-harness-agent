@@ -41,68 +41,118 @@ struct UserMessageBubbleView: View {
     @Environment(\.previewContentFontSize) private var contentFontSize
     @Environment(\.appToast) private var appToast
 
+    private var hasText: Bool {
+        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     var body: some View {
         HStack(spacing: 0) {
             Spacer(minLength: 48)
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .trailing, spacing: 8) {
                 if !attachments.isEmpty {
-                    HStack(spacing: 6) {
-                        ForEach(attachments, id: \.fileId) { attachment in
-                            UserAttachmentThumbnailView(attachment: attachment)
-                                .contentShape(Rectangle())
-                                .onTapGesture {
-                                    onOpenAttachment?(attachment)
-                                }
-                        }
-                    }
+                    UserAttachmentStackView(
+                        attachments: attachments,
+                        onOpenAttachment: onOpenAttachment
+                    )
                 }
-                if !text.isEmpty {
+                if hasText {
                     ChatMarkdownView(markdown: text, compact: true)
+                        .padding(.horizontal, HarnessLayout.chatBubblePaddingHorizontal)
+                        .padding(.vertical, HarnessLayout.chatBubblePaddingVertical)
+                        .background(HarnessColors.userBubble)
+                        .clipShape(RoundedRectangle(cornerRadius: HarnessLayout.bubbleRadius, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: HarnessLayout.bubbleRadius, style: .continuous)
+                                .stroke(HarnessColors.composerBorder, lineWidth: 0.5)
+                        )
                 }
             }
-            .padding(.horizontal, HarnessLayout.chatBubblePaddingHorizontal)
-            .padding(.vertical, HarnessLayout.chatBubblePaddingVertical)
-            .background(HarnessColors.userBubble)
-            .clipShape(RoundedRectangle(cornerRadius: HarnessLayout.bubbleRadius, style: .continuous))
         }
         .padding(.vertical, HarnessLayout.chatTurnVerticalPadding)
     }
 }
 
-private struct UserAttachmentThumbnailView: View {
-    let attachment: UserAttachmentItem
-    private let size: CGFloat = 52
+private struct UserAttachmentStackView: View {
+    let attachments: [UserAttachmentItem]
+    var onOpenAttachment: ((UserAttachmentItem) -> Void)? = nil
 
-    private var isImage: Bool {
+    private func isImageAttachment(_ attachment: UserAttachmentItem) -> Bool {
         let lower = attachment.fileName.lowercased()
-        return lower.hasSuffix(".png") || lower.hasSuffix(".jpg") || lower.hasSuffix(".jpeg") ||
-            lower.hasSuffix(".webp")
+        let hasImageExt = lower.hasSuffix(".png") || lower.hasSuffix(".jpg") || lower.hasSuffix(".jpeg") ||
+            lower.hasSuffix(".webp") || lower.hasSuffix(".gif") || lower.hasSuffix(".heic")
+        return hasImageExt && PreviewImageURL.resolve(attachment.previewUrl) != nil
+    }
+
+    private var images: [UserAttachmentItem] {
+        attachments.filter { isImageAttachment($0) }
+    }
+
+    private var files: [UserAttachmentItem] {
+        attachments.filter { !isImageAttachment($0) }
     }
 
     var body: some View {
-        if isImage, let url = PreviewImageURL.resolve(attachment.previewUrl) {
-            ComposerAuthedImage(url: url)
-                .frame(width: size, height: size)
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        } else {
-            HStack(spacing: 6) {
-                Text(fileExtensionLabel)
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(HarnessColors.link)
-                Text(attachment.fileName)
-                    .font(.caption)
-                    .lineLimit(1)
+        VStack(alignment: .trailing, spacing: 8) {
+            if !images.isEmpty {
+                if images.count == 1, let single = images.first {
+                    imageCard(single)
+                } else {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(images, id: \.fileId) { attachment in
+                                imageCard(attachment)
+                            }
+                        }
+                    }
+                }
             }
-            .padding(.horizontal, 8)
-            .frame(height: size)
-            .background(HarnessColors.surface)
-            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            ForEach(files, id: \.fileId) { attachment in
+                UserAttachmentFileChipView(
+                    fileName: attachment.fileName,
+                    onTap: onOpenAttachment != nil && !attachment.fileId.isEmpty
+                        ? { onOpenAttachment?(attachment) }
+                        : nil
+                )
+            }
         }
     }
 
-    private var fileExtensionLabel: String {
-        guard let dot = attachment.fileName.lastIndex(of: ".") else { return "FILE" }
-        return String(attachment.fileName[attachment.fileName.index(after: dot)...]).uppercased().prefix(4).description
+    @ViewBuilder
+    private func imageCard(_ attachment: UserAttachmentItem) -> some View {
+        let cardShape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        if let url = PreviewImageURL.resolve(attachment.previewUrl) {
+            ComposerAuthedImage(url: url)
+                .frame(width: 112, height: 112)
+                .clipShape(cardShape)
+                .background(cardShape.fill(HarnessColors.subtle))
+                .overlay(cardShape.stroke(HarnessColors.composerBorder, lineWidth: 1))
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    guard !attachment.fileId.isEmpty else { return }
+                    onOpenAttachment?(attachment)
+                }
+        }
+    }
+}
+
+private struct UserAttachmentFileChipView: View {
+    let fileName: String
+    var onTap: (() -> Void)? = nil
+
+    var body: some View {
+        let chipShape = RoundedRectangle(cornerRadius: HarnessLayout.controlRadius, style: .continuous)
+        Text(fileName)
+            .font(.system(size: 13))
+            .foregroundStyle(HarnessColors.primary)
+            .lineLimit(1)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(chipShape.fill(HarnessColors.subtle))
+            .overlay(chipShape.stroke(HarnessColors.composerBorder, lineWidth: 1))
+            .contentShape(Rectangle())
+            .onTapGesture {
+                onTap?()
+            }
     }
 }
 

@@ -15,7 +15,9 @@ extension Theme {
         let secondary = HarnessColors.secondary(colorScheme)
         let link = HarnessColors.link(colorScheme)
         let subtle = HarnessColors.subtle(colorScheme)
-        let border = HarnessColors.composerBorder(colorScheme)
+        let surface = HarnessColors.surface(colorScheme)
+        let border = HarnessColors.border(colorScheme)
+        let bodyLineSpacing: RelativeSize = mutedText ? .em(0.55) : .em(0.42)
 
         return Theme()
             .text {
@@ -41,59 +43,66 @@ extension Theme {
                 BackgroundColor(subtle)
             }
             .codeBlock { configuration in
-                configuration.label
-                    .markdownTextStyle {
-                        FontFamilyVariant(.monospaced)
-                        FontSize(.em(0.88))
-                        ForegroundColor(primary)
-                        BackgroundColor(subtle)
-                    }
-                    .padding(10)
-                    .markdownMargin(top: .em(0.5), bottom: .em(0.75))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8)
-                            .stroke(border, lineWidth: 1),
-                    )
-                    .background(RoundedRectangle(cornerRadius: 8).fill(subtle))
+                ScrollView(.horizontal, showsIndicators: false) {
+                    configuration.label
+                        .markdownTextStyle {
+                            FontFamilyVariant(.monospaced)
+                            FontSize(.em(0.88))
+                            ForegroundColor(primary)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(10)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(subtle))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .stroke(border, lineWidth: 1)
+                )
+                .markdownMargin(top: .em(0.6), bottom: .em(0.85))
             }
             .heading1 { configuration in
                 configuration.label
-                    .markdownMargin(top: .em(1.1), bottom: .em(0.45))
+                    .relativeLineSpacing(.em(0.2))
+                    .markdownMargin(top: .em(1.05), bottom: .em(0.5))
                     .markdownTextStyle {
                         FontWeight(.semibold)
-                        FontSize(.em(1.75))
+                        FontSize(.em(1.38))
                         ForegroundColor(primary)
                     }
             }
             .heading2 { configuration in
                 configuration.label
-                    .markdownMargin(top: .em(0.95), bottom: .em(0.4))
-                    .markdownTextStyle {
-                        FontWeight(.semibold)
-                        FontSize(.em(1.4))
-                        ForegroundColor(primary)
-                    }
-            }
-            .heading3 { configuration in
-                configuration.label
-                    .markdownMargin(top: .em(0.85), bottom: .em(0.35))
+                    .relativeLineSpacing(.em(0.2))
+                    .markdownMargin(top: .em(0.95), bottom: .em(0.45))
                     .markdownTextStyle {
                         FontWeight(.semibold)
                         FontSize(.em(1.22))
                         ForegroundColor(primary)
                     }
             }
+            .heading3 { configuration in
+                configuration.label
+                    .relativeLineSpacing(.em(0.2))
+                    .markdownMargin(top: .em(0.85), bottom: .em(0.38))
+                    .markdownTextStyle {
+                        FontWeight(.semibold)
+                        FontSize(.em(1.12))
+                        ForegroundColor(primary)
+                    }
+            }
             .heading4 { configuration in
                 configuration.label
+                    .relativeLineSpacing(.em(0.2))
                     .markdownMargin(top: .em(0.75), bottom: .em(0.3))
                     .markdownTextStyle {
                         FontWeight(.semibold)
-                        FontSize(.em(1.08))
+                        FontSize(.em(1.04))
                         ForegroundColor(primary)
                     }
             }
             .heading5 { configuration in
                 configuration.label
+                    .relativeLineSpacing(.em(0.2))
                     .markdownMargin(top: .em(0.65), bottom: .em(0.25))
                     .markdownTextStyle {
                         FontWeight(.medium)
@@ -103,6 +112,7 @@ extension Theme {
             }
             .heading6 { configuration in
                 configuration.label
+                    .relativeLineSpacing(.em(0.2))
                     .markdownMargin(top: .em(0.55), bottom: .em(0.2))
                     .markdownTextStyle {
                         FontWeight(.medium)
@@ -112,12 +122,12 @@ extension Theme {
             }
             .paragraph { configuration in
                 configuration.label
-                    .relativeLineSpacing(.em(0.38))
-                    .markdownMargin(top: .zero, bottom: .em(0.85))
+                    .relativeLineSpacing(bodyLineSpacing)
+                    .markdownMargin(top: .zero, bottom: mutedText ? .em(0.65) : .em(0.85))
             }
             .listItem { configuration in
                 configuration.label
-                    .relativeLineSpacing(.em(0.35))
+                    .relativeLineSpacing(mutedText ? .em(0.52) : .em(0.38))
                     .markdownMargin(top: .em(0.3))
             }
             .blockquote { configuration in
@@ -128,14 +138,16 @@ extension Theme {
                         ForegroundColor(secondary)
                     }
                     .overlay(alignment: .leading) {
-                        Rectangle()
+                        Capsule()
                             .fill(border)
                             .frame(width: 3)
                     }
                     .markdownMargin(top: .em(0.5), bottom: .em(0.5))
             }
             .thematicBreak {
-                Divider().overlay(border)
+                Divider()
+                    .overlay(border)
+                    .markdownMargin(top: .em(0.85), bottom: .em(0.85))
             }
             .bulletedListMarker { configuration in
                 HarnessChatListBullet(
@@ -145,17 +157,52 @@ extension Theme {
                 )
             }
             .table { configuration in
-                configuration.label
+                let styledTable = configuration.label
                     .fixedSize(horizontal: false, vertical: true)
-                    .markdownMargin(top: .em(0.5), bottom: .em(0.75))
+                    .markdownTableBorderStyle(
+                        TableBorderStyle(
+                            .insideBorders,
+                            color: border,
+                            width: 0.75
+                        )
+                    )
+                    .markdownTableBackgroundStyle(
+                        .alternatingRows(
+                            surface,
+                            subtle.opacity(0.35),
+                            header: subtle
+                        )
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .stroke(border, lineWidth: 1)
+                    )
+                    .padding(0.5)
+
+                ViewThatFits(in: .horizontal) {
+                    styledTable
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        styledTable
+                    }
+                }
+                .markdownMargin(top: .em(0.65), bottom: .em(0.95))
             }
             .tableCell { configuration in
-                configuration.label
-                    .markdownTextStyle {
-                        FontSize(body)
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 6)
+                MaxWidthCellLayout(maxWidth: 220) {
+                    configuration.label
+                        .markdownTextStyle {
+                            FontSize(max(12.5, body - 1))
+                            if configuration.row == 0 {
+                                FontWeight(.semibold)
+                            }
+                        }
+                        .relativeLineSpacing(.em(0.28))
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                }
             }
     }
 }
@@ -185,5 +232,50 @@ private struct HarnessChatListBullet: View {
             }
         }
         .frame(width: contentFontSize * 1.35, alignment: .trailing)
+    }
+}
+
+/// 限制单元格在横轴上的最大提议宽度，确保在 `ScrollView(.horizontal)` 提议 `nil` 时
+/// 文本按 `maxWidth` 正确折行并上报包含上下内边距的真实行高，同时在窄表场景下支持列宽弹性撑满。
+private struct MaxWidthCellLayout: Layout {
+    let maxWidth: CGFloat
+
+    func sizeThatFits(
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) -> CGSize {
+        guard let subview = subviews.first else { return .zero }
+        guard let proposedWidth = proposal.width else {
+            let measured = subview.sizeThatFits(
+                ProposedViewSize(width: maxWidth, height: proposal.height)
+            )
+            return CGSize(width: min(measured.width, maxWidth), height: measured.height)
+        }
+        if proposedWidth.isInfinite {
+            let measured = subview.sizeThatFits(
+                ProposedViewSize(width: maxWidth, height: proposal.height)
+            )
+            return CGSize(width: maxWidth, height: measured.height)
+        }
+        let cappedWidth = min(proposedWidth, maxWidth)
+        let measured = subview.sizeThatFits(
+            ProposedViewSize(width: cappedWidth, height: proposal.height)
+        )
+        return CGSize(width: max(measured.width, cappedWidth), height: measured.height)
+    }
+
+    func placeSubviews(
+        in bounds: CGRect,
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) {
+        guard let subview = subviews.first else { return }
+        subview.place(
+            at: CGPoint(x: bounds.minX, y: bounds.midY),
+            anchor: .leading,
+            proposal: ProposedViewSize(width: bounds.width, height: bounds.height)
+        )
     }
 }

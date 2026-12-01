@@ -267,7 +267,7 @@ private struct ProcessTimelineReasoningScrollBody: View {
     let streaming: Bool
     var reduceMotion: Bool = false
 
-    private let maxHeight: CGFloat = 240
+    private let maxHeight: CGFloat = 156
 
     @State private var userPinnedAway = false
     @State private var lastContentOffset: CGFloat = 0
@@ -280,7 +280,7 @@ private struct ProcessTimelineReasoningScrollBody: View {
                         Text(content)
                             .font(.subheadline)
                             .foregroundStyle(HarnessColors.muted)
-                            .lineSpacing(7)
+                            .lineSpacing(8.5)
                     } else {
                         ChatMarkdownView(
                             markdown: content,
@@ -293,9 +293,9 @@ private struct ProcessTimelineReasoningScrollBody: View {
                 .id("reasoningScrollEnd")
             }
             .frame(maxHeight: maxHeight)
-            .padding(.top, 8)
-            .padding(.horizontal, 12)
-            .padding(.bottom, 10)
+            .padding(.top, 6)
+            .padding(.trailing, 8)
+            .padding(.bottom, 6)
             .scrollIndicators(.hidden)
             .background {
                 ScrollAnchorBridge { offset in

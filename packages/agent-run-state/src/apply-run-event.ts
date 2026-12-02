@@ -228,10 +228,6 @@ export function applyRunEventToSession(
       RunStreamEvent['payload'],
       { type: 'model.round.completed' }
     >;
-    const workbench =
-      sessionState.workbench && round.context
-        ? { ...sessionState.workbench, context: round.context }
-        : sessionState.workbench;
     return {
       sessionState: {
         ...sessionState,
@@ -251,7 +247,6 @@ export function applyRunEventToSession(
             : item,
         ),
         ...(round.context ? { context: round.context } : {}),
-        workbench,
       },
       pendingInputs,
       sessionPending,
@@ -384,7 +379,6 @@ export function applyRunEventToSession(
       sessionState.workbench,
     );
     workbench.runId = event.runId;
-    workbench.context = sessionState.context;
     workbench.executions = workbench.executions.map((item) => ({
       ...item,
       runId: event.runId,

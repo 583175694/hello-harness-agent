@@ -108,7 +108,6 @@ import {
   liveCompletedDetail,
   liveOutputSummary,
   liveToolCounts,
-  persistedActiveView,
   persistedActivityStatus,
   persistedOutputSummary,
   persistedToolDetail,
@@ -372,7 +371,6 @@ export function workbenchFromPersistedMessage(
   if (!metadata.success) return undefined;
   const executions = metadata.data.agent?.executions ?? [];
   const sources = metadata.data.agent?.sources ?? [];
-  const context = metadata.data.context;
   const contentBlocks = metadata.data.blocks ?? [];
   const detailRef = metadata.data.agent?.detailRef;
   const toolCallCount = metadata.data.agent?.toolCallCount ?? 0;
@@ -390,7 +388,6 @@ export function workbenchFromPersistedMessage(
     !executions.length &&
     !sources.length &&
     !hasToolActivity &&
-    !context &&
     !metadata.data.plan &&
     !artifactBlocks.length
   )
@@ -474,10 +471,9 @@ export function workbenchFromPersistedMessage(
   }));
   return {
     runId: message.runId ?? message.id,
-    title: context && !executions.length ? 'Context 调试' : header.title,
-    subtitle:
-      context && !executions.length ? `Model Round ${context.roundSequence}` : header.subtitle,
-    activeView: persistedActiveView(sources.length, Boolean(context && !executions.length)),
+    title: header.title,
+    subtitle: header.subtitle,
+    activeView: 'tool_results',
     activityStatus: persistedActivityStatus(completedCount, cancelledCount, executions.length),
     executions: executions.map((execution) => {
       const input = asToolCopyInput(execution.input);
@@ -555,9 +551,8 @@ export function workbenchFromPersistedMessage(
     followMode: 'auto',
     sources: sourceViews,
     ...(artifacts.length ? { artifacts } : {}),
-    ...(context ? { context } : {}),
     ...(metadata.data.plan ? { plan: metadata.data.plan } : {}),
-    open: Boolean((context || metadata.data.plan) && !executions.length),
+    open: Boolean(metadata.data.plan && !executions.length),
   };
 }
 
@@ -1715,7 +1710,6 @@ function PersistentAgentApp() {
             ? mergeWorkbenchDeliverables(
                 {
                   ...restoredWorkbench,
-                  ...(currentWorkbench?.context ? { context: currentWorkbench.context } : {}),
                   ...(currentWorkbench?.plan ? { plan: currentWorkbench.plan } : {}),
                   open: currentWorkbench?.open ?? restoredWorkbench.open,
                   activeView: currentWorkbench?.activeView ?? restoredWorkbench.activeView,
@@ -1736,6 +1730,7 @@ function PersistentAgentApp() {
         [sessionId]: {
           ...state,
           conversation,
+          ...(detail.context ? { context: detail.context } : {}),
           ...(hydratedWorkbench
             ? {
                 workbench: mergeWorkbenchDeliverables(
@@ -1856,7 +1851,15 @@ function PersistentAgentApp() {
                 open: false,
               }
             : undefined);
-        const cachedContext = activeWorkbench?.context ?? current[sessionId]?.context;
+        const persistedContext = [...session.messages]
+          .reverse()
+          .map((msg) =>
+            msg.role === 'assistant'
+              ? assistantAgentMetadataRestoreSchema.safeParse(msg.metadata)
+              : undefined,
+          )
+          .find((parsed) => parsed?.success && parsed.data.context)?.data?.context;
+        const cachedContext = current[sessionId]?.context ?? persistedContext;
         return {
           ...current,
           [sessionId]: {
@@ -1870,7 +1873,6 @@ function PersistentAgentApp() {
                       ...workbenchBase,
                       open: activeWorkbench?.open ?? workbenchBase.open ?? false,
                       activeView: activeWorkbench?.activeView ?? workbenchBase.activeView,
-                      ...(cachedContext ? { context: cachedContext } : {}),
                     },
                     activeWorkbench,
                     { artifactSeries: session.artifactSeries },

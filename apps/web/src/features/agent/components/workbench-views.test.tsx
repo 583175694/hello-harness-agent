@@ -28,12 +28,12 @@ function renderWorkbench(ui: ReactElement) {
   return render(<ConfirmProvider>{ui}</ConfirmProvider>);
 }
 
-describe('Workbench context view', () => {
+describe('Workbench views', () => {
   it('derives aside aria-label from the active tab', () => {
     expect(
       workbenchAsideAriaLabel({ activeView: 'deliverables', title: '网页检索' }),
     ).toBe('文件 · 网页检索');
-    expect(workbenchAsideAriaLabel({ activeView: 'context', title: '' })).toBe('Context');
+    expect(workbenchAsideAriaLabel({ activeView: 'tool_results', title: '' })).toBe('实时跟随');
   });
 
   it('shows follow pin and resume when the user pinned an older step', () => {
@@ -222,14 +222,14 @@ describe('Workbench context view', () => {
     await waitFor(() => expect(onRestoreArtifact).toHaveBeenCalledWith(versions[0]));
   });
 
-  it('keeps the Context tab visible before the current Run has context data', () => {
+  it('does not render a Context tab in the workbench', () => {
     renderWorkbench(
       <WorkbenchShell
         state={{
           runId: 'run-1',
           title: '执行详情',
           subtitle: '当前运行',
-          activeView: 'context',
+          activeView: 'tool_results',
           activityStatus: 'completed',
           executions: [],
           followMode: 'auto',
@@ -242,52 +242,8 @@ describe('Workbench context view', () => {
       />,
     );
 
-    expect(screen.getByRole('tab', { name: 'Context' })).toBeVisible();
-    expect(screen.getByText('当前 Run 尚无 Context')).toBeVisible();
-  });
-
-  it('renders the latest compiled model context as formatted JSON', () => {
-    const onViewChange = vi.fn();
-    renderWorkbench(
-      <WorkbenchShell
-        state={{
-          runId: 'run-1',
-          title: '执行详情',
-          subtitle: '当前运行',
-          activeView: 'context',
-          activityStatus: 'running',
-          executions: [],
-          followMode: 'auto',
-          sources: [],
-          open: true,
-          context: {
-            version: 1,
-            roundSequence: 2,
-            attempt: 1,
-            estimatedInputTokens: 842,
-            promptBudget: 566_000,
-            compactionTriggered: false,
-            finalResponseOnly: true,
-            messages: [{ role: 'user', content: '你好' }],
-            tools: [],
-          },
-        }}
-        onClose={() => undefined}
-        onViewChange={onViewChange}
-        onExecutionSelect={() => undefined}
-      />,
-    );
-
-    expect(screen.getByRole('tab', { name: 'Context' })).toBeVisible();
-    expect(screen.getByText('模型轮次 2')).toBeVisible();
-    expect(screen.getByText('"estimatedInputTokens"')).toBeVisible();
-    expect(screen.getByText('842')).toBeVisible();
-    expect(screen.getByText('"content"')).toBeVisible();
-    expect(screen.getByText('"你好"')).toBeVisible();
-    expect(screen.getByText('"estimatedInputTokens"')).toHaveClass('json-token--key');
-
-    fireEvent.click(screen.getByRole('tab', { name: '实时跟随' }));
-    expect(onViewChange).toHaveBeenCalledWith('tool_results');
+    expect(screen.getByRole('tab', { name: '实时跟随' })).toBeVisible();
+    expect(screen.queryByRole('tab', { name: 'Context' })).not.toBeInTheDocument();
   });
 
   it('shows tool summaries in 实时跟随 and opens file preview from the 文件 tab', async () => {
@@ -845,29 +801,26 @@ describe('Workbench context view', () => {
     const deliverablesTab = screen.getByRole('tab', {
       name: AGENT_UI_COPY.workbenchTabLabels.deliverables,
     });
-    const contextTab = screen.getByRole('tab', {
-      name: AGENT_UI_COPY.workbenchTabLabels.context,
-    });
 
     liveTab.focus();
     fireEvent.keyDown(liveTab, { key: 'ArrowRight' });
     expect(onViewChange).toHaveBeenCalledWith('deliverables');
     expect(deliverablesTab).toHaveFocus();
 
-    fireEvent.keyDown(deliverablesTab, { key: 'End' });
-    expect(onViewChange).toHaveBeenCalledWith('context');
-    expect(contextTab).toHaveFocus();
-
-    fireEvent.keyDown(contextTab, { key: 'ArrowRight' });
+    fireEvent.keyDown(deliverablesTab, { key: 'ArrowRight' });
     expect(onViewChange).toHaveBeenCalledWith('tool_results');
     expect(liveTab).toHaveFocus();
 
     fireEvent.keyDown(liveTab, { key: 'ArrowLeft' });
-    expect(onViewChange).toHaveBeenCalledWith('context');
-    expect(contextTab).toHaveFocus();
+    expect(onViewChange).toHaveBeenCalledWith('deliverables');
+    expect(deliverablesTab).toHaveFocus();
 
-    fireEvent.keyDown(contextTab, { key: 'Home' });
+    fireEvent.keyDown(deliverablesTab, { key: 'Home' });
     expect(onViewChange).toHaveBeenCalledWith('tool_results');
     expect(liveTab).toHaveFocus();
+
+    fireEvent.keyDown(liveTab, { key: 'End' });
+    expect(onViewChange).toHaveBeenCalledWith('deliverables');
+    expect(deliverablesTab).toHaveFocus();
   });
 });

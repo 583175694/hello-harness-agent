@@ -67,19 +67,16 @@ import { isMcpPublicToolName } from '../model/tool-copy';
 const WORKBENCH_TABS: Array<{ id: WorkspaceView; label: string }> = [
   { id: 'tool_results', label: AGENT_UI_COPY.workbenchTabLabels.toolResults },
   { id: 'deliverables', label: AGENT_UI_COPY.workbenchTabLabels.deliverables },
-  { id: 'context', label: AGENT_UI_COPY.workbenchTabLabels.context },
 ];
 
 const WORKBENCH_TAB_PANEL_ID: Record<WorkspaceView, string> = {
   tool_results: 'workbench-panel-tool-results',
   deliverables: 'workbench-panel-deliverables',
-  context: 'workbench-panel-context',
 };
 
 const WORKBENCH_VIEW_ARIA_LABEL: Record<WorkspaceView, string> = {
   tool_results: AGENT_UI_COPY.workbenchTabLabels.toolResults,
   deliverables: AGENT_UI_COPY.workbenchTabLabels.deliverables,
-  context: AGENT_UI_COPY.workbenchTabLabels.context,
 };
 
 export function workbenchAsideAriaLabel(state: Pick<WorkbenchState, 'activeView' | 'title'>): string {
@@ -156,7 +153,7 @@ type WorkbenchShellProps = {
   onArtifactDetailClose?: () => void;
 };
 
-/** 输入框等 App 层 state 变化时不应带动整块 Workbench 重绘（尤其 Context JSON / 预览 Markdown）。 */
+/** 输入框等 App 层 state 变化时不应带动整块 Workbench 重绘（尤其预览 Markdown）。 */
 function workbenchShellPropsAreEqual(prev: WorkbenchShellProps, next: WorkbenchShellProps): boolean {
   if (prev.state === next.state) return true;
   const a = prev.state;
@@ -170,7 +167,6 @@ function workbenchShellPropsAreEqual(prev: WorkbenchShellProps, next: WorkbenchS
     a.activityStatus === b.activityStatus &&
     a.executions === b.executions &&
     a.sources === b.sources &&
-    a.context === b.context &&
     a.artifacts === b.artifacts &&
     a.artifactSeries === b.artifactSeries &&
     a.focusTarget === b.focusTarget &&
@@ -467,7 +463,6 @@ function WorkbenchActiveView({
   onRestoreArtifact?: (artifact: ArtifactRef) => void;
   onArtifactDetailClose?: () => void;
 }) {
-  if (state.activeView === 'context') return <ContextView context={state.context} />;
   if (state.activeView === 'deliverables') {
     return (
       <DeliverablesView
@@ -1699,40 +1694,6 @@ function ArtifactFallbackPreview({
       <a className="secondary-button" href={previewUrl} target="_blank" rel="noreferrer">
         在新窗口打开
       </a>
-    </div>
-  );
-}
-
-function ContextView({ context }: { context?: WorkbenchState['context'] }) {
-  if (!context) {
-    return (
-      <div className="context-view context-view--empty">
-        <strong>当前 Run 尚无 Context</strong>
-        <span>下一次 Model Round 完成后，编译后的 Context JSON 会显示在这里。</span>
-      </div>
-    );
-  }
-
-  return (
-    <div className="context-view context-view--panel">
-      <div className="context-view__meta view-toolbar">
-        <div>
-          <span className="context-view__meta-title">模型轮次 {context.roundSequence}</span>
-          <span>
-            约 {context.estimatedInputTokens.toLocaleString()} 输入 token · 第 {context.attempt} 次尝试
-          </span>
-          {context.mcp ? (
-            <span>
-              MCP 目录 gen {context.mcp.catalogGeneration} · 已挂载 {context.mcp.toolCount} 个工具
-            </span>
-          ) : null}
-        </div>
-      </div>
-      <JsonViewer
-        value={context}
-        copyAriaLabel="复制 Context JSON"
-        regionAriaLabel="Context JSON"
-      />
     </div>
   );
 }

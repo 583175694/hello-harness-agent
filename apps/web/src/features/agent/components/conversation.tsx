@@ -1209,7 +1209,6 @@ function conversationPropsAreEqual(prev: ConversationProps, next: ConversationPr
     if (prevWb.activityStatus !== nextWb.activityStatus) return false;
     if (prevWb.plan !== nextWb.plan) return false;
     if (prevWb.activeInterrupt !== nextWb.activeInterrupt) return false;
-    if (prevWb.context !== nextWb.context) return false;
   }
   return true;
 }
@@ -2008,7 +2007,7 @@ function ConversationBody({
             onAttachmentRemove={onAttachmentRemove}
             onAttachmentRetry={onAttachmentRetry}
             onAttachmentCancel={onAttachmentCancel}
-            context={state.context ?? state.workbench?.context}
+            context={state.context}
             selectedSkills={selectedSkills}
             onSkillsChange={onSkillsChange}
           />

@@ -36,7 +36,6 @@ export const AGENT_UI_COPY = {
   workbenchTabLabels: {
     toolResults: '实时跟随',
     deliverables: '文件',
-    context: 'Context',
   },
   openWorkbench: '打开工作台',
   openWorkbenchLabel: 'WORKBENCH',

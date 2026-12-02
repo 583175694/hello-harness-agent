@@ -9,7 +9,6 @@ export {
   mcpFriendlyToolTitle,
   mcpInlineActivityLabel,
   mcpToolBusinessSummary,
-  persistedActiveView,
   persistedActivityStatus,
   persistedCompletedDetail,
   persistedOutputSummary,

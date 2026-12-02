@@ -61,7 +61,6 @@ export function applyRunSnapshotToSession(
           ...item,
           runId: snapshot.runId,
         })),
-        ...(snapshot.context ? { context: snapshot.context } : {}),
         ...(snapshot.plan ? { plan: snapshot.plan } : {}),
       }
     : undefined;

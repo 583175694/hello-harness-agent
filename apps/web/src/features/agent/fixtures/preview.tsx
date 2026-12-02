@@ -435,7 +435,7 @@ function makeAttachmentFixture(): AgentUiState {
   };
 }
 
-// 展示触发压缩后的 Context 预算提示和可检查的 Context 工作区。
+// 展示触发压缩后的 Context 预算提示。
 function makeContextFixture(): AgentUiState {
   const context = {
     version: 1 as const,
@@ -448,19 +448,6 @@ function makeContextFixture(): AgentUiState {
     messages: [],
     tools: [],
   };
-  const workbench = {
-    runId: 'run-context-preview',
-    title: 'Context 调试',
-    subtitle: 'Model Round 6',
-    activeView: 'context' as const,
-    activityStatus: 'running' as const,
-    controlPhase: 'tool_loop' as const,
-    executions: [],
-    followMode: 'auto' as const,
-    sources: [],
-    context,
-    open: true,
-  };
   return {
     label: '长会话 Context',
     subtitle: '已触发上下文压缩',
@@ -471,10 +458,8 @@ function makeContextFixture(): AgentUiState {
         kind: 'assistant',
         pending: true,
         blocks: [text('context-process', '已压缩较早的对话内容，正在继续处理当前任务。')],
-        workbench,
       },
     ],
-    workbench,
     context,
     activeRunId: 'run-context-preview',
     previewSubmitting: true,

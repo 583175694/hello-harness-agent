@@ -536,7 +536,7 @@ describe('R1 workbench shell', () => {
     });
   });
 
-  it('restores a context-only workbench from the final assistant message', () => {
+  it('does not restore a workbench when the final assistant message only has context', () => {
     const message: PersistedMessage = {
       id: 'assistant-context',
       sessionId: 'session-context',
@@ -563,13 +563,7 @@ describe('R1 workbench shell', () => {
       },
     };
 
-    expect(workbenchFromPersistedMessage(message)).toMatchObject({
-      runId: 'run-context',
-      activeView: 'context',
-      context: { estimatedInputTokens: 64 },
-      executions: [],
-      sources: [],
-    });
+    expect(workbenchFromPersistedMessage(message)).toBeUndefined();
   });
 
   it('restores a detailRef stub workbench when session metadata omits model', () => {
@@ -1045,7 +1039,7 @@ describe('R1 workbench shell', () => {
   it.each([
     ['reasoning', 'Thought for 8 seconds'],
     ['artifacts', '市场调研报告.pdf'],
-    ['context-compacted', '模型轮次 6'],
+    ['context-compacted', '已压缩较早的对话内容，正在继续处理当前任务。'],
   ] as const)('renders the %s feature preview', (state, expectedText) => {
     window.history.replaceState({}, '', `/agent/preview?state=${state}`);
     renderWithProviders(<App />);

@@ -45,8 +45,8 @@ export type PreviewState =
   | 'fetch-running'
   | 'fetch-candidate'
   | 'fetch-failed';
-/** C5 Workbench Tab：workbench | 文件 | 上下文（内部 id：tool_results | deliverables | context） */
-export type WorkspaceView = 'tool_results' | 'deliverables' | 'context';
+/** C5 Workbench Tab：workbench | 文件（内部 id：tool_results | deliverables） */
+export type WorkspaceView = 'tool_results' | 'deliverables';
 export type ActivityStatus =
   | 'queued'
   | 'final_answer'
@@ -155,7 +155,6 @@ export type WorkbenchState = {
   focusTarget?: WorkbenchFocusTarget;
   followMode: 'auto' | 'pinned';
   sources: SourceView[];
-  context?: RunContextDebug;
   // 服务端下发的最新计划；前端不从文本或工具活动推断此字段。
   plan?: PlanSnapshot;
   report?: ReportView;

@@ -2584,8 +2584,7 @@ summary:focus-visible,
   flex: 1;
   flex-direction: column;
 }
-.workbench-tabpanel:has(.deliverables-view--detail),
-.workbench-tabpanel:has(.context-view--panel) {
+.workbench-tabpanel:has(.deliverables-view--detail) {
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -4637,10 +4636,7 @@ summary:focus-visible,
 .resource-workspace .deliverables-page-header__title,
 .resource-workspace .view-toolbar strong,
 .resource-workspace .sources-view__summary-text strong,
-.resource-workspace .context-view__meta-title,
-.resource-workspace .context-view .view-toolbar strong,
 .resource-workspace .artifact-workbench-title strong,
-.resource-workspace .context-view--empty strong,
 .resource-workspace .deliverables-empty--centered strong {
   font-weight: 400;
 }
@@ -4786,65 +4782,6 @@ summary:focus-visible,
   flex: 1;
   overflow-x: hidden;
   overflow-y: auto;
-}
-.context-view {
-  min-width: 0;
-}
-.context-view--panel {
-  display: flex;
-  min-height: 0;
-  flex: 1;
-  flex-direction: column;
-  padding: 10px 12px 12px;
-}
-.context-view--panel .context-view__meta {
-  flex-shrink: 0;
-  margin: 0 0 10px;
-}
-.context-view__meta-title {
-  display: block;
-  color: var(--theme-text-primary);
-  font-size: 14px;
-  font-weight: 400;
-}
-.context-view--panel .context-view__meta span {
-  display: block;
-  margin-top: 3px;
-  color: var(--theme-text-muted);
-  font-size: 12px;
-}
-.context-view--panel .json-viewer {
-  display: flex;
-  min-height: 0;
-  flex: 1;
-  flex-direction: column;
-  margin: 0;
-}
-.context-view--panel .json-viewer__viewport {
-  max-height: none;
-  flex: 1;
-  min-height: 0;
-}
-.context-view--empty {
-  display: flex;
-  min-height: 180px;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 24px;
-  color: var(--theme-text-muted);
-  text-align: center;
-}
-.context-view--empty strong {
-  color: var(--theme-text-primary);
-  font-size: 14px;
-  font-weight: 400;
-}
-.context-view--empty span {
-  max-width: 320px;
-  font-size: 12px;
-  line-height: 1.6;
 }
 .json-viewer {
   min-width: 0;

@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/ban-ts-comment -- compiled projection bundle */
 // @ts-nocheck
 import { assistantAgentMetadataSchema, assistantContentBlockSchema, normalizeSourceUrl, } from "@harness/agent-protocol";
-import { bashTerminalFromInput, cloneAssistantBlocks, mergeBashTerminalView, nextSourceNumber, fetchProvenance, liveCompletedDetail, liveOutputSummary, liveToolCounts, persistedActiveView, persistedActivityStatus, persistedOutputSummary, persistedToolDetail, toolEventStatus, toolInputSummary, toolRunningDetail, toolTitle, } from "@harness/agent-conversation";
+import { bashTerminalFromInput, cloneAssistantBlocks, mergeBashTerminalView, nextSourceNumber, fetchProvenance, liveCompletedDetail, liveOutputSummary, liveToolCounts, persistedActivityStatus, persistedOutputSummary, persistedToolDetail, toolEventStatus, toolInputSummary, toolRunningDetail, toolTitle, } from "@harness/agent-conversation";
 const SEARCH_WORKBENCH_TITLE = "网页检索";
 // 将工具耗时格式化为适合 Workbench 展示的短文本。
 function formatToolDuration(durationMs) {
@@ -64,7 +64,6 @@ export function workbenchFromPersistedMessage(message) {
         return undefined;
     const executions = metadata.data.agent?.executions ?? [];
     const sources = metadata.data.agent?.sources ?? [];
-    const context = metadata.data.context;
     const contentBlocks = metadata.data.blocks ?? [];
     const artifactBlocks = contentBlocks.filter((block) => block.type === 'artifact');
     const bashTerminalByCallId = new Map();
@@ -73,7 +72,7 @@ export function workbenchFromPersistedMessage(message) {
             bashTerminalByCallId.set(block.toolCallId, block.terminalView);
         }
     }
-    if (!executions.length && !context && !metadata.data.plan && !artifactBlocks.length)
+    if (!executions.length && !metadata.data.plan && !artifactBlocks.length)
         return undefined;
     const completedCount = executions.filter((execution) => execution.status === 'completed').length;
     const cancelledCount = executions.filter((execution) => execution.status === 'cancelled').length;
@@ -135,9 +134,9 @@ export function workbenchFromPersistedMessage(message) {
     }));
     return {
         runId: message.runId ?? message.id,
-        title: context && !executions.length ? 'Context 调试' : header.title,
-        subtitle: context && !executions.length ? `Model Round ${context.roundSequence}` : header.subtitle,
-        activeView: persistedActiveView(sources.length, Boolean(context && !executions.length)),
+        title: header.title,
+        subtitle: header.subtitle,
+        activeView: 'tool_results',
         activityStatus: persistedActivityStatus(completedCount, cancelledCount, executions.length),
         executions: executions.map((execution) => {
             const input = execution.input;
@@ -173,9 +172,8 @@ export function workbenchFromPersistedMessage(message) {
         followMode: 'auto',
         sources: sourceViews,
         ...(artifacts.length ? { artifacts } : {}),
-        ...(context ? { context } : {}),
         ...(metadata.data.plan ? { plan: metadata.data.plan } : {}),
-        open: Boolean((context || metadata.data.plan) && !executions.length),
+        open: Boolean(metadata.data.plan && !executions.length),
     };
 }
 // 将实时工具生命周期事件增量投影到当前 Workbench 状态。

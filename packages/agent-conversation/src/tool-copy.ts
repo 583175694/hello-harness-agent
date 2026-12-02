@@ -445,14 +445,6 @@ export function persistedActivityStatus(
   return 'failed';
 }
 
-export function persistedActiveView(
-  _sourceCount: number,
-  contextOnly: boolean,
-): 'tool_results' | 'context' | 'deliverables' {
-  if (contextOnly) return 'context';
-  return 'tool_results';
-}
-
 export function liveToolCounts(
   completedEvent: { toolName: string; result?: { results?: unknown[] } | object } | undefined,
   fileSearch?: { result: { matches: unknown[] } },

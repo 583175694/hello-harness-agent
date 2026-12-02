@@ -2944,8 +2944,10 @@ function PersistentAgentApp() {
                         current.map((item) => (item.id === inputId ? updated : item)),
                       ),
                     );
+                    return true;
                   } catch (requestError) {
                     setError(getErrorMessage(requestError));
+                    return false;
                   }
                 }}
                 onSendPending={async (inputId) => {

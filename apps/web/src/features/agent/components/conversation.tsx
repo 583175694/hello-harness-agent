@@ -1,5 +1,6 @@
 import {
   ArrowDown,
+  ArrowRight,
   ArrowUp,
   Check,
   ChevronDown,
@@ -7,9 +8,9 @@ import {
   CircleAlert,
   CircleUserRound,
   Copy,
-  CornerDownLeft,
   LoaderCircle,
   Paperclip,
+  Pencil,
   Plus,
   Search,
   SlidersHorizontal,
@@ -21,6 +22,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -828,6 +830,7 @@ function FollowUpQueue({
   pendingInputs,
   submitting,
   onPromotePending,
+  onEditPending,
   onCancelPending,
   onSendPending,
 }: {
@@ -835,12 +838,17 @@ function FollowUpQueue({
   pendingInputs: PendingUserInputView[];
   submitting: boolean;
   onPromotePending?: (inputId: string) => void;
-  onCancelPending?: (inputId: string) => void;
+  onEditPending?: (item: PendingUserInputView) => void;
+  onCancelPending?: (inputId: string) => void | Promise<boolean | void>;
   onSendPending?: (inputId: string) => void;
 }) {
+  const [collapsed, setCollapsed] = useState(false);
+  const listId = useId();
   const queuedInputs = pendingInputs.filter(
     (item) => item.status === 'pending' && item.kind === 'follow_up',
   );
+  if (!queuedInputs.length) return null;
+
   const canSendPending =
     !submitting &&
     Boolean(onSendPending) &&
@@ -848,35 +856,63 @@ function FollowUpQueue({
     (state.workbench?.activityStatus === 'failed' ||
       state.workbench?.activityStatus === 'cancelled' ||
       state.workbench?.activityStatus === 'completed');
+
   return (
-    <>
-      {queuedInputs.length ? (
-        <div className="pending-input-stack">
+    <section className="pending-input-stack" aria-label="待发消息">
+      <button
+        type="button"
+        className={`pending-input-queue__header${collapsed ? ' is-collapsed' : ''}`}
+        aria-expanded={!collapsed}
+        aria-controls={listId}
+        onClick={() => setCollapsed((prev) => !prev)}
+      >
+        <span className="pending-input-queue__meta">
+          <span className="pending-input-queue__title">待发消息</span>
+          <span className="pending-input-queue__count">{queuedInputs.length}</span>
+          <span className="pending-input-queue__hint">
+            {canSendPending ? '当前任务已结束，可手动发送' : '当前任务完成后自动发送'}
+          </span>
+        </span>
+        <ChevronDown size={15} className="pending-input-queue__chevron" aria-hidden="true" />
+      </button>
+      {collapsed ? null : (
+        <div id={listId} className="pending-input-queue__list">
           {queuedInputs.map((item) => (
             <article className="pending-input-card" key={item.id}>
               <div className="pending-input-card__content">
-                <CornerDownLeft size={16} aria-hidden="true" />
-                <span>{item.content}</span>
+                <span title={item.content}>{item.content}</span>
               </div>
               <div className="pending-input-card__actions">
                 {canSendPending ? (
                   <button
-                    className="pending-input-card__steer"
+                    className="pending-input-card__icon"
                     type="button"
+                    aria-label="立即发送"
+                    title="立即发送"
                     onClick={() => onSendPending?.(item.id)}
                   >
-                    <ArrowUp size={15} strokeWidth={2.25} aria-hidden="true" />
-                    发送
+                    <ArrowRight size={15} aria-hidden="true" />
                   </button>
-                ) : null}
-                {onPromotePending ? (
+                ) : onPromotePending ? (
                   <button
-                    className="pending-input-card__steer"
+                    className="pending-input-card__icon"
                     type="button"
+                    aria-label="调整方向"
+                    title="立即插队发送（调整方向）"
                     onClick={() => onPromotePending(item.id)}
                   >
-                    <CornerDownLeft size={15} aria-hidden="true" />
-                    调整方向
+                    <ArrowRight size={15} aria-hidden="true" />
+                  </button>
+                ) : null}
+                {onEditPending ? (
+                  <button
+                    className="pending-input-card__icon"
+                    type="button"
+                    aria-label="编辑后续消息"
+                    title="编辑后续消息"
+                    onClick={() => onEditPending(item)}
+                  >
+                    <Pencil size={14} aria-hidden="true" />
                   </button>
                 ) : null}
                 {onCancelPending ? (
@@ -887,15 +923,15 @@ function FollowUpQueue({
                     title="删除后续消息"
                     onClick={() => onCancelPending(item.id)}
                   >
-                    <Trash2 size={15} aria-hidden="true" />
+                    <Trash2 size={14} aria-hidden="true" />
                   </button>
                 ) : null}
               </div>
             </article>
           ))}
         </div>
-      ) : null}
-    </>
+      )}
+    </section>
   );
 }
 
@@ -1106,7 +1142,7 @@ type ConversationProps = {
   onApprovalSubmit?: (interruptId: string, decisions: ToolApprovalDecision[]) => void;
   pendingInputs?: PendingUserInputView[];
   onPromotePending?: (inputId: string) => void;
-  onCancelPending?: (inputId: string) => void;
+  onCancelPending?: (inputId: string) => void | Promise<boolean | void>;
   onSendPending?: (inputId: string) => void;
   onReconnect?: () => void;
   reasoningEffort?: ReasoningEffort;
@@ -1236,6 +1272,18 @@ function ConversationBody({
   const [activeMatchIndex, setActiveMatchIndex] = useState(0);
   const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null);
   const [jumpingOlder, setJumpingOlder] = useState(false);
+  const [injectedDraft, setInjectedDraft] = useState<{ key: number; text: string } | null>(null);
+  const injectedDraftSeqRef = useRef(0);
+  const handleEditPending = useCallback(
+    async (item: PendingUserInputView) => {
+      if (!onCancelPending) return;
+      const ok = await onCancelPending(item.id);
+      if (ok === false) return;
+      injectedDraftSeqRef.current += 1;
+      setInjectedDraft({ key: injectedDraftSeqRef.current, text: item.content });
+    },
+    [onCancelPending],
+  );
   const [remoteSessionHits, setRemoteSessionHits] = useState<{
     key: string;
     messages: SessionSearchMessageHit[];
@@ -1931,12 +1979,14 @@ function ConversationBody({
             pendingInputs={pendingInputs}
             submitting={submitting}
             onPromotePending={onPromotePending}
+            onEditPending={onCancelPending ? handleEditPending : undefined}
             onCancelPending={onCancelPending}
             onSendPending={onSendPending}
           />
           <Composer
             key={scopeKey}
             prompt={prompt}
+            injectedDraft={injectedDraft}
             submitting={submitting}
             serviceState={serviceState}
             mode={composerMode}
@@ -2210,6 +2260,7 @@ export const Conversation = memo(ConversationBody, conversationPropsAreEqual);
 
 export function Composer({
   prompt,
+  injectedDraft,
   submitting,
   serviceState,
   mode,
@@ -2236,6 +2287,7 @@ export function Composer({
   onSkillsChange = () => undefined,
 }: {
   prompt: string;
+  injectedDraft?: { key: number; text: string } | null;
   submitting: boolean;
   serviceState: ServiceState;
   mode: 'new-run' | 'steer' | 'clarification' | 'disabled';
@@ -2263,8 +2315,9 @@ export function Composer({
 }) {
   void _selectedSkills;
   const [draftPrompt, setDraftPrompt] = useState(prompt);
-  const [editorResetKey] = useState(() => (prompt.trim() ? 1 : 0));
-  const [seedPlainText] = useState(() => prompt);
+  const [editorResetKey, setEditorResetKey] = useState(() => (prompt.trim() ? 1 : 0));
+  const [seedPlainText, setSeedPlainText] = useState(() => prompt);
+  const lastInjectedDraftKeyRef = useRef<number | null>(null);
   const composerFormRef = useRef<HTMLFormElement>(null);
   const composerEditorRef = useRef<SkillPromptEditorHandle>(null);
   const composerDragDepthRef = useRef(0);
@@ -2290,6 +2343,18 @@ export function Composer({
     draftPromptRef.current = value;
     setDraftPrompt(value);
   }, []);
+  useEffect(() => {
+    if (!injectedDraft || injectedDraft.key === lastInjectedDraftKeyRef.current) return;
+    lastInjectedDraftKeyRef.current = injectedDraft.key;
+    const nextText = draftPromptRef.current.trim()
+      ? `${draftPromptRef.current}\n${injectedDraft.text}`
+      : injectedDraft.text;
+    setSeedPlainText(nextText);
+    setEditorResetKey((k) => k + 1);
+    updateDraftPrompt(nextText);
+    onPromptChange?.(nextText);
+    requestAnimationFrame(() => composerEditorRef.current?.focus());
+  }, [injectedDraft, updateDraftPrompt, onPromptChange]);
   const submitDraft = useCallback(
     (event: FormEvent<HTMLFormElement>) => {
       onSubmit(event, draftPrompt);

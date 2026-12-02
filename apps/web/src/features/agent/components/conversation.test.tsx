@@ -1454,6 +1454,118 @@ describe('Conversation UX polish', () => {
     expect(screen.queryByRole('button', { name: '更多后续消息操作' })).not.toBeInTheDocument();
   });
 
+  it('renders collapsible follow-up queue header with count and toggles list visibility', () => {
+    renderConversation({
+      submitting: true,
+      pendingInputs: [
+        {
+          id: 'follow-1',
+          kind: 'follow_up',
+          status: 'pending',
+          content: '也就是test分支和master分支有没有差异',
+          sequence: 1,
+        },
+        {
+          id: 'follow-2',
+          kind: 'follow_up',
+          status: 'pending',
+          content: '顺便看下最近的提交记录',
+          sequence: 2,
+        },
+      ],
+      onPromotePending: () => undefined,
+      onCancelPending: () => undefined,
+    });
+
+    const header = screen.getByRole('button', { name: /待发消息/ });
+    expect(header).toHaveAttribute('aria-expanded', 'true');
+    expect(header).toHaveTextContent('2');
+    expect(header).toHaveTextContent('当前任务完成后自动发送');
+    expect(screen.getByText('也就是test分支和master分支有没有差异')).toBeInTheDocument();
+    expect(screen.getByText('顺便看下最近的提交记录')).toBeInTheDocument();
+
+    fireEvent.click(header);
+    expect(header).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByText('也就是test分支和master分支有没有差异')).not.toBeInTheDocument();
+
+    fireEvent.click(header);
+    expect(header).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText('也就是test分支和master分支有没有差异')).toBeInTheDocument();
+  });
+
+  it('handles promote, edit back to composer, and delete actions on follow-up items', async () => {
+    const onPromotePending = vi.fn();
+    const onCancelPending = vi.fn().mockResolvedValue(true);
+    const onPromptChange = vi.fn();
+
+    renderConversation({
+      submitting: true,
+      onPromptChange,
+      pendingInputs: [
+        {
+          id: 'follow-1',
+          kind: 'follow_up',
+          status: 'pending',
+          content: '也就是test分支和master分支有没有差异',
+          sequence: 1,
+        },
+      ],
+      onPromotePending,
+      onCancelPending,
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '调整方向' }));
+    expect(onPromotePending).toHaveBeenCalledWith('follow-1');
+
+    fireEvent.click(screen.getByRole('button', { name: '编辑后续消息' }));
+    await waitFor(() => {
+      expect(onCancelPending).toHaveBeenCalledWith('follow-1');
+      expect(onPromptChange).toHaveBeenCalledWith('也就是test分支和master分支有没有差异');
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '删除后续消息' }));
+    expect(onCancelPending).toHaveBeenCalledTimes(2);
+    expect(onCancelPending).toHaveBeenLastCalledWith('follow-1');
+  });
+
+  it('shows manual send action and terminal hint when task has ended', () => {
+    const onSendPending = vi.fn();
+    renderConversation({
+      submitting: false,
+      state: {
+        label: 'test',
+        subtitle: '',
+        conversation: [],
+        workbench: {
+          runId: 'run-1',
+          title: '任务',
+          subtitle: '',
+          activeView: 'tool_results',
+          executions: [],
+          followMode: 'auto',
+          sources: [],
+          open: false,
+          activityStatus: 'failed',
+        },
+      },
+      pendingInputs: [
+        {
+          id: 'follow-1',
+          kind: 'follow_up',
+          status: 'pending',
+          content: '重试上一条命令',
+          sequence: 1,
+        },
+      ],
+      onSendPending,
+      onCancelPending: () => undefined,
+    });
+
+    expect(screen.getByText('当前任务已结束，可手动发送')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '立即发送' }));
+    expect(onSendPending).toHaveBeenCalledWith('follow-1');
+  });
+
   it('CopyButton toggles accessible copied state on click', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', {

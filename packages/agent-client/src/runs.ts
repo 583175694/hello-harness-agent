@@ -89,8 +89,30 @@ export function createRunsApi(ctx: ClientContext) {
     return runControlResponseSchema.parse(await ctx.parseResponse(response));
   }
 
+  async function regenerateMessage(
+    sessionId: string,
+    messageId: string,
+    model: string,
+    reasoningEffort: ReasoningEffort,
+  ): Promise<CreateRunResponse> {
+    const response = await ctx.apiFetch(
+      `${ctx.baseUrl}/api/agent/sessions/${sessionId}/messages/${messageId}/regenerate`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          model,
+          reasoningEffort,
+          idempotencyKey: createClientId(),
+        }),
+      },
+    );
+    return createRunResponseSchema.parse(await ctx.parseResponse(response));
+  }
+
   return {
     createRun,
+    regenerateMessage,
     getRun,
     getRunDetail,
     getRunToolOutputUrl,

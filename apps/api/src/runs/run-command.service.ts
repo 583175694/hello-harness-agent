@@ -28,6 +28,7 @@ import { PrismaService } from '../database/prisma.service';
 import { SkillRegistryService } from '../skills/skill-registry.service';
 import { Logger } from 'nestjs-pino';
 import { shortLogId } from '../shared/logging.utils';
+import { compareMessageOrder } from '../chat/message-order';
 
 @Injectable()
 export class RunCommandService {
@@ -262,6 +263,106 @@ export class RunCommandService {
         detail: '运行不存在或不属于当前用户。',
       });
     return detail;
+  }
+
+  /**
+   * 针对最新一条助手回复执行原地重新生成：
+   * 1. 校验会话归属与无活跃 Run；
+   * 2. 删除该条助手回复及其对应的上一条用户消息、关联 TranscriptItem（避免旧回复/旧提问进入新上下文）；
+   * 3. 保留原用户提问正文与附件重新创建 Run。
+   */
+  async regenerate(
+    userId: string,
+    sessionId: string,
+    assistantMessageId: string,
+    input: {
+      model: string;
+      reasoningEffort?: ReasoningEffort;
+      idempotencyKey: string;
+    },
+  ): Promise<CreateRunResponse> {
+    const session = await this.prisma.session.findFirst({
+      where: { id: sessionId, userId },
+      select: { id: true },
+    });
+    if (!session) {
+      throw new NotFoundException({
+        code: AGENT_ERROR_CODES.sessionNotFound,
+        detail: '会话不存在。',
+      });
+    }
+    const activeRun = await this.prisma.agentRun.findFirst({
+      where: { sessionId, status: { in: ['queued', 'running', 'cancel_requested'] } },
+      select: { id: true },
+    });
+    if (activeRun) {
+      throw new ConflictException({
+        code: 'ACTIVE_RUN_EXISTS',
+        detail: '当前会话有正在执行的任务，请等待完成后再重新生成。',
+      });
+    }
+
+    const recentMessages = await this.prisma.message.findMany({
+      where: { sessionId, userId },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: 6,
+      include: {
+        attachments: { orderBy: { ordinal: 'asc' }, select: { fileId: true } },
+      },
+    });
+    const ordered = [...recentMessages].sort(compareMessageOrder);
+    const latestAssistant = ordered.at(-1);
+    const prevUser = ordered.at(-2);
+    if (
+      !latestAssistant ||
+      latestAssistant.id !== assistantMessageId ||
+      latestAssistant.role !== 'assistant' ||
+      !prevUser ||
+      prevUser.role !== 'user'
+    ) {
+      throw new BadRequestException({
+        code: AGENT_ERROR_CODES.invalidSessionRequest,
+        detail: '仅支持对最新一条助手回复重新生成。',
+      });
+    }
+
+    const attachmentIds = prevUser.attachments.map((item) => item.fileId);
+    const metadata =
+      typeof prevUser.metadata === 'object' && prevUser.metadata !== null
+        ? (prevUser.metadata as Record<string, unknown>)
+        : {};
+    const skillNames = Array.isArray(metadata.skillNames)
+      ? metadata.skillNames.filter((item): item is string => typeof item === 'string')
+      : [];
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.modelTranscriptItem.deleteMany({
+        where: {
+          sessionId,
+          OR: [
+            { messageId: latestAssistant.id },
+            { messageId: prevUser.id },
+            ...(latestAssistant.runId ? [{ runId: latestAssistant.runId }] : []),
+          ],
+        },
+      });
+      await tx.message.deleteMany({
+        where: {
+          sessionId,
+          userId,
+          id: { in: [latestAssistant.id, prevUser.id] },
+        },
+      });
+    });
+
+    return this.create(userId, sessionId, {
+      content: prevUser.content,
+      idempotencyKey: input.idempotencyKey,
+      model: input.model,
+      reasoningEffort: input.reasoningEffort,
+      ...(attachmentIds.length ? { attachmentIds } : {}),
+      ...(skillNames.length ? { skillNames } : {}),
+    });
   }
 
   // 返回当前进程最新 Snapshot；没有内存 Run 时退回数据库 Snapshot。

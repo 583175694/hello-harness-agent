@@ -129,6 +129,15 @@ export function createArtifactsApi(ctx: ClientContext) {
     anchor.remove();
   }
 
+  function downloadSessionArtifactsBundle(sessionId: string): void {
+    const anchor = document.createElement('a');
+    anchor.href = `${ctx.baseUrl}/api/agent/artifacts/sessions/${encodeURIComponent(sessionId)}/bundle`;
+    anchor.download = '';
+    document.body.append(anchor);
+    anchor.click();
+    anchor.remove();
+  }
+
   /**
    * 将已交付的 HTML 演示稿直接导出为 PPTX，并用浏览器下载。
    *
@@ -209,6 +218,7 @@ export function createArtifactsApi(ctx: ClientContext) {
     getArtifactPreviewUrl,
     getArtifactDownloadUrl,
     downloadArtifact,
+    downloadSessionArtifactsBundle,
     exportArtifactPptx,
     loadArtifactPreviewImageObjectUrl,
     deleteArtifact,

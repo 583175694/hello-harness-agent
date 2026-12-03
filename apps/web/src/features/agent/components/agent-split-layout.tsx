@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 
 import {
   ResizableHandle,
@@ -13,11 +13,31 @@ const useLegacySplitLayout = import.meta.env.MODE === 'test';
 
 const SOLO_LAYOUT = { conversation: 100, workbench: 0 } as const;
 
+function useIsMobileViewport(): boolean {
+  const [isMobile, setIsMobile] = useState(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(max-width: 768px)').matches
+      : false,
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined;
+    const mql = window.matchMedia('(max-width: 768px)');
+    const onChange = (event: MediaQueryListEvent) => setIsMobile(event.matches);
+    setIsMobile(mql.matches);
+    mql.addEventListener('change', onChange);
+    return () => mql.removeEventListener('change', onChange);
+  }, []);
+
+  return isMobile;
+}
+
 export function AgentSplitLayout({
   workbenchPresent,
   workbenchOpen,
   conversation,
   workbench,
+  onWorkbenchClose,
 }: {
   /** 当前 Run 是否已有 workbench 投影（含收起态） */
   workbenchPresent: boolean;
@@ -25,9 +45,23 @@ export function AgentSplitLayout({
   workbenchOpen: boolean;
   conversation: ReactNode;
   workbench: ReactNode;
+  onWorkbenchClose?: () => void;
 }) {
+  const isMobile = useIsMobileViewport();
   const { defaultLayout: openLayout, onLayoutChanged } = useAgentSplitLayout();
   const groupRef = useGroupRef();
+  const [isAnimating, setIsAnimating] = useState(false);
+  const prevWorkbenchOpenRef = useRef(workbenchOpen);
+  const animTimerRef = useRef<number | null>(null);
+
+  useEffect(
+    () => () => {
+      if (animTimerRef.current !== null) {
+        window.clearTimeout(animTimerRef.current);
+      }
+    },
+    [],
+  );
 
   const handleLayoutChanged = useCallback(
     (layout: { conversation?: number; workbench?: number }, meta: { isUserInteraction: boolean }) => {
@@ -39,14 +73,54 @@ export function AgentSplitLayout({
 
   // Workbench 展开/收起只改 Panel 比例，避免切换另一套 DOM 树导致 Conversation remount。
   useLayoutEffect(() => {
-    if (useLegacySplitLayout || !workbenchPresent) return;
+    if (useLegacySplitLayout || !workbenchPresent || isMobile) {
+      prevWorkbenchOpenRef.current = workbenchOpen;
+      return;
+    }
+    if (prevWorkbenchOpenRef.current !== workbenchOpen) {
+      prevWorkbenchOpenRef.current = workbenchOpen;
+      setIsAnimating(true);
+      if (animTimerRef.current !== null) {
+        window.clearTimeout(animTimerRef.current);
+      }
+      animTimerRef.current = window.setTimeout(() => {
+        setIsAnimating(false);
+        animTimerRef.current = null;
+      }, 240);
+    }
     groupRef.current?.setLayout(workbenchOpen ? openLayout : SOLO_LAYOUT);
-  }, [workbenchOpen, workbenchPresent, openLayout, groupRef]);
+  }, [workbenchOpen, workbenchPresent, isMobile, openLayout, groupRef]);
 
   if (!workbenchPresent) {
     return (
       <div className="workbench-grid without-workbench min-h-0 min-w-0 flex-1 overflow-hidden">
         {conversation}
+      </div>
+    );
+  }
+
+  if (isMobile) {
+    return (
+      <div className="workbench-grid without-workbench relative min-h-0 min-w-0 flex-1 overflow-hidden">
+        {conversation}
+        <button
+          type="button"
+          className={`mobile-workbench-backdrop${workbenchOpen ? ' is-open' : ''}`}
+          aria-label="收起工作台"
+          aria-hidden={workbenchOpen ? undefined : true}
+          tabIndex={workbenchOpen ? 0 : -1}
+          onClick={onWorkbenchClose}
+        />
+        <div
+          className={`mobile-workbench-sheet${workbenchOpen ? ' is-open' : ''}`}
+          role="dialog"
+          aria-label="工作台"
+          aria-hidden={workbenchOpen ? undefined : true}
+          {...(!workbenchOpen ? { inert: true as unknown as boolean } : {})}
+        >
+          <div className="mobile-workbench-sheet__handle" aria-hidden="true" />
+          <div className="mobile-workbench-sheet__body">{workbench}</div>
+        </div>
       </div>
     );
   }
@@ -64,7 +138,7 @@ export function AgentSplitLayout({
 
   return (
     <ResizablePanelGroup
-      className={`agent-split-layout min-h-0 min-w-0 flex-1${workbenchOpen ? '' : ' agent-split-layout--workbench-collapsed'}`}
+      className={`agent-split-layout min-h-0 min-w-0 flex-1${workbenchOpen ? '' : ' agent-split-layout--workbench-collapsed'}${isAnimating ? ' agent-split-layout--animating' : ''}`}
       id="pipishrimp-agent-split"
       groupRef={groupRef}
       orientation="horizontal"

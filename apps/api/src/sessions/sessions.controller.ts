@@ -17,6 +17,7 @@ import {
   AGENT_PROTOCOL_LIMITS,
   createSessionRequestSchema,
   generateSessionTitleRequestSchema,
+  submitMessageFeedbackRequestSchema,
   updateSessionRequestSchema,
 } from '@harness/agent-protocol';
 
@@ -135,6 +136,30 @@ export class SessionsController {
     const result = generateSessionTitleRequestSchema.safeParse(body ?? {});
     if (!result.success) this.invalid('标题生成请求不接受额外字段。');
     return this.sessions.generateTitle(user.id, sessionId);
+  }
+
+  // 提交或更新单条助手消息的点赞/点踩反馈。
+  @Post(':sessionId/messages/:messageId/feedback')
+  @HttpCode(200)
+  submitFeedback(
+    @CurrentUser() user: RequestUser,
+    @Param('sessionId') sessionId: string,
+    @Param('messageId') messageId: string,
+    @Body() body: unknown,
+  ) {
+    const result = submitMessageFeedbackRequestSchema.safeParse(body ?? {});
+    if (!result.success) this.invalid('反馈参数不合法。');
+    return this.sessions.submitFeedback(user.id, sessionId, messageId, result.data);
+  }
+
+  // 取消单条助手消息的反馈。
+  @Delete(':sessionId/messages/:messageId/feedback')
+  deleteFeedback(
+    @CurrentUser() user: RequestUser,
+    @Param('sessionId') sessionId: string,
+    @Param('messageId') messageId: string,
+  ) {
+    return this.sessions.deleteFeedback(user.id, sessionId, messageId);
   }
 
   // 抛出统一的会话请求校验错误。

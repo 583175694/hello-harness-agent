@@ -41,7 +41,9 @@ import {
   controlRun,
   createRun,
   createSession,
+  deleteMessageFeedback,
   deleteSession,
+  downloadSessionArtifactsBundle,
   getRun,
   getReadiness,
   getMe,
@@ -49,8 +51,10 @@ import {
   getSession,
   getRunDetail,
   listSessions,
+  regenerateMessage,
   subscribeRun,
   updateSession,
+  submitMessageFeedback,
   submitPendingInput,
   promotePendingInput,
   sendPendingInput,
@@ -1107,6 +1111,7 @@ function toConversationItem(message: PersistedMessage): ConversationItem {
     blocks: finalBlocks,
     ...(message.deliveryStatus ? { deliveryStatus: message.deliveryStatus } : {}),
     ...(persistedError ? { error: persistedError } : {}),
+    ...(message.feedback ? { feedback: message.feedback } : {}),
     createdAt: message.createdAt,
     workbench: workbenchFromPersistedMessage(message),
   };
@@ -2514,6 +2519,132 @@ function PersistentAgentApp() {
     }
   }
 
+  async function handleRegenerate(
+    targetAssistantMessageId: string,
+    promptText: string,
+  ): Promise<void> {
+    const sessionId = selectedSessionIdRef.current;
+    if (!sessionId) return;
+    if (authChecking || !authUser) {
+      setLoginOpen(true);
+      return;
+    }
+    if (pendingSessionsRef.current[sessionId] || sessionStatesRef.current[sessionId]?.activeRunId) {
+      return;
+    }
+    if (!selectedModel) {
+      setError('模型配置尚未加载，请稍后重试。');
+      return;
+    }
+
+    const localAssistantId = `assistant-regen-${Date.now()}`;
+    let activeAssistantId = localAssistantId;
+    const prevState = sessionStatesRef.current[sessionId];
+    const prevConversation = prevState?.conversation ?? [];
+    const targetIndex = prevConversation.findIndex(
+      (item) => item.kind === 'assistant' && item.id === targetAssistantMessageId,
+    );
+    if (targetIndex < 0) return;
+    const previousAssistantItem = prevConversation[targetIndex]!;
+
+    const prevUser = [...prevConversation.slice(0, targetIndex)]
+      .reverse()
+      .find((item) => item.kind === 'user');
+    const prevUserId = prevUser?.id;
+
+    setError(null);
+    setSessionStates((current) => {
+      const target = current[sessionId];
+      if (!target) return current;
+      return {
+        ...current,
+        [sessionId]: {
+          ...target,
+          conversation: target.conversation.map((item) =>
+            item.kind === 'assistant' && item.id === targetAssistantMessageId
+              ? {
+                  id: localAssistantId,
+                  kind: 'assistant' as const,
+                  blocks: [],
+                  pending: true,
+                  createdAt: new Date().toISOString(),
+                }
+              : item,
+          ),
+        },
+      };
+    });
+    setSessionPending(sessionId, true);
+
+    try {
+      const run = await regenerateMessage(
+        sessionId,
+        targetAssistantMessageId,
+        selectedModel,
+        reasoningEffort,
+      );
+      activeAssistantId = run.assistantMessageId;
+      setSessionStates((current) => {
+        const target = current[sessionId];
+        if (!target) return current;
+        return {
+          ...current,
+          [sessionId]: {
+            ...target,
+            activeRunId: run.runId,
+            conversation: target.conversation.map((item) =>
+              prevUserId && item.id === prevUserId
+                ? { ...item, id: run.userMessageId }
+                : item.id === localAssistantId
+                  ? { ...item, id: run.assistantMessageId }
+                  : item,
+            ),
+          },
+        };
+      });
+      await observeRun(sessionId, run.runId, promptText, true);
+      try {
+        await refreshSessions();
+      } catch {
+        // 回答已经交付，侧栏刷新失败不回滚消息。
+      }
+    } catch (requestError) {
+      setSessionStates((current) => {
+        const target = current[sessionId];
+        if (!target) return current;
+        return {
+          ...current,
+          [sessionId]: {
+            ...target,
+            conversation: target.conversation.map((item) => {
+              if (item.kind !== 'assistant' || item.id !== activeAssistantId) return item;
+              if (activeAssistantId === localAssistantId) {
+                return previousAssistantItem;
+              }
+              return {
+                ...item,
+                pending: false,
+                deliveryStatus: 'failed',
+                error:
+                  requestError instanceof ApiProblem
+                    ? {
+                        code: requestError.problem.code,
+                        detail: requestError.problem.detail,
+                      }
+                    : {
+                        code: 'REQUEST_FAILED',
+                        detail: getErrorMessage(requestError),
+                      },
+              };
+            }),
+          },
+        };
+      });
+      setSessionPending(sessionId, false);
+      setError(getErrorMessage(requestError));
+    }
+  }
+
   async function handleCancel(): Promise<void> {
     const sessionId = selectedSessionIdRef.current;
     const runId = sessionId ? sessionStates[sessionId]?.activeRunId : undefined;
@@ -2778,7 +2909,7 @@ function PersistentAgentApp() {
 
   return (
     <div
-      className={`app-shell h-screen min-h-screen min-w-0 overflow-hidden bg-canvas text-text-primary max-[720px]:block max-[720px]:h-auto max-[720px]:min-h-screen max-[720px]:overflow-visible${sessionSidebarOpen ? '' : ' app-shell--sidebar-collapsed'}`}
+      className={`app-shell h-screen min-h-screen min-w-0 overflow-hidden bg-canvas text-text-primary${sessionSidebarOpen ? '' : ' app-shell--sidebar-collapsed'}`}
     >
       <Sidebar
         serviceState={serviceState}
@@ -2896,6 +3027,22 @@ function PersistentAgentApp() {
         <AgentSplitLayout
           workbenchPresent={workbenchPresent}
           workbenchOpen={workbenchOpen}
+          onWorkbenchClose={() => {
+            if (!selectedSessionId) return;
+            startTransition(() => {
+              setSessionStates((current) => {
+                const state = current[selectedSessionId];
+                if (!state?.workbench) return current;
+                return {
+                  ...current,
+                  [selectedSessionId]: {
+                    ...state,
+                    workbench: { ...state.workbench, open: false },
+                  },
+                };
+              });
+            });
+          }}
           conversation={
             <section className="conversation-column">
               <header className="topbar flex min-h-14 items-center gap-2.5 bg-surface px-5 text-text-primary max-[720px]:min-h-[58px] max-[720px]:px-4">
@@ -3096,6 +3243,55 @@ function PersistentAgentApp() {
                 onRetryPrompt={(retryText) =>
                   void handleSubmit({ preventDefault() {} } as FormEvent<HTMLFormElement>, retryText)
                 }
+                onRegenerate={(assistantMessageId, promptText) =>
+                  void handleRegenerate(assistantMessageId, promptText)
+                }
+                onFeedback={(messageId, feedback) => {
+                  const sessionId = selectedSessionIdRef.current;
+                  if (!sessionId) return;
+                  setSessionStates((current) => {
+                    const target = current[sessionId];
+                    if (!target) return current;
+                    return {
+                      ...current,
+                      [sessionId]: {
+                        ...target,
+                        conversation: target.conversation.map((entry) =>
+                          entry.kind === 'assistant' && entry.id === messageId
+                            ? { ...entry, feedback: feedback ?? undefined }
+                            : entry,
+                        ),
+                      },
+                    };
+                  });
+                  if (feedback) {
+                    void submitMessageFeedback(sessionId, messageId, feedback)
+                      .then((res) => {
+                        setSessionStates((current) => {
+                          const target = current[sessionId];
+                          if (!target) return current;
+                          return {
+                            ...current,
+                            [sessionId]: {
+                              ...target,
+                              conversation: target.conversation.map((entry) =>
+                                entry.kind === 'assistant' && entry.id === messageId
+                                  ? { ...entry, feedback: res.feedback }
+                                  : entry,
+                              ),
+                            },
+                          };
+                        });
+                      })
+                      .catch((err) => {
+                        toast.error(getErrorMessage(err));
+                      });
+                  } else {
+                    void deleteMessageFeedback(sessionId, messageId).catch((err) => {
+                      toast.error(getErrorMessage(err));
+                    });
+                  }
+                }}
                 onCancel={() => void handleCancel()}
                 onClarificationRespond={(interruptId, answer) =>
                   void handleClarificationResponse(interruptId, answer)
@@ -3110,6 +3306,11 @@ function PersistentAgentApp() {
             uiState.workbench ? (
               <WorkbenchShell
                 state={uiState.workbench}
+                onDownloadAll={
+                  selectedSessionId
+                    ? () => downloadSessionArtifactsBundle(selectedSessionId)
+                    : undefined
+                }
                 onReviseArtifact={beginArtifactRevision}
                 onRestoreArtifact={(artifact) => void restoreArtifactVersion(artifact)}
                 onArtifactDetailClose={() => {
@@ -3408,7 +3609,7 @@ export function AppShell({ previewState }: { previewState?: AgentUiState }) {
 
   return (
     <div
-      className={`app-shell h-screen min-h-screen min-w-0 overflow-hidden bg-canvas text-text-primary max-[720px]:block max-[720px]:h-auto max-[720px]:min-h-screen max-[720px]:overflow-visible${sessionSidebarOpen ? '' : ' app-shell--sidebar-collapsed'}`}
+      className={`app-shell h-screen min-h-screen min-w-0 overflow-hidden bg-canvas text-text-primary${sessionSidebarOpen ? '' : ' app-shell--sidebar-collapsed'}`}
     >
       <Sidebar
         serviceState={serviceState}
@@ -3429,10 +3630,22 @@ export function AppShell({ previewState }: { previewState?: AgentUiState }) {
         />
       ) : null}
       <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} />
-      <main className="main-shell flex h-screen min-h-0 min-w-0 flex-col overflow-hidden bg-surface max-[720px]:h-auto max-[720px]:min-h-screen max-[720px]:overflow-visible">
+      <main className="main-shell flex h-screen min-h-0 min-w-0 flex-col overflow-hidden bg-surface">
         <AgentSplitLayout
           workbenchPresent={workbenchPresent}
           workbenchOpen={workbenchOpen}
+          onWorkbenchClose={() => {
+            startTransition(() => {
+              setUiState((current) =>
+                current.workbench
+                  ? {
+                      ...current,
+                      workbench: { ...current.workbench, open: false },
+                    }
+                  : current,
+              );
+            });
+          }}
           conversation={
             <section className="conversation-column">
               <header className="topbar flex min-h-14 items-center gap-2.5 bg-surface px-5 text-text-primary max-[720px]:min-h-[58px] max-[720px]:px-4">
@@ -3485,6 +3698,39 @@ export function AppShell({ previewState }: { previewState?: AgentUiState }) {
                 onRetryPrompt={(retryText) =>
                   void handleSubmit({ preventDefault() {} } as FormEvent<HTMLFormElement>, retryText)
                 }
+                onRegenerate={(assistantMessageId) => {
+                  const now = Date.now();
+                  setUiState((current) => ({
+                    ...current,
+                    conversation: current.conversation.map((entry) =>
+                      entry.kind === 'assistant' && entry.id === assistantMessageId
+                        ? {
+                            ...entry,
+                            deliveryStatus: 'completed' as const,
+                            error: undefined,
+                            feedback: undefined,
+                            blocks: [
+                              {
+                                id: `a-${now}-regen-text`,
+                                type: 'text' as const,
+                                content: '这是开发预览中重新生成的本地回复（已覆盖上一条）。',
+                              },
+                            ],
+                          }
+                        : entry,
+                    ),
+                  }));
+                }}
+                onFeedback={(messageId, feedback) => {
+                  setUiState((current) => ({
+                    ...current,
+                    conversation: current.conversation.map((entry) =>
+                      entry.kind === 'assistant' && entry.id === messageId
+                        ? { ...entry, feedback: feedback ?? undefined }
+                        : entry,
+                    ),
+                  }));
+                }}
               />
             </section>
           }
@@ -3492,6 +3738,7 @@ export function AppShell({ previewState }: { previewState?: AgentUiState }) {
             uiState.workbench ? (
               <WorkbenchShell
                 state={uiState.workbench}
+                onDownloadAll={() => toast('预览模式不支持实际打包下载')}
                 onArtifactDetailClose={() =>
                   startTransition(() =>
                     setUiState((current) =>

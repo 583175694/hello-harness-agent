@@ -121,6 +121,43 @@ export class RunsController {
     return this.commands.create(user.id, sessionId, result.data);
   }
 
+  @Post('sessions/:sessionId/messages/:messageId/regenerate')
+  regenerate(
+    @CurrentUser() user: RequestUser,
+    @Param('sessionId') sessionId: string,
+    @Param('messageId') messageId: string,
+    @Body() body: unknown,
+  ) {
+    const value = body as {
+      model?: unknown;
+      reasoningEffort?: unknown;
+      idempotencyKey?: unknown;
+    };
+    if (
+      typeof value?.model !== 'string' ||
+      !value.model.trim() ||
+      typeof value?.idempotencyKey !== 'string' ||
+      !value.idempotencyKey.trim()
+    ) {
+      throw new BadRequestException({
+        code: 'INVALID_SESSION_REQUEST',
+        detail: 'model 和 idempotencyKey 必填。',
+      });
+    }
+    const reasoningEffort =
+      value.reasoningEffort === 'low' ||
+      value.reasoningEffort === 'high' ||
+      value.reasoningEffort === 'max' ||
+      value.reasoningEffort === 'off'
+        ? value.reasoningEffort
+        : undefined;
+    return this.commands.regenerate(user.id, sessionId, messageId, {
+      model: value.model.trim(),
+      reasoningEffort,
+      idempotencyKey: value.idempotencyKey.trim(),
+    });
+  }
+
   @Get('runs/:runId')
   snapshot(@CurrentUser() user: RequestUser, @Param('runId') runId: string) {
     return this.commands.snapshot(runId, user.id);

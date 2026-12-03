@@ -93,6 +93,12 @@ export type ConversationItem =
       time?: string;
       createdAt?: string;
       workbench?: WorkbenchState;
+      feedback?: {
+        rating: 'up' | 'down';
+        reasons?: string[];
+        comment?: string;
+        updatedAt?: string;
+      };
     };
 
 export type ToolCallView = {

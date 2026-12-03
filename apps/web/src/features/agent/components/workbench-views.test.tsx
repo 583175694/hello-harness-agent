@@ -851,4 +851,53 @@ describe('Workbench views', () => {
     expect(screen.getByRole('navigation', { name: '文档目录' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '市场规模' })).toBeInTheDocument();
   });
+
+  it('renders bundle download button when multiple artifacts are present and invokes onDownloadAll', () => {
+    const onDownloadAll = vi.fn();
+    renderWorkbench(
+      <WorkbenchShell
+        state={{
+          runId: 'run-bundle',
+          title: '交付文件',
+          subtitle: '',
+          activeView: 'deliverables',
+          activityStatus: 'completed',
+          executions: [],
+          followMode: 'auto',
+          sources: [],
+          artifacts: [
+            {
+              artifactId: 'art-1',
+              fileId: 'file-1',
+              fileName: '报告.pdf',
+              mediaType: 'application/pdf',
+              fileKind: 'pdf',
+              size: 1200,
+              status: 'ready',
+              createdAt: '2026-12-03T00:00:00.000Z',
+            },
+            {
+              artifactId: 'art-2',
+              fileId: 'file-2',
+              fileName: '数据.xlsx',
+              mediaType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+              fileKind: 'xlsx',
+              size: 800,
+              status: 'ready',
+              createdAt: '2026-12-03T00:00:01.000Z',
+            },
+          ],
+          open: true,
+        }}
+        onClose={() => undefined}
+        onViewChange={() => undefined}
+        onExecutionSelect={() => undefined}
+        onDownloadAll={onDownloadAll}
+      />,
+    );
+
+    expect(screen.getByText('共 2 个文件')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '打包下载' }));
+    expect(onDownloadAll).toHaveBeenCalledTimes(1);
+  });
 });

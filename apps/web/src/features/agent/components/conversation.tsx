@@ -20,6 +20,8 @@ import {
   Search,
   SlidersHorizontal,
   Square,
+  ThumbsDown,
+  ThumbsUp,
   Trash2,
   X,
 } from 'lucide-react';
@@ -670,6 +672,19 @@ const UserMessage = memo(function UserMessage({
   );
 });
 
+const FEEDBACK_DISLIKE_REASONS = [
+  '回答不准确',
+  '未按要求执行',
+  '信息过时',
+  '格式/排版不佳',
+] as const;
+
+type MessageFeedbackInput = {
+  rating: 'up' | 'down';
+  reasons?: string[];
+  comment?: string;
+};
+
 const AssistantMessage = memo(
   function AssistantMessage({
     item,
@@ -677,12 +692,16 @@ const AssistantMessage = memo(
     isAnimating,
     onFocusWorkbench,
     onRetry,
+    onRegenerate,
+    onFeedback,
   }: {
     item: AssistantItem;
     showThinking: boolean;
     isAnimating: boolean;
     onFocusWorkbench: (target: WorkbenchFocusTarget) => void;
     onRetry?: () => void;
+    onRegenerate?: () => void;
+    onFeedback?: (messageId: string, feedback: MessageFeedbackInput | null) => void;
   }) {
     const text = flattenAssistantText(item.blocks);
     const presentation = presentAssistantBlocks(item.blocks);
@@ -692,6 +711,16 @@ const AssistantMessage = memo(
       Boolean(presentation.pendingText) ||
       Boolean(presentation.finalText) ||
       artifactBlocks.length > 0;
+    const isCompletedMessage = !item.pending && item.deliveryStatus !== 'streaming';
+    const [reasonOpen, setReasonOpen] = useState(false);
+    const [selectedReasons, setSelectedReasons] = useState<string[]>(
+      () => item.feedback?.reasons ?? [],
+    );
+    const [commentDraft, setCommentDraft] = useState(() => item.feedback?.comment ?? '');
+    useEffect(() => {
+      setSelectedReasons(item.feedback?.reasons ?? []);
+      setCommentDraft(item.feedback?.comment ?? '');
+    }, [item.feedback]);
     return (
       <Message from="assistant" className="message message--assistant flex gap-3 text-text-primary">
         <div className="message-avatar assistant-avatar assistant-avatar--brand">
@@ -802,7 +831,118 @@ const AssistantMessage = memo(
           <MessageActions className="message-actions">
             <span>{formatMessageTime(item.createdAt, item.time)}</span>
             {text ? <CopyButton text={text} /> : null}
+            {isCompletedMessage && onRegenerate ? (
+              <button
+                type="button"
+                className="icon-button message-action-button"
+                aria-label="重新生成"
+                title="重新生成"
+                onClick={onRegenerate}
+              >
+                <RotateCcw size={14} aria-hidden="true" />
+              </button>
+            ) : null}
+            {isCompletedMessage && onFeedback ? (
+              <>
+                <button
+                  type="button"
+                  className={`icon-button message-action-button${item.feedback?.rating === 'up' ? ' is-active' : ''}`}
+                  aria-label="有帮助"
+                  title="有帮助"
+                  aria-pressed={item.feedback?.rating === 'up'}
+                  onClick={() => {
+                    setReasonOpen(false);
+                    onFeedback(item.id, item.feedback?.rating === 'up' ? null : { rating: 'up' });
+                  }}
+                >
+                  <ThumbsUp size={14} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  className={`icon-button message-action-button${item.feedback?.rating === 'down' ? ' is-active is-negative' : ''}`}
+                  aria-label="需改进"
+                  title="需改进"
+                  aria-pressed={item.feedback?.rating === 'down'}
+                  onClick={() => {
+                    if (item.feedback?.rating === 'down') {
+                      setReasonOpen(false);
+                      onFeedback(item.id, null);
+                    } else {
+                      setReasonOpen(true);
+                      onFeedback(item.id, {
+                        rating: 'down',
+                        reasons: selectedReasons,
+                        ...(commentDraft.trim() ? { comment: commentDraft.trim() } : {}),
+                      });
+                    }
+                  }}
+                >
+                  <ThumbsDown size={14} aria-hidden="true" />
+                </button>
+              </>
+            ) : null}
           </MessageActions>
+          {reasonOpen && isCompletedMessage && onFeedback ? (
+            <div className="message-feedback-panel" role="region" aria-label="反馈原因">
+              <div className="message-feedback-panel__header">
+                <span className="message-feedback-panel__title">哪里可以做得更好？</span>
+                <button
+                  type="button"
+                  className="icon-button message-feedback-panel__close-icon"
+                  aria-label="关闭反馈"
+                  onClick={() => setReasonOpen(false)}
+                >
+                  <X size={14} aria-hidden="true" />
+                </button>
+              </div>
+              <div className="message-feedback-panel__chips">
+                {FEEDBACK_DISLIKE_REASONS.map((reason) => {
+                  const active = selectedReasons.includes(reason);
+                  return (
+                    <button
+                      key={reason}
+                      type="button"
+                      className={`message-feedback-chip${active ? ' is-active' : ''}`}
+                      aria-pressed={active}
+                      onClick={() => {
+                        setSelectedReasons((prev) =>
+                          prev.includes(reason)
+                            ? prev.filter((r) => r !== reason)
+                            : [...prev, reason],
+                        );
+                      }}
+                    >
+                      {reason}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="message-feedback-panel__row">
+                <input
+                  type="text"
+                  className="message-feedback-panel__input"
+                  placeholder="补充具体原因（可选）"
+                  value={commentDraft}
+                  onChange={(event) => setCommentDraft(event.target.value)}
+                  maxLength={300}
+                />
+                <button
+                  type="button"
+                  className="message-feedback-panel__submit"
+                  onClick={() => {
+                    onFeedback(item.id, {
+                      rating: 'down',
+                      reasons: selectedReasons,
+                      ...(commentDraft.trim() ? { comment: commentDraft.trim() } : {}),
+                    });
+                    setReasonOpen(false);
+                  }}
+                >
+                  提交
+                </button>
+              </div>
+            </div>
+          ) : null}
         </MessageContent>
       </Message>
     );
@@ -812,7 +952,9 @@ const AssistantMessage = memo(
     previous.item === next.item &&
     previous.showThinking === next.showThinking &&
     previous.isAnimating === next.isAnimating &&
-    Boolean(previous.onRetry) === Boolean(next.onRetry),
+    Boolean(previous.onRetry) === Boolean(next.onRetry) &&
+    Boolean(previous.onRegenerate) === Boolean(next.onRegenerate) &&
+    Boolean(previous.onFeedback) === Boolean(next.onFeedback),
 );
 
 // 计划模式的唯一用户可见入口：运行期间在输入框上方显示当前步骤，悬停后展开完整计划。
@@ -1214,6 +1356,8 @@ type ConversationProps = {
   onOpenGlobalSearch?: (initialQuery: string) => void;
   onLoadOlderUntilMessage?: (messageId: string) => Promise<boolean>;
   onRetryPrompt?: (prompt: string) => void;
+  onRegenerate?: (assistantMessageId: string, prompt: string) => void;
+  onFeedback?: (messageId: string, feedback: MessageFeedbackInput | null) => void;
 };
 
 /** Workbench Tab / focus 变化不必重绘整段对话（Streamdown 重绘是 click 300ms+ 的主因）。 */
@@ -1303,6 +1447,8 @@ function ConversationBody({
   onOpenGlobalSearch,
   onLoadOlderUntilMessage,
   onRetryPrompt,
+  onRegenerate,
+  onFeedback,
 }: ConversationProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const messageListRef = useRef<HTMLDivElement>(null);
@@ -2114,12 +2260,8 @@ function ConversationBody({
                   ? virtualizer.getVirtualItems().map((virtualRow) => {
                       const item = renderedConversation[virtualRow.index];
                       if (!item) return null;
-                      const retryPromptText =
-                        item.kind === 'assistant' &&
-                        (item.deliveryStatus === 'failed' || item.deliveryStatus === 'cancelled') &&
-                        !submitting &&
-                        !hideComposer &&
-                        onRetryPrompt
+                      const precedingUserPrompt =
+                        item.kind === 'assistant' && !submitting && !hideComposer
                           ? (() => {
                               for (let i = virtualRow.index - 1; i >= 0; i -= 1) {
                                 const prev = renderedConversation[i];
@@ -2130,6 +2272,17 @@ function ConversationBody({
                               return '';
                             })()
                           : '';
+                      const isFailedOrCancelled =
+                        item.kind === 'assistant' &&
+                        (item.deliveryStatus === 'failed' || item.deliveryStatus === 'cancelled');
+                      const canRegenerate =
+                        item.kind === 'assistant' &&
+                        item.id === latestAssistantId &&
+                        !item.pending &&
+                        item.deliveryStatus !== 'streaming' &&
+                        !isFailedOrCancelled &&
+                        Boolean(precedingUserPrompt) &&
+                        Boolean(onRegenerate);
                       return (
                         <div
                           className={`message-list__row${highlightedMessageId === item.id ? ' message-list__row--search-target' : ''}`}
@@ -2151,20 +2304,28 @@ function ConversationBody({
                               isAnimating={submitting && item.id === latestAssistantId}
                               onFocusWorkbench={handleFocusWorkbench}
                               onRetry={
-                                retryPromptText ? () => onRetryPrompt!(retryPromptText) : undefined
+                                isFailedOrCancelled && precedingUserPrompt
+                                  ? item.id === latestAssistantId && onRegenerate
+                                    ? () => onRegenerate(item.id, precedingUserPrompt)
+                                    : onRetryPrompt
+                                      ? () => onRetryPrompt(precedingUserPrompt)
+                                      : undefined
+                                  : undefined
                               }
+                              onRegenerate={
+                                canRegenerate
+                                  ? () => onRegenerate!(item.id, precedingUserPrompt)
+                                  : undefined
+                              }
+                              onFeedback={onFeedback}
                             />
                           )}
                         </div>
                       );
                     })
                   : renderedConversation.map((item, rowIndex) => {
-                      const retryPromptText =
-                        item.kind === 'assistant' &&
-                        (item.deliveryStatus === 'failed' || item.deliveryStatus === 'cancelled') &&
-                        !submitting &&
-                        !hideComposer &&
-                        onRetryPrompt
+                      const precedingUserPrompt =
+                        item.kind === 'assistant' && !submitting && !hideComposer
                           ? (() => {
                               for (let i = rowIndex - 1; i >= 0; i -= 1) {
                                 const prev = renderedConversation[i];
@@ -2175,6 +2336,17 @@ function ConversationBody({
                               return '';
                             })()
                           : '';
+                      const isFailedOrCancelled =
+                        item.kind === 'assistant' &&
+                        (item.deliveryStatus === 'failed' || item.deliveryStatus === 'cancelled');
+                      const canRegenerate =
+                        item.kind === 'assistant' &&
+                        item.id === latestAssistantId &&
+                        !item.pending &&
+                        item.deliveryStatus !== 'streaming' &&
+                        !isFailedOrCancelled &&
+                        Boolean(precedingUserPrompt) &&
+                        Boolean(onRegenerate);
                       return (
                         <div
                           className={`message-list__row message-list__row--static${highlightedMessageId === item.id ? ' message-list__row--search-target' : ''}`}
@@ -2192,8 +2364,20 @@ function ConversationBody({
                               isAnimating={submitting && item.id === latestAssistantId}
                               onFocusWorkbench={handleFocusWorkbench}
                               onRetry={
-                                retryPromptText ? () => onRetryPrompt!(retryPromptText) : undefined
+                                isFailedOrCancelled && precedingUserPrompt
+                                  ? item.id === latestAssistantId && onRegenerate
+                                    ? () => onRegenerate(item.id, precedingUserPrompt)
+                                    : onRetryPrompt
+                                      ? () => onRetryPrompt(precedingUserPrompt)
+                                      : undefined
+                                  : undefined
                               }
+                              onRegenerate={
+                                canRegenerate
+                                  ? () => onRegenerate!(item.id, precedingUserPrompt)
+                                  : undefined
+                              }
+                              onFeedback={onFeedback}
                             />
                           )}
                         </div>

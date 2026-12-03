@@ -10,6 +10,35 @@ const sessionPendingUserInputViewSchema = z.object({
   sequence: z.number().int().positive(),
 });
 
+export const messageFeedbackRatingSchema = z.enum(['up', 'down']);
+
+export const messageFeedbackViewSchema = z.object({
+  rating: messageFeedbackRatingSchema,
+  reasons: z.array(z.string().min(1).max(64)).max(10).default([]),
+  comment: z.string().max(1000).optional(),
+  updatedAt: z.string().datetime(),
+});
+
+export const submitMessageFeedbackRequestSchema = z.object({
+  rating: messageFeedbackRatingSchema,
+  reasons: z.array(z.string().min(1).max(64)).max(10).optional(),
+  comment: z.string().max(1000).optional(),
+});
+
+export const submitMessageFeedbackResponseSchema = z.object({
+  feedback: messageFeedbackViewSchema,
+});
+
+export const deleteMessageFeedbackResponseSchema = z.object({
+  deleted: z.literal(true),
+});
+
+export type MessageFeedbackRating = z.infer<typeof messageFeedbackRatingSchema>;
+export type MessageFeedbackView = z.infer<typeof messageFeedbackViewSchema>;
+export type SubmitMessageFeedbackRequest = z.infer<typeof submitMessageFeedbackRequestSchema>;
+export type SubmitMessageFeedbackResponse = z.infer<typeof submitMessageFeedbackResponseSchema>;
+export type DeleteMessageFeedbackResponse = z.infer<typeof deleteMessageFeedbackResponseSchema>;
+
 // 定义数据库持久化后可由前端恢复的普通对话消息。
 export const persistedMessageSchema = z.object({
   id: z.string().min(1),
@@ -22,6 +51,7 @@ export const persistedMessageSchema = z.object({
   createdAt: z.string().datetime(),
   metadata: z.record(z.unknown()),
   attachments: z.array(fileRefSchema).optional(),
+  feedback: messageFeedbackViewSchema.optional(),
 });
 
 // 定义侧栏展示所需的稳定会话摘要。

@@ -1755,8 +1755,47 @@ describe('Conversation UX polish', () => {
 
     expect(screen.getByText('本次回答未完成：上游超时')).toBeInTheDocument();
     expect(screen.getByText('查看技术详情')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '重试' })).toBeInTheDocument();
     const retryBtn = screen.getByRole('button', { name: '重试' });
     fireEvent.click(retryBtn);
     expect(onRetryPrompt).toHaveBeenCalledWith('帮我分析这份财报');
+  });
+
+  it('supports thumbs up/down feedback with reason chips and regenerate on completed assistant messages', () => {
+    const onFeedback = vi.fn();
+    const onRegenerate = vi.fn();
+    renderConversation({
+      onFeedback,
+      onRegenerate,
+      state: {
+        label: 'test',
+        subtitle: '',
+        conversation: [
+          { id: 'u-1', kind: 'user', content: '总结一下今天的会议纪要' },
+          {
+            id: 'a-1',
+            kind: 'assistant',
+            deliveryStatus: 'completed',
+            blocks: [{ id: 'b-1', type: 'text', content: '这是会议纪要总结。' }],
+          },
+        ],
+      },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '重新生成' }));
+    expect(onRegenerate).toHaveBeenCalledWith('a-1', '总结一下今天的会议纪要');
+
+    fireEvent.click(screen.getByRole('button', { name: '有帮助' }));
+    expect(onFeedback).toHaveBeenCalledWith('a-1', { rating: 'up' });
+
+    fireEvent.click(screen.getByRole('button', { name: '需改进' }));
+    expect(screen.getByRole('region', { name: '反馈原因' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '关闭反馈' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '回答不准确' }));
+    fireEvent.click(screen.getByRole('button', { name: '提交' }));
+    expect(onFeedback).toHaveBeenLastCalledWith('a-1', {
+      rating: 'down',
+      reasons: ['回答不准确'],
+    });
   });
 });

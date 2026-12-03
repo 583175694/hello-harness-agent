@@ -55,6 +55,18 @@ export class ArtifactsController {
     );
   }
 
+  @Get('sessions/:sessionId/bundle')
+  async downloadSessionBundle(
+    @CurrentUser() user: RequestUser,
+    @Param('sessionId') sessionId: string,
+    @Res() response: Response,
+  ) {
+    const result = await this.artifacts.downloadSessionBundle(user.id, sessionId);
+    response.type(result.mediaType);
+    response.attachment(result.fileName);
+    return response.send(result.content);
+  }
+
   @Get(':artifactId/report')
   getReportForArtifact(@CurrentUser() user: RequestUser, @Param('artifactId') artifactId: string) {
     return this.artifacts.getReportForArtifact(user.id, artifactId);

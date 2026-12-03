@@ -45,6 +45,7 @@ model User {
   loginSessions    UserLoginSession[]
   memoryRecords    MemoryRecord[]
   memorySettings   UserMemorySettings?
+  messageFeedbacks MessageFeedback[]
 
   @@map("users")
 }
@@ -147,6 +148,7 @@ model Session {
   reports Report[]
   sandboxInstance SandboxInstance?
   runDetails AgentRunDetail[]
+  messageFeedbacks MessageFeedback[]
 
   @@index([userId, isPinned(sort: Desc), updatedAt(sort: Desc)])
   @@map("sessions")
@@ -235,10 +237,30 @@ model Message {
   transcriptItems ModelTranscriptItem[]
   attachments MessageAttachment[]
   runDetail AgentRunDetail?
+  feedback  MessageFeedback?
 
   @@index([sessionId, createdAt])
   @@index([runId])
   @@map("messages")
+}
+
+model MessageFeedback {
+  id        String   @id @default(uuid())
+  userId    String   @map("user_id")
+  sessionId String   @map("session_id")
+  messageId String   @unique @map("message_id")
+  rating    String
+  reasons   String[] @default([])
+  comment   String?
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  session   Session  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  message   Message  @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, messageId])
+  @@index([sessionId, createdAt(sort: Desc)])
+  @@map("message_feedbacks")
 }
 
 enum FileStatus {

@@ -1,14 +1,19 @@
 import {
   createSessionResponseSchema,
+  deleteMessageFeedbackResponseSchema,
   deleteSessionResponseSchema,
   generateSessionTitleResponseSchema,
   listSessionsResponseSchema,
   sessionDetailResponseSchema,
+  submitMessageFeedbackResponseSchema,
   updateSessionResponseSchema,
+  type DeleteMessageFeedbackResponse,
   type DeleteSessionResponse,
   type GenerateSessionTitleResponse,
   type SessionDetailResponse,
   type SessionSummary,
+  type SubmitMessageFeedbackRequest,
+  type SubmitMessageFeedbackResponse,
   type UpdateSessionRequest,
 } from '@harness/agent-protocol';
 import type { ClientContext } from './types.js';
@@ -75,6 +80,35 @@ export function createSessionsApi(ctx: ClientContext) {
     return generateSessionTitleResponseSchema.parse(await ctx.parseResponse(response));
   }
 
+  async function submitMessageFeedback(
+    sessionId: string,
+    messageId: string,
+    input: SubmitMessageFeedbackRequest,
+  ): Promise<SubmitMessageFeedbackResponse> {
+    const response = await ctx.apiFetch(
+      `${ctx.baseUrl}/api/agent/sessions/${sessionId}/messages/${messageId}/feedback`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(input),
+      },
+    );
+    return submitMessageFeedbackResponseSchema.parse(await ctx.parseResponse(response));
+  }
+
+  async function deleteMessageFeedback(
+    sessionId: string,
+    messageId: string,
+  ): Promise<DeleteMessageFeedbackResponse> {
+    const response = await ctx.apiFetch(
+      `${ctx.baseUrl}/api/agent/sessions/${sessionId}/messages/${messageId}/feedback`,
+      {
+        method: 'DELETE',
+      },
+    );
+    return deleteMessageFeedbackResponseSchema.parse(await ctx.parseResponse(response));
+  }
+
   return {
     createSession,
     listSessions,
@@ -82,5 +116,7 @@ export function createSessionsApi(ctx: ClientContext) {
     deleteSession,
     updateSession,
     generateSessionTitle,
+    submitMessageFeedback,
+    deleteMessageFeedback,
   };
 }

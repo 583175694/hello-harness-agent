@@ -157,6 +157,7 @@ type WorkbenchShellProps = {
   onReviseArtifact?: (artifact: ArtifactRef) => void;
   onRestoreArtifact?: (artifact: ArtifactRef) => void;
   onArtifactDetailClose?: () => void;
+  onDownloadAll?: () => void;
 };
 
 /** 输入框等 App 层 state 变化时不应带动整块 Workbench 重绘（尤其预览 Markdown）。 */
@@ -192,6 +193,7 @@ export const WorkbenchShell = memo(function WorkbenchShell({
   onReviseArtifact,
   onRestoreArtifact,
   onArtifactDetailClose,
+  onDownloadAll,
 }: WorkbenchShellProps) {
   const toolIndex = resolveToolCallIndex(
     state.executions,
@@ -270,6 +272,7 @@ export const WorkbenchShell = memo(function WorkbenchShell({
                 onReviseArtifact={onReviseArtifact}
                 onRestoreArtifact={onRestoreArtifact}
                 onArtifactDetailClose={onArtifactDetailClose}
+                onDownloadAll={onDownloadAll}
               />
             </div>
             {showResumeAutoFollow ? (
@@ -462,12 +465,14 @@ function WorkbenchActiveView({
   onReviseArtifact,
   onRestoreArtifact,
   onArtifactDetailClose,
+  onDownloadAll,
 }: {
   state: WorkbenchState;
   toolIndex: number;
   onReviseArtifact?: (artifact: ArtifactRef) => void;
   onRestoreArtifact?: (artifact: ArtifactRef) => void;
   onArtifactDetailClose?: () => void;
+  onDownloadAll?: () => void;
 }) {
   if (state.activeView === 'deliverables') {
     return (
@@ -476,6 +481,7 @@ function WorkbenchActiveView({
         onRevise={onReviseArtifact}
         onRestore={onRestoreArtifact}
         onDetailClose={onArtifactDetailClose}
+        onDownloadAll={onDownloadAll}
       />
     );
   }
@@ -1144,11 +1150,13 @@ function DeliverablesView({
   onRevise,
   onRestore,
   onDetailClose,
+  onDownloadAll,
 }: {
   state: WorkbenchState;
   onRevise?: (artifact: ArtifactRef) => void;
   onRestore?: (artifact: ArtifactRef) => void;
   onDetailClose?: () => void;
+  onDownloadAll?: () => void;
 }) {
   const allArtifacts = collectDeliverableArtifacts(state);
   const listArtifacts = deliverablesForList(state);
@@ -1189,6 +1197,21 @@ function DeliverablesView({
   if (!detailArtifact) {
     return (
       <div className="deliverables-view deliverables-view--list">
+        {listArtifacts.length >= 2 && onDownloadAll ? (
+          <div className="deliverables-list-header">
+            <span className="deliverables-list-header__count">
+              共 {listArtifacts.length} 个文件
+            </span>
+            <button
+              type="button"
+              className="secondary-button deliverables-bundle-button"
+              onClick={onDownloadAll}
+            >
+              <Download size={14} aria-hidden="true" />
+              <span>打包下载</span>
+            </button>
+          </div>
+        ) : null}
         <div className="deliverables-list">
           {listArtifacts.map((artifact) => (
             <ArtifactListCard

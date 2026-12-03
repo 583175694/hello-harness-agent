@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ArtifactRef, ArtifactSeriesRef, CreateFileInput, CreateFileResult, CreateReportInput, CreateReportResult, ReportRef, RestoreArtifactResult } from '@harness/agent-protocol';
 import { AGENT_ERROR_CODES } from '@harness/agent-protocol';
+import { buildZipBuffer } from './zip-builder';
 import { PrismaService } from '../database/prisma.service';
 import { FileStorage } from '../file-storage/file-storage';
 import { FilesService } from '../files/files.service';
@@ -529,6 +530,52 @@ export class ArtifactsService {
       throw new BadRequestException({ code: AGENT_ERROR_CODES.fileNotReady, detail: '产物尚未准备好。' });
     const object = await this.storage.readObject({ sessionId: artifact.sessionId, fileId: artifact.fileId, variant: 'original' });
     return { content: object.content, fileName: artifact.file.fileName, mediaType: artifact.file.mediaType };
+  }
+
+  async downloadSessionBundle(userId: string, sessionId: string) {
+    const session = await this.prisma.session.findFirst({
+      where: { id: sessionId, userId },
+      select: { id: true, title: true },
+    });
+    if (!session) {
+      throw new BadRequestException({ code: AGENT_ERROR_CODES.sessionNotFound, detail: '会话不存在。' });
+    }
+    const artifacts = await this.prisma.artifact.findMany({
+      where: {
+        sessionId,
+        userId,
+        status: 'ready',
+        currentFor: { isNot: null },
+      },
+      orderBy: { createdAt: 'asc' },
+      include: { file: true },
+    });
+    const ready = artifacts.filter((item) => item.file.originalKey);
+    if (!ready.length) {
+      throw new BadRequestException({
+        code: AGENT_ERROR_CODES.fileNotReady,
+        detail: '当前会话暂无可打包下载的文件。',
+      });
+    }
+    const entries = await Promise.all(
+      ready.map(async (item) => {
+        const object = await this.storage.readObject({
+          sessionId: item.sessionId,
+          fileId: item.fileId,
+          variant: 'original',
+        });
+        return {
+          name: item.file.fileName,
+          content: object.content,
+        };
+      }),
+    );
+    const safeTitle = session.title.replace(/[\\/:*?"<>|]+/g, '_').trim() || 'deliverables';
+    return {
+      content: buildZipBuffer(entries),
+      fileName: `${safeTitle}.zip`,
+      mediaType: 'application/zip',
+    };
   }
 
   /**

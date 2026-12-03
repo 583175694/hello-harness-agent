@@ -14,6 +14,8 @@ import type {
   PersistedMessage,
   SessionDetailResponse,
   SessionSummary,
+  SubmitMessageFeedbackRequest,
+  SubmitMessageFeedbackResponse,
   UpdateSessionRequest,
 } from '@harness/agent-protocol';
 import {
@@ -318,6 +320,7 @@ export class SessionsService implements OnModuleInit {
           ...(messageTake ? { take: messageTake } : {}),
           include: {
             attachments: { include: { file: true }, orderBy: { ordinal: 'asc' } },
+            feedback: true,
           },
         },
         runs: {
@@ -646,6 +649,12 @@ export class SessionsService implements OnModuleInit {
           origin: 'user_uploaded' | 'agent_generated' | 'tool_result';
         };
       }>;
+      feedback?: {
+        rating: string;
+        reasons: string[];
+        comment: string | null;
+        updatedAt: Date;
+      } | null;
     },
     options?: { conversationBlocks?: AssistantContentBlock[] },
   ): PersistedMessage {
@@ -673,6 +682,16 @@ export class SessionsService implements OnModuleInit {
       ...(deliveryStatus ? { deliveryStatus } : {}),
       createdAt: message.createdAt.toISOString(),
       metadata: projectedMetadata,
+      ...(message.feedback && (message.feedback.rating === 'up' || message.feedback.rating === 'down')
+        ? {
+            feedback: {
+              rating: message.feedback.rating as 'up' | 'down',
+              reasons: message.feedback.reasons,
+              ...(message.feedback.comment ? { comment: message.feedback.comment } : {}),
+              updatedAt: message.feedback.updatedAt.toISOString(),
+            },
+          }
+        : {}),
       attachments: (message.attachments ?? []).map(({ file }) => ({
         fileId: file.id,
         fileName: file.fileName,
@@ -756,6 +775,63 @@ export class SessionsService implements OnModuleInit {
       const parsed = assistantContentBlockSchema.safeParse(value);
       return parsed.success ? [parsed.data] : [];
     });
+  }
+
+  // 提交或更新单条助手消息的点赞/点踩反馈。
+  async submitFeedback(
+    userId: string,
+    sessionId: string,
+    messageId: string,
+    input: SubmitMessageFeedbackRequest,
+  ): Promise<SubmitMessageFeedbackResponse> {
+    const message = await this.prisma.message.findFirst({
+      where: { id: messageId, sessionId, userId, role: 'assistant' },
+      select: { id: true },
+    });
+    if (!message) this.throwNotFound();
+    const reasons = (input.reasons ?? []).map((item) => item.trim()).filter(Boolean);
+    const comment = input.comment?.trim() || null;
+    const saved = await this.prisma.messageFeedback.upsert({
+      where: { userId_messageId: { userId, messageId } },
+      create: {
+        userId,
+        sessionId,
+        messageId,
+        rating: input.rating,
+        reasons,
+        comment,
+      },
+      update: {
+        rating: input.rating,
+        reasons,
+        comment,
+      },
+    });
+    return {
+      feedback: {
+        rating: saved.rating as 'up' | 'down',
+        reasons: saved.reasons,
+        ...(saved.comment ? { comment: saved.comment } : {}),
+        updatedAt: saved.updatedAt.toISOString(),
+      },
+    };
+  }
+
+  // 取消单条助手消息的反馈。
+  async deleteFeedback(
+    userId: string,
+    sessionId: string,
+    messageId: string,
+  ): Promise<{ deleted: true }> {
+    const message = await this.prisma.message.findFirst({
+      where: { id: messageId, sessionId, userId, role: 'assistant' },
+      select: { id: true },
+    });
+    if (!message) this.throwNotFound();
+    await this.prisma.messageFeedback.deleteMany({
+      where: { userId, messageId },
+    });
+    return { deleted: true };
   }
 
   // 抛出统一的会话不存在或无归属错误。

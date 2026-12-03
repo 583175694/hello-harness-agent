@@ -1,14 +1,20 @@
 import {
   ArrowUpRight,
+  BookOpen,
   ChevronLeft,
   ChevronRight,
   Download,
   Ellipsis,
   Eye,
+  FileCode2,
   FileText,
+  Globe,
+  Image as ImageIcon,
   Link2,
   PanelRight,
   Pencil,
+  Presentation,
+  Table2,
 } from 'lucide-react';
 import {
   memo,
@@ -1362,6 +1368,30 @@ function ArtifactActionsMenu({
   );
 }
 
+function getArtifactTypeVisual(artifact: ArtifactRef): {
+  icon: typeof FileText;
+  tone: 'pdf' | 'docx' | 'xlsx' | 'pptx' | 'html' | 'image' | 'markdown' | 'code';
+  label: string;
+} {
+  const kind = artifact.fileKind.toLowerCase();
+  const ext = artifact.fileName.includes('.')
+    ? artifact.fileName.slice(artifact.fileName.lastIndexOf('.') + 1).toLowerCase()
+    : '';
+  const key = kind === 'text' || kind === 'unknown' ? ext || kind : kind;
+  if (key === 'pdf') return { icon: FileText, tone: 'pdf', label: 'PDF' };
+  if (key === 'docx' || key === 'doc') return { icon: FileText, tone: 'docx', label: 'DOCX' };
+  if (key === 'xlsx' || key === 'xls' || key === 'csv') {
+    return { icon: Table2, tone: 'xlsx', label: key.toUpperCase() };
+  }
+  if (key === 'pptx' || key === 'ppt') return { icon: Presentation, tone: 'pptx', label: 'PPTX' };
+  if (key === 'html' || key === 'htm') return { icon: Globe, tone: 'html', label: 'HTML' };
+  if (key === 'image' || ['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg'].includes(key)) {
+    return { icon: ImageIcon, tone: 'image', label: 'IMG' };
+  }
+  if (key === 'markdown' || key === 'md') return { icon: BookOpen, tone: 'markdown', label: 'MD' };
+  return { icon: FileCode2, tone: 'code', label: artifact.fileKind.toUpperCase() };
+}
+
 function ArtifactListCard({
   artifact,
   onPreview,
@@ -1371,6 +1401,8 @@ function ArtifactListCard({
   onPreview: () => void;
   onRevise?: (artifact: ArtifactRef) => void;
 }) {
+  const typeVisual = getArtifactTypeVisual(artifact);
+  const TypeIcon = typeVisual.icon;
   return (
     <article
       className="artifact-workbench-item artifact-workbench-item--list"
@@ -1385,8 +1417,11 @@ function ArtifactListCard({
       }}
     >
       <div className="artifact-workbench-heading">
-        <div className="artifact-workbench-file-icon" aria-hidden="true">
-          <FileText size={18} />
+        <div
+          className={`artifact-workbench-file-icon artifact-type-badge--${typeVisual.tone}`}
+          aria-hidden="true"
+        >
+          <TypeIcon size={18} />
         </div>
         <div className="artifact-workbench-title">
           <div className="artifact-workbench-title-row">
@@ -1402,7 +1437,9 @@ function ArtifactListCard({
             <span className="artifact-workbench-operation">
               {artifactOperationCopy[artifact.operation ?? 'create']}
             </span>
-            <span>{artifact.fileKind.toUpperCase()}</span>
+            <span className={`artifact-kind-pill artifact-type-badge--${typeVisual.tone}`}>
+              {typeVisual.label}
+            </span>
             <span>{formatArtifactSize(artifact.size)}</span>
             <span>{new Date(artifact.createdAt).toLocaleString('zh-CN')}</span>
           </p>

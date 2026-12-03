@@ -15,6 +15,7 @@ import {
   startTransition,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type FormEvent,
@@ -119,7 +120,10 @@ import {
   toolRunningDetail,
 } from './features/agent/model/tool-copy';
 import { useSessionSidebarOpen } from './features/agent/hooks/use-session-sidebar-open';
-import { useDocumentTitleStatus } from './features/agent/hooks/use-document-title-status';
+import {
+  requestTaskNotificationPermissionOnce,
+  useDocumentTitleStatus,
+} from './features/agent/hooks/use-document-title-status';
 import {
   clearAllSessionDrafts,
   clearSessionDraft,
@@ -2318,6 +2322,7 @@ function PersistentAgentApp() {
       setLoginOpen(true);
       return;
     }
+    requestTaskNotificationPermissionOnce();
     // 运行中的消息进入 Pending User Input 收件箱，不创建第二个 Run。
     // 使用 ref 读取最新的运行态，避免 terminal/Follow-up 切换期间闭包里的
     // pendingSessions 旧值把消息误送到普通 Create Run（后端随后返回 active-run 冲突）。
@@ -2662,23 +2667,97 @@ function PersistentAgentApp() {
     baseTitle: APP_BRAND.name,
   });
 
+  const sessionStatuses = useMemo(() => {
+    const map: Record<string, 'running' | 'waiting_for_user' | 'paused' | 'failed'> = {};
+    for (const session of sessions) {
+      const sState = sessionStates[session.id];
+      const wb = sState?.workbench;
+      if (
+        Boolean(sState?.activeInterrupt ?? wb?.activeInterrupt) ||
+        wb?.activityStatus === 'waiting_for_user'
+      ) {
+        map[session.id] = 'waiting_for_user';
+      } else if (wb?.activityStatus === 'paused' || wb?.activityStatus === 'pause_requested') {
+        map[session.id] = 'paused';
+      } else if (pendingSessions[session.id] || sState?.activeRunId) {
+        map[session.id] = 'running';
+      } else {
+        const lastAssistant = sState?.conversation
+          ? [...sState.conversation].reverse().find((item) => item.kind === 'assistant')
+          : undefined;
+        if (lastAssistant?.kind === 'assistant' && lastAssistant.deliveryStatus === 'failed') {
+          map[session.id] = 'failed';
+        }
+      }
+    }
+    return map;
+  }, [pendingSessions, sessionStates, sessions]);
+
   useEffect(() => {
-    const handleFindShortcut = (event: KeyboardEvent) => {
-      if (event.key.toLowerCase() !== 'f') return;
-      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return;
-      if (settingsOpen || loginOpen || searchDialogOpen) return;
-      const currentConversation = selectedSessionIdRef.current
-        ? sessionStatesRef.current[selectedSessionIdRef.current]?.conversation
-        : undefined;
-      if (!currentConversation?.length) return;
-      // 第一次按 Ctrl/⌘+F 唤起页内查找条；已打开时再次按下则放行浏览器原生查找。
-      if (findOpen) return;
-      event.preventDefault();
-      setFindOpen(true);
+    const handleGlobalShortcuts = (event: KeyboardEvent) => {
+      if (settingsOpen || loginOpen || searchDialogOpen || deleteTarget !== null) return;
+      const mod = event.metaKey || event.ctrlKey;
+      if (!mod || event.altKey) return;
+      const key = event.key.toLowerCase();
+
+      if (key === 'k' && !event.shiftKey) {
+        if (!authUser) return;
+        event.preventDefault();
+        setSearchDialogInitialQuery('');
+        setSearchDialogOpen(true);
+        return;
+      }
+      if (key === 'o' && event.shiftKey) {
+        event.preventDefault();
+        startDraft();
+        return;
+      }
+      if (event.key === '.' && !event.shiftKey) {
+        const currentId = selectedSessionIdRef.current;
+        if (!currentId) return;
+        const currentWb = sessionStatesRef.current[currentId]?.workbench;
+        if (!currentWb) return;
+        event.preventDefault();
+        startTransition(() => {
+          setSessionStates((current) => {
+            const state = current[currentId];
+            if (!state?.workbench) return current;
+            const nextOpen = !state.workbench.open;
+            return {
+              ...current,
+              [currentId]: {
+                ...state,
+                ...(!nextOpen
+                  ? {
+                      autoOpenSuppressedRunIds: [
+                        ...new Set([
+                          ...(state.autoOpenSuppressedRunIds ?? []),
+                          state.workbench.runId,
+                        ]),
+                      ],
+                    }
+                  : {}),
+                workbench: { ...state.workbench, open: nextOpen },
+              },
+            };
+          });
+        });
+        return;
+      }
+      if (key === 'f' && !event.shiftKey) {
+        const currentConversation = selectedSessionIdRef.current
+          ? sessionStatesRef.current[selectedSessionIdRef.current]?.conversation
+          : undefined;
+        if (!currentConversation?.length) return;
+        // 第一次按 Ctrl/⌘+F 唤起页内查找条；已打开时再次按下则放行浏览器原生查找。
+        if (findOpen) return;
+        event.preventDefault();
+        setFindOpen(true);
+      }
     };
-    document.addEventListener('keydown', handleFindShortcut);
-    return () => document.removeEventListener('keydown', handleFindShortcut);
-  }, [findOpen, loginOpen, searchDialogOpen, settingsOpen]);
+    document.addEventListener('keydown', handleGlobalShortcuts);
+    return () => document.removeEventListener('keydown', handleGlobalShortcuts);
+  }, [authUser, deleteTarget, findOpen, loginOpen, searchDialogOpen, settingsOpen]);
 
   async function handleLogout(): Promise<void> {
     if (!(await confirm(LOGOUT_CONFIRM))) return;
@@ -2709,6 +2788,7 @@ function PersistentAgentApp() {
         sessions={sessions}
         selectedSessionId={selectedSessionId}
         pendingSessions={pendingSessions}
+        sessionStatuses={sessionStatuses}
         onNew={startDraft}
         onOpenSearch={() => {
           setSearchDialogInitialQuery('');
@@ -3013,6 +3093,9 @@ function PersistentAgentApp() {
                 onAttachmentCancel={removeAttachment}
                 onPromptChange={setPromptForScope}
                 onSubmit={(event, promptOverride) => void handleSubmit(event, promptOverride)}
+                onRetryPrompt={(retryText) =>
+                  void handleSubmit({ preventDefault() {} } as FormEvent<HTMLFormElement>, retryText)
+                }
                 onCancel={() => void handleCancel()}
                 onClarificationRespond={(interruptId, answer) =>
                   void handleClarificationResponse(interruptId, answer)
@@ -3154,6 +3237,51 @@ export function PreviewSwitcher({ active }: { active: PreviewState }) {
   );
 }
 
+const PREVIEW_SIDEBAR_SESSIONS: SessionSummary[] = [
+  {
+    id: 'preview-session-running',
+    title: '行业深度调研与对比',
+    status: 'active',
+    isPinned: true,
+    createdAt: '2026-12-03T02:00:00.000Z',
+    updatedAt: '2026-12-03T02:20:00.000Z',
+  },
+  {
+    id: 'preview-session-waiting',
+    title: '季度财务数据核对（待确认）',
+    status: 'active',
+    isPinned: false,
+    createdAt: '2026-12-03T01:30:00.000Z',
+    updatedAt: '2026-12-03T01:50:00.000Z',
+  },
+  {
+    id: 'preview-session-paused',
+    title: '产品发布页生成（已暂停）',
+    status: 'active',
+    isPinned: false,
+    createdAt: '2026-12-03T01:00:00.000Z',
+    updatedAt: '2026-12-03T01:20:00.000Z',
+  },
+  {
+    id: 'preview-session-failed',
+    title: '竞品抓取出错示例',
+    status: 'active',
+    isPinned: false,
+    createdAt: '2026-12-02T10:00:00.000Z',
+    updatedAt: '2026-12-02T10:15:00.000Z',
+  },
+];
+
+const PREVIEW_SIDEBAR_STATUSES: Record<
+  string,
+  'running' | 'waiting_for_user' | 'paused' | 'failed'
+> = {
+  'preview-session-running': 'running',
+  'preview-session-waiting': 'waiting_for_user',
+  'preview-session-paused': 'paused',
+  'preview-session-failed': 'failed',
+};
+
 // 管理开发预览中的对话与 Workbench 状态转换。
 export function AppShell({ previewState }: { previewState?: AgentUiState }) {
   const [serviceState, setServiceState] = useState<ServiceState>(
@@ -3245,6 +3373,39 @@ export function AppShell({ previewState }: { previewState?: AgentUiState }) {
   const serviceLabel = SERVICE_STATE_LABELS[serviceState];
   const workbenchPresent = Boolean(uiState.workbench);
   const workbenchOpen = Boolean(uiState.workbench?.open);
+  const previewWaitingForUser =
+    Boolean(uiState.activeInterrupt ?? uiState.workbench?.activeInterrupt) ||
+    uiState.workbench?.activityStatus === 'waiting_for_user';
+
+  useDocumentTitleStatus({
+    hasRunning: submitting,
+    hasWaitingForUser: previewWaitingForUser,
+    baseTitle: APP_BRAND.name,
+  });
+
+  useEffect(() => {
+    const handlePreviewShortcuts = (event: KeyboardEvent) => {
+      if (settingsOpen) return;
+      const mod = event.metaKey || event.ctrlKey;
+      if (!mod || event.altKey || event.shiftKey) return;
+      if (event.key === '.') {
+        event.preventDefault();
+        startTransition(() => {
+          setUiState((current) =>
+            current.workbench
+              ? {
+                  ...current,
+                  workbench: { ...current.workbench, open: !current.workbench.open },
+                }
+              : current,
+          );
+        });
+      }
+    };
+    document.addEventListener('keydown', handlePreviewShortcuts);
+    return () => document.removeEventListener('keydown', handlePreviewShortcuts);
+  }, [settingsOpen]);
+
   return (
     <div
       className={`app-shell h-screen min-h-screen min-w-0 overflow-hidden bg-canvas text-text-primary max-[720px]:block max-[720px]:h-auto max-[720px]:min-h-screen max-[720px]:overflow-visible${sessionSidebarOpen ? '' : ' app-shell--sidebar-collapsed'}`}
@@ -3254,6 +3415,9 @@ export function AppShell({ previewState }: { previewState?: AgentUiState }) {
         serviceLabel={serviceLabel}
         mobileNavOpen={mobileNavOpen}
         onClose={() => setMobileNavOpen(false)}
+        sessions={previewState ? PREVIEW_SIDEBAR_SESSIONS : undefined}
+        selectedSessionId={previewState ? 'preview-session-running' : undefined}
+        sessionStatuses={previewState ? PREVIEW_SIDEBAR_STATUSES : undefined}
         onOpenSettings={() => setSettingsOpen(true)}
       />
       {mobileNavOpen ? (
@@ -3318,6 +3482,9 @@ export function AppShell({ previewState }: { previewState?: AgentUiState }) {
                 pendingInputs={uiState.pendingInputs}
                 onPromptChange={setPrompt}
                 onSubmit={handleSubmit}
+                onRetryPrompt={(retryText) =>
+                  void handleSubmit({ preventDefault() {} } as FormEvent<HTMLFormElement>, retryText)
+                }
               />
             </section>
           }
@@ -3398,6 +3565,7 @@ function Sidebar({
   sessions,
   selectedSessionId,
   pendingSessions,
+  sessionStatuses,
   onNew,
   onOpenSearch,
   onSelect,
@@ -3416,6 +3584,7 @@ function Sidebar({
   sessions?: SessionSummary[];
   selectedSessionId?: string | null;
   pendingSessions?: Record<string, boolean>;
+  sessionStatuses?: Record<string, 'running' | 'waiting_for_user' | 'paused' | 'failed'>;
   onNew?: () => void;
   onOpenSearch?: () => void;
   onSelect?: (sessionId: string) => void;
@@ -3551,7 +3720,7 @@ function Sidebar({
                 className="icon-button"
                 type="button"
                 aria-label="搜索会话与消息"
-                title="搜索会话与消息"
+                title="搜索会话与消息 (⌘K)"
                 onClick={onOpenSearch}
               >
                 <Search size={17} />
@@ -3561,7 +3730,7 @@ function Sidebar({
               className="icon-button"
               type="button"
               aria-label="新建会话"
-              title="新建会话"
+              title="新建会话 (⌘⇧O)"
               onClick={onNew}
             >
               <Plus size={18} />
@@ -3586,24 +3755,49 @@ function Sidebar({
             sessionGroups.map((group) => (
               <section className="session-group" key={group.id} aria-label={group.label}>
                 <div className="session-group__heading">{group.label}</div>
-                {group.sessions.map((session) => (
+                {group.sessions.map((session) => {
+                  const status =
+                    sessionStatuses?.[session.id] ??
+                    (pendingSessions?.[session.id] ? 'running' : undefined);
+                  const statusLabel =
+                    status === 'waiting_for_user'
+                      ? `${session.title}，等待你的操作`
+                      : status === 'paused'
+                        ? `${session.title}，已暂停`
+                        : status === 'failed'
+                          ? `${session.title}，上次回答未完成`
+                          : status === 'running'
+                            ? `${session.title}，正在生成回复`
+                            : session.title;
+                  return (
                   <div className="session-row" key={session.id}>
                     <button
                       className={`session-item mb-0.5 flex min-h-9 w-full items-center gap-2 rounded-control border border-transparent px-2.5 py-2 pr-12 text-left text-text-primary transition-colors hover:bg-surface-hover ${selectedSessionId === session.id ? 'is-active bg-surface-hover' : ''}`}
                       type="button"
                       onClick={() => onSelect?.(session.id)}
-                      aria-label={
-                        pendingSessions?.[session.id]
-                          ? `${session.title}，正在生成回复`
-                          : session.title
-                      }
+                      aria-label={statusLabel}
                     >
-                      {pendingSessions?.[session.id] ? (
+                      {status === 'running' ? (
                         <span className="activity-bars session-activity" aria-hidden="true">
                           <i />
                           <i />
                           <i />
                         </span>
+                      ) : status === 'waiting_for_user' ? (
+                        <span
+                          className="session-status-dot session-status-dot--waiting"
+                          aria-hidden="true"
+                        />
+                      ) : status === 'paused' ? (
+                        <span
+                          className="session-status-dot session-status-dot--paused"
+                          aria-hidden="true"
+                        />
+                      ) : status === 'failed' ? (
+                        <span
+                          className="session-status-dot session-status-dot--failed"
+                          aria-hidden="true"
+                        />
                       ) : null}
                       <span className="session-item__title min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap text-content font-normal">
                         {session.title}
@@ -3623,7 +3817,8 @@ function Sidebar({
                       </button>
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </section>
             ))
           ) : (

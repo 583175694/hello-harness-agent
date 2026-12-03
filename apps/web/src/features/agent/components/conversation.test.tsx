@@ -1709,4 +1709,54 @@ describe('Conversation UX polish', () => {
 
     vi.unstubAllGlobals();
   });
+
+  it('renders Starter Prompts on landing session even with draft text and replaces prompt on click', async () => {
+    const onPromptChange = vi.fn();
+    renderConversation({
+      prompt: '已有草稿内容',
+      onPromptChange,
+      state: { label: '新任务', subtitle: '', conversation: [] },
+    });
+
+    const starterBtn = screen.getByRole('button', { name: '行业深度调研' });
+    expect(starterBtn).toBeInTheDocument();
+    fireEvent.click(starterBtn);
+
+    await waitFor(() => {
+      expect(onPromptChange).toHaveBeenCalledWith(
+        expect.stringContaining('2026 年企业级 AI Agent'),
+      );
+    });
+    expect(onPromptChange).not.toHaveBeenCalledWith(
+      expect.stringContaining('已有草稿内容'),
+    );
+    expect(screen.getByRole('button', { name: '制作汇报演示' })).toBeInTheDocument();
+  });
+
+  it('renders retry action on failed and cancelled assistant messages and triggers onRetryPrompt', () => {
+    const onRetryPrompt = vi.fn();
+    renderConversation({
+      onRetryPrompt,
+      state: {
+        label: 'test',
+        subtitle: '',
+        conversation: [
+          { id: 'u-1', kind: 'user', content: '帮我分析这份财报' },
+          {
+            id: 'a-1',
+            kind: 'assistant',
+            deliveryStatus: 'failed',
+            error: { code: 'PROVIDER_TIMEOUT', detail: '上游超时' },
+            blocks: [],
+          },
+        ],
+      },
+    });
+
+    expect(screen.getByText('本次回答未完成：上游超时')).toBeInTheDocument();
+    expect(screen.getByText('查看技术详情')).toBeInTheDocument();
+    const retryBtn = screen.getByRole('button', { name: '重试' });
+    fireEvent.click(retryBtn);
+    expect(onRetryPrompt).toHaveBeenCalledWith('帮我分析这份财报');
+  });
 });

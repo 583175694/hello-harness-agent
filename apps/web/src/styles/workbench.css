@@ -176,7 +176,6 @@
   border: 1px solid var(--theme-border-subtle);
   border-radius: 14px;
   background: var(--theme-surface);
-  box-shadow: 0 1px 2px rgb(15 15 15 / 4%);
 }
 
 .resource-workspace .tool-results-view--fill .tool-result-artifact .deliverables-preview-panel--iframe {

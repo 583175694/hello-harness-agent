@@ -9,6 +9,7 @@ import type {
 } from '@harness/agent-protocol';
 
 import { AGENT_UI_COPY } from '../config/ui.constants';
+import { DeliverableMarkdownPanel } from '../components/deliverable-document-preview';
 import type {
   ActivityStatus,
   AgentUiState,
@@ -679,15 +680,28 @@ function makeWorkbench(state: PreviewState, runId: string) {
           report: {
             title: state === 'limited-report' ? '受限报告：证据缺口' : '中国与美国 AI 市场对比',
             updated: '刚刚更新',
-            content: (
-              <>
-                <p>美国在前沿模型训练、私人投资和高端算力方面仍然领先 [S1][S3]。</p>
-                <p>中国的优势更多体现在制造业、消费互联网和政企场景的规模化应用 [S2]。</p>
-                {state === 'limited-report' ? (
+            content:
+              state === 'limited-report' ? (
+                <>
+                  <p>美国在前沿模型训练、私人投资和高端算力方面仍然领先 [S1][S3]。</p>
+                  <p>中国的优势更多体现在制造业、消费互联网和政企场景的规模化应用 [S2]。</p>
                   <p className="report-warning">部分数字缺少可定位原文，暂不作为已确认结论。</p>
-                ) : null}
-              </>
-            ),
+                </>
+              ) : (
+                <DeliverableMarkdownPanel
+                  showFormatNotice={false}
+                  content={[
+                    '# 核心结论',
+                    '美国在前沿模型训练、私人投资和高端算力方面仍然领先 [S1][S3]。',
+                    '## 市场规模与投资',
+                    '北美与亚太地区仍是全球企业级 AI 支出增长最快的两大区域。',
+                    '### 算力与模型格局',
+                    '基础模型迭代正在从参数竞赛转向推理效率与工具编排能力。',
+                    '## 产业落地优势',
+                    '中国的优势更多体现在制造业、消费互联网和政企场景的规模化应用 [S2]。',
+                  ].join('\n\n')}
+                />
+              ),
           },
         }
       : {}),
@@ -874,6 +888,17 @@ flowchart LR
         kind: 'assistant',
         blocks,
         pending: !['final-report', 'limited-report', 'cancelled', 'failed'].includes(state),
+        ...(state === 'failed'
+          ? {
+              deliveryStatus: 'failed' as const,
+              error: {
+                code: 'PROVIDER_UNAVAILABLE',
+                detail: '搜索供应商暂时不可用，当前回答未能完成。',
+              },
+            }
+          : state === 'cancelled'
+            ? { deliveryStatus: 'cancelled' as const }
+            : {}),
         workbench,
       },
     ],

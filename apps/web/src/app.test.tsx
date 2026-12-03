@@ -1088,6 +1088,26 @@ describe('R1 workbench shell', () => {
     expect(document.querySelector('.run-card')).not.toBeInTheDocument();
   });
 
+  it('exposes starter prompts, retryable failed state, and floating report TOC on /agent/preview', () => {
+    window.history.replaceState({}, '', '/agent/preview?state=empty');
+    const { unmount } = renderWithProviders(<App />);
+    expect(screen.getByRole('button', { name: '行业深度调研' })).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: '季度财务数据核对（待确认），等待你的操作' }),
+    ).toBeInTheDocument();
+    unmount();
+
+    window.history.replaceState({}, '', '/agent/preview?state=failed');
+    const failedRender = renderWithProviders(<App />);
+    expect(screen.getByText('查看技术详情')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '重试' })).toBeInTheDocument();
+    failedRender.unmount();
+
+    window.history.replaceState({}, '', '/agent/preview?state=final-report');
+    renderWithProviders(<App />);
+    expect(screen.getByRole('button', { name: /文档目录/ })).toBeInTheDocument();
+  });
+
   it('sends a production task and renders the model response', async () => {
     const session = {
       id: 'session-test',

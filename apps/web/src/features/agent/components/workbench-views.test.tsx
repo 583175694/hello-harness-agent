@@ -9,6 +9,10 @@ import type * as ClientModule from '../../../api/client';
 import { ConfirmProvider } from '../../../components/ui/confirm-provider';
 import { toast } from '../../../components/ui/toast';
 import { AGENT_UI_COPY } from '../config/ui.constants';
+import {
+  DeliverableMarkdownPanel,
+  extractMarkdownHeadings,
+} from './deliverable-document-preview';
 import { WorkbenchShell, workbenchAsideAriaLabel } from './workbench-views';
 
 vi.mock('../../../api/client', async (importOriginal) => {
@@ -822,5 +826,29 @@ describe('Workbench views', () => {
     fireEvent.keyDown(liveTab, { key: 'End' });
     expect(onViewChange).toHaveBeenCalledWith('deliverables');
     expect(deliverablesTab).toHaveFocus();
+  });
+
+  it('extracts markdown headings (ignoring code fences) and renders floating TOC when >= 3 headings', () => {
+    const markdown = [
+      '# 概览',
+      '```markdown',
+      '# 代码块里的标题应忽略',
+      '```',
+      '## 市场规模',
+      '### 细分赛道',
+    ].join('\n');
+
+    expect(extractMarkdownHeadings(markdown)).toEqual([
+      { index: 0, level: 1, text: '概览' },
+      { index: 1, level: 2, text: '市场规模' },
+      { index: 2, level: 3, text: '细分赛道' },
+    ]);
+
+    render(<DeliverableMarkdownPanel content={markdown} showFormatNotice={false} />);
+    const tocTrigger = screen.getByRole('button', { name: '文档目录，共 3 节' });
+    expect(tocTrigger).toBeInTheDocument();
+    fireEvent.click(tocTrigger);
+    expect(screen.getByRole('navigation', { name: '文档目录' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '市场规模' })).toBeInTheDocument();
   });
 });

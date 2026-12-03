@@ -73,4 +73,34 @@ describe('useDocumentTitleStatus', () => {
     rerender(<Harness hasRunning={false} hasWaitingForUser={false} baseTitle="pipishrimp" />);
     expect(document.title).toBe('pipishrimp');
   });
+
+  it('dispatches background desktop notifications when permission is granted', () => {
+    const notifications: Array<{ title: string; body?: string }> = [];
+    const MockNotification = vi.fn((title: string, options?: { body?: string }) => {
+      notifications.push({ title, body: options?.body });
+      return { close: vi.fn(), onclick: null };
+    }) as unknown as typeof Notification;
+    Object.defineProperty(MockNotification, 'permission', {
+      value: 'granted',
+      configurable: true,
+    });
+    vi.stubGlobal('Notification', MockNotification);
+
+    visibility = 'hidden';
+    const { rerender } = render(
+      <Harness hasRunning hasWaitingForUser={false} baseTitle="pipishrimp" />,
+    );
+    rerender(<Harness hasRunning={false} hasWaitingForUser={false} baseTitle="pipishrimp" />);
+    expect(notifications).toEqual([
+      { title: '回复已完成', body: '点击返回查看最新结果' },
+    ]);
+
+    rerender(<Harness hasRunning={false} hasWaitingForUser baseTitle="pipishrimp" />);
+    expect(notifications).toEqual([
+      { title: '回复已完成', body: '点击返回查看最新结果' },
+      { title: '任务等待你的确认', body: '有审批或澄清问题需要处理，点击返回查看' },
+    ]);
+
+    vi.unstubAllGlobals();
+  });
 });

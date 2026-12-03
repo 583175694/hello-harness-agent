@@ -8,10 +8,15 @@ import {
   CircleAlert,
   CircleUserRound,
   Copy,
+  FileText,
+  Globe,
+  LayoutTemplate,
   LoaderCircle,
   Paperclip,
   Pencil,
   Plus,
+  Presentation,
+  RotateCcw,
   Search,
   SlidersHorizontal,
   Square,
@@ -105,7 +110,7 @@ import {
   type PendingUserInputView,
 } from '@harness/agent-protocol';
 import { flattenAssistantText } from '../model/conversation-blocks';
-import { AGENT_UI_BEHAVIOR, AGENT_UI_COPY, APP_BRAND } from '../config/ui.constants';
+import { AGENT_UI_BEHAVIOR, AGENT_UI_COPY, APP_BRAND, STARTER_PROMPTS } from '../config/ui.constants';
 import { BrandIcon } from './brand-icon';
 import {
   getFilePreview,
@@ -671,11 +676,13 @@ const AssistantMessage = memo(
     showThinking,
     isAnimating,
     onFocusWorkbench,
+    onRetry,
   }: {
     item: AssistantItem;
     showThinking: boolean;
     isAnimating: boolean;
     onFocusWorkbench: (target: WorkbenchFocusTarget) => void;
+    onRetry?: () => void;
   }) {
     const text = flattenAssistantText(item.blocks);
     const presentation = presentAssistantBlocks(item.blocks);
@@ -693,12 +700,45 @@ const AssistantMessage = memo(
         <MessageContent className="assistant-content min-w-0 flex-1 text-text-primary">
           <div className="message-meta">{APP_BRAND.name}</div>
           {item.deliveryStatus === 'cancelled' ? (
-            <div className="assistant-delivery-status">本次回答已取消</div>
-          ) : item.deliveryStatus === 'failed' ? (
             <div className="assistant-delivery-status">
-              {item.error?.code ? `[${item.error.code}] ` : ''}
-              本次回答未完成
-              {item.error?.detail ? `：${item.error.detail}` : '，请稍后重试。'}
+              <div className="assistant-delivery-status__row">
+                <span>本次回答已取消</span>
+                {onRetry ? (
+                  <button
+                    type="button"
+                    className="assistant-delivery-retry-button"
+                    onClick={onRetry}
+                  >
+                    <RotateCcw size={12} aria-hidden="true" />
+                    <span>重试</span>
+                  </button>
+                ) : null}
+              </div>
+            </div>
+          ) : item.deliveryStatus === 'failed' ? (
+            <div className="assistant-delivery-status assistant-delivery-status--failed">
+              <div className="assistant-delivery-status__row">
+                <span>
+                  本次回答未完成
+                  {item.error?.detail ? `：${item.error.detail}` : '，请稍后重试。'}
+                </span>
+                {onRetry ? (
+                  <button
+                    type="button"
+                    className="assistant-delivery-retry-button"
+                    onClick={onRetry}
+                  >
+                    <RotateCcw size={12} aria-hidden="true" />
+                    <span>重试</span>
+                  </button>
+                ) : null}
+              </div>
+              {item.error?.code ? (
+                <details className="assistant-delivery-status__details">
+                  <summary>查看技术详情</summary>
+                  <code>{item.error.code}</code>
+                </details>
+              ) : null}
             </div>
           ) : null}
           {showThinking ? (
@@ -771,7 +811,8 @@ const AssistantMessage = memo(
   (previous, next) =>
     previous.item === next.item &&
     previous.showThinking === next.showThinking &&
-    previous.isAnimating === next.isAnimating,
+    previous.isAnimating === next.isAnimating &&
+    Boolean(previous.onRetry) === Boolean(next.onRetry),
 );
 
 // 计划模式的唯一用户可见入口：运行期间在输入框上方显示当前步骤，悬停后展开完整计划。
@@ -1172,6 +1213,7 @@ type ConversationProps = {
   onFindTargetHandled?: () => void;
   onOpenGlobalSearch?: (initialQuery: string) => void;
   onLoadOlderUntilMessage?: (messageId: string) => Promise<boolean>;
+  onRetryPrompt?: (prompt: string) => void;
 };
 
 /** Workbench Tab / focus 变化不必重绘整段对话（Streamdown 重绘是 click 300ms+ 的主因）。 */
@@ -1260,6 +1302,7 @@ function ConversationBody({
   onFindTargetHandled,
   onOpenGlobalSearch,
   onLoadOlderUntilMessage,
+  onRetryPrompt,
 }: ConversationProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const messageListRef = useRef<HTMLDivElement>(null);
@@ -1271,7 +1314,11 @@ function ConversationBody({
   const [activeMatchIndex, setActiveMatchIndex] = useState(0);
   const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null);
   const [jumpingOlder, setJumpingOlder] = useState(false);
-  const [injectedDraft, setInjectedDraft] = useState<{ key: number; text: string } | null>(null);
+  const [injectedDraft, setInjectedDraft] = useState<{
+    key: number;
+    text: string;
+    mode?: 'append' | 'replace';
+  } | null>(null);
   const injectedDraftSeqRef = useRef(0);
   const handleEditPending = useCallback(
     async (item: PendingUserInputView) => {
@@ -2067,6 +2114,22 @@ function ConversationBody({
                   ? virtualizer.getVirtualItems().map((virtualRow) => {
                       const item = renderedConversation[virtualRow.index];
                       if (!item) return null;
+                      const retryPromptText =
+                        item.kind === 'assistant' &&
+                        (item.deliveryStatus === 'failed' || item.deliveryStatus === 'cancelled') &&
+                        !submitting &&
+                        !hideComposer &&
+                        onRetryPrompt
+                          ? (() => {
+                              for (let i = virtualRow.index - 1; i >= 0; i -= 1) {
+                                const prev = renderedConversation[i];
+                                if (prev?.kind === 'user' && prev.content.trim()) {
+                                  return prev.content;
+                                }
+                              }
+                              return '';
+                            })()
+                          : '';
                       return (
                         <div
                           className={`message-list__row${highlightedMessageId === item.id ? ' message-list__row--search-target' : ''}`}
@@ -2087,31 +2150,55 @@ function ConversationBody({
                               }
                               isAnimating={submitting && item.id === latestAssistantId}
                               onFocusWorkbench={handleFocusWorkbench}
+                              onRetry={
+                                retryPromptText ? () => onRetryPrompt!(retryPromptText) : undefined
+                              }
                             />
                           )}
                         </div>
                       );
                     })
-                  : renderedConversation.map((item) => (
-                      <div
-                        className={`message-list__row message-list__row--static${highlightedMessageId === item.id ? ' message-list__row--search-target' : ''}`}
-                        data-message-id={item.id}
-                        key={item.id}
-                      >
-                        {item.kind === 'user' ? (
-                          <UserMessage item={item} />
-                        ) : (
-                          <AssistantMessage
-                            item={item}
-                            showThinking={
-                              Boolean(item.pending) || (submitting && item.id === latestAssistantId)
-                            }
-                            isAnimating={submitting && item.id === latestAssistantId}
-                            onFocusWorkbench={handleFocusWorkbench}
-                          />
-                        )}
-                      </div>
-                    ))}
+                  : renderedConversation.map((item, rowIndex) => {
+                      const retryPromptText =
+                        item.kind === 'assistant' &&
+                        (item.deliveryStatus === 'failed' || item.deliveryStatus === 'cancelled') &&
+                        !submitting &&
+                        !hideComposer &&
+                        onRetryPrompt
+                          ? (() => {
+                              for (let i = rowIndex - 1; i >= 0; i -= 1) {
+                                const prev = renderedConversation[i];
+                                if (prev?.kind === 'user' && prev.content.trim()) {
+                                  return prev.content;
+                                }
+                              }
+                              return '';
+                            })()
+                          : '';
+                      return (
+                        <div
+                          className={`message-list__row message-list__row--static${highlightedMessageId === item.id ? ' message-list__row--search-target' : ''}`}
+                          data-message-id={item.id}
+                          key={item.id}
+                        >
+                          {item.kind === 'user' ? (
+                            <UserMessage item={item} />
+                          ) : (
+                            <AssistantMessage
+                              item={item}
+                              showThinking={
+                                Boolean(item.pending) || (submitting && item.id === latestAssistantId)
+                              }
+                              isAnimating={submitting && item.id === latestAssistantId}
+                              onFocusWorkbench={handleFocusWorkbench}
+                              onRetry={
+                                retryPromptText ? () => onRetryPrompt!(retryPromptText) : undefined
+                              }
+                            />
+                          )}
+                        </div>
+                      );
+                    })}
               </div>
             </ConversationContent>
             {findOpen ? (
@@ -2237,6 +2324,38 @@ function ConversationBody({
             <div ref={composerMeasureRef} className="composer-measure mx-auto w-full">
               {composerArea}
             </div>
+            {isLandingSession && !submitting && !hideComposer ? (
+              <div className="starter-prompts" role="group" aria-label="推荐任务">
+                {STARTER_PROMPTS.map((starter) => {
+                  const Icon =
+                    starter.icon === 'research'
+                      ? Globe
+                      : starter.icon === 'document'
+                        ? FileText
+                        : starter.icon === 'slides'
+                          ? Presentation
+                          : LayoutTemplate;
+                  return (
+                    <button
+                      key={starter.id}
+                      type="button"
+                      className="starter-prompt-chip"
+                      onClick={() => {
+                        injectedDraftSeqRef.current += 1;
+                        setInjectedDraft({
+                          key: injectedDraftSeqRef.current,
+                          text: starter.prompt,
+                          mode: 'replace',
+                        });
+                      }}
+                    >
+                      <Icon size={14} strokeWidth={1.8} aria-hidden="true" />
+                      <span>{starter.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : null}
           </div>
         ) : null}
 
@@ -2286,7 +2405,7 @@ export function Composer({
   onSkillsChange = () => undefined,
 }: {
   prompt: string;
-  injectedDraft?: { key: number; text: string } | null;
+  injectedDraft?: { key: number; text: string; mode?: 'append' | 'replace' } | null;
   submitting: boolean;
   serviceState: ServiceState;
   mode: 'new-run' | 'steer' | 'clarification' | 'disabled';
@@ -2345,9 +2464,12 @@ export function Composer({
   useEffect(() => {
     if (!injectedDraft || injectedDraft.key === lastInjectedDraftKeyRef.current) return;
     lastInjectedDraftKeyRef.current = injectedDraft.key;
-    const nextText = draftPromptRef.current.trim()
-      ? `${draftPromptRef.current}\n${injectedDraft.text}`
-      : injectedDraft.text;
+    const nextText =
+      injectedDraft.mode === 'replace'
+        ? injectedDraft.text
+        : draftPromptRef.current.trim()
+          ? `${draftPromptRef.current}\n${injectedDraft.text}`
+          : injectedDraft.text;
     setSeedPlainText(nextText);
     setEditorResetKey((k) => k + 1);
     updateDraftPrompt(nextText);

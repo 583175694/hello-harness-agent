@@ -142,7 +142,7 @@ export class MemoryService {
     if (created === 'limit_exceeded') {
       throw new MemoryEligibilityRejectedError('limit_exceeded');
     }
-    await this.embedJob.embedRecord(memoryId, title, summary);
+    await this.embedJob.embedRecord(memoryId, title, summary, input.userId);
     return this.toView({ ...created, memoryId: created.memoryId });
   }
 
@@ -167,7 +167,7 @@ export class MemoryService {
       sourceRefs: existing.sourceRefs,
       provenance: { ...existing.provenance, writer: 'settings' },
     });
-    await this.embedJob.embedRecord(input.memoryId, title, summary);
+    await this.embedJob.embedRecord(input.memoryId, title, summary, input.userId);
     return this.toView({ ...record, memoryId: record.memoryId });
   }
 
@@ -269,8 +269,8 @@ export class MemoryService {
         supersedesMemoryId: existing.memoryId,
       });
       const indexingStatus = syncEmbed
-        ? await this.embedJob.embedRecord(record.memoryId, title, summary)
-        : (this.embedJob.scheduleEmbed(record.memoryId, title, summary), 'pending' as const);
+        ? await this.embedJob.embedRecord(record.memoryId, title, summary, userId)
+        : (this.embedJob.scheduleEmbed(record.memoryId, title, summary, userId), 'pending' as const);
       this.scheduleSupersedeNearDuplicates(userId, record.memoryId, title, summary);
       this.logger.log({ event: 'memory.tool.write', action: 'update', memoryId: record.memoryId, ok: true });
       return {
@@ -314,8 +314,8 @@ export class MemoryService {
       return { ok: false, action: 'create', status: 'rejected', reason: 'limit_exceeded' };
     }
     const indexingStatus = syncEmbed
-      ? await this.embedJob.embedRecord(memoryId, title, summary)
-      : (this.embedJob.scheduleEmbed(memoryId, title, summary), 'pending' as const);
+      ? await this.embedJob.embedRecord(memoryId, title, summary, userId)
+      : (this.embedJob.scheduleEmbed(memoryId, title, summary, userId), 'pending' as const);
     this.scheduleSupersedeNearDuplicates(userId, memoryId, title, summary);
     this.logger.log({ event: 'memory.tool.write', action: 'create', memoryId, ok: true });
     return { ok: true, action: 'create', memoryId, status: 'active', indexingStatus };
@@ -344,7 +344,7 @@ export class MemoryService {
     const embedded = this.entriesWithStoredEmbeddings(entries);
     if (!embedded.length) return undefined;
     try {
-      const vector = await this.embedding.embedDocument(title, summary);
+      const vector = await this.embedding.embedDocument(title, summary, { userId });
       const match = findBestVectorMatch(embedded, vector, this.config.dedupThreshold);
       if (match) {
         return this.repository.findById(userId, match.memoryId);
@@ -373,7 +373,7 @@ export class MemoryService {
     summary: string,
   ): Promise<void> {
     try {
-      const vector = await this.embedding.embedDocument(title, summary);
+      const vector = await this.embedding.embedDocument(title, summary, { userId });
       const entries = this.entriesWithStoredEmbeddings(await this.listActiveDedupEntries(userId));
       const victimIds = findSimilarMemoryIds(
         entries,

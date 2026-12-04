@@ -392,7 +392,9 @@ export class AgentRuntimeService {
         // 将文件预算超限转换为前端可识别的稳定错误码。
         compiled = this.context
           ? await this.context.compileRound({
+              userId: input.userId,
               sessionId: input.sessionId,
+              runId: input.runId,
               model: input.model,
               messages,
               tools: definitions,

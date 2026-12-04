@@ -102,6 +102,19 @@ export type ModelRoundEvent =
       };
     };
 
+export type ModelTextUsage = {
+  promptTokens: number | null;
+  completionTokens: number | null;
+  cachedTokens: number | null;
+};
+
+export type GenerateTextResult = {
+  text: string;
+  provider: string;
+  model: string;
+  usage: ModelTextUsage;
+};
+
 // 隔离具体模型供应商协议，Runtime 只消费标准化轮次事件。
 export abstract class ModelAdapter {
   // 返回模型能力，供运行时校验推理和视觉请求。
@@ -119,4 +132,18 @@ export abstract class ModelAdapter {
     messages: ModelMessage[],
     signal?: AbortSignal,
   ): Promise<string>;
+  // 执行一次非流式文本请求并返回供应商返回的 token 用量。
+  async generateTextWithUsage(
+    model: string,
+    messages: ModelMessage[],
+    signal?: AbortSignal,
+  ): Promise<GenerateTextResult> {
+    const text = await this.generateText(model, messages, signal);
+    return {
+      text,
+      provider: this.profile(model).provider,
+      model,
+      usage: { promptTokens: null, completionTokens: null, cachedTokens: null },
+    };
+  }
 }

@@ -57,7 +57,10 @@ export class MemoryRetrieverService {
       if (cached?.length) {
         queryVector = cached;
       } else {
-        queryVector = await this.embedding.embedQuery(query);
+        queryVector = await this.embedding.embedQuery(query, {
+          userId: request.userId,
+          runId: request.runId,
+        });
         request.queryEmbedCache?.set(query, queryVector);
       }
     } catch (error) {

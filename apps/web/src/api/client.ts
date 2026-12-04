@@ -240,3 +240,50 @@ export async function searchSessionsAndMessages(
     messages: Array.isArray(data.messages) ? data.messages : [],
   };
 }
+
+export type TokenUsageSource = 'chat' | 'compaction' | 'session_title' | 'memory_embedding';
+
+export type UsageTotals = {
+  promptTokens: number;
+  completionTokens: number;
+  cachedTokens: number;
+  totalTokens: number;
+  recordCount: number;
+};
+
+export type UsageByModel = UsageTotals & {
+  provider: string;
+  model: string;
+};
+
+export type UsageBySource = UsageTotals & {
+  source: TokenUsageSource;
+};
+
+export type UsageDailyPoint = UsageTotals & {
+  date: string;
+};
+
+export type UserUsageSummary = {
+  userId: string;
+  from: string;
+  to: string;
+  totals: UsageTotals;
+  byModel: UsageByModel[];
+  bySource: UsageBySource[];
+  daily: UsageDailyPoint[];
+};
+
+export async function fetchMyUsage(
+  params?: { from?: string; to?: string },
+  signal?: AbortSignal,
+): Promise<UserUsageSummary> {
+  const searchParams = new URLSearchParams();
+  if (params?.from) searchParams.set('from', params.from);
+  if (params?.to) searchParams.set('to', params.to);
+  const qs = searchParams.toString();
+  const response = await apiFetch(`${apiBaseUrl}/api/usage/me${qs ? `?${qs}` : ''}`, {
+    signal,
+  });
+  return (await parseResponse(response)) as UserUsageSummary;
+}

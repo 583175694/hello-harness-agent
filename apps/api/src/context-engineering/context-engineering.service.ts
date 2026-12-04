@@ -9,6 +9,7 @@ import { ModelAdapter } from '../model/model-adapter';
 import type { ModelMessage, ModelToolCall } from '../model/model-adapter';
 import type { AgentToolDefinition } from '../tools/agent-tool.types';
 import { FilesService } from '../files/files.service';
+import { UsageService } from '../usage/usage.service';
 import {
   compactionStateFromDb,
   type CompactedContext,
@@ -75,6 +76,7 @@ export class ContextEngineeringService {
     @Inject(ModelAdapter) private readonly model: ModelAdapter,
     @Optional() @Inject(FilesService) private readonly files?: FilesService,
     @Optional() @Inject(Logger) private readonly logger?: Logger,
+    @Optional() @Inject(UsageService) private readonly usage?: UsageService,
   ) {}
 
   // 编译单轮模型上下文，必要时压缩历史并严格检查输入预算。
@@ -530,36 +532,26 @@ export class ContextEngineeringService {
     transcript: string,
   ): Promise<string | null> {
     // 优先使用完整摘要提示，失败时用精简提示重试一次。
+    const primaryMessages = this.summaryMessages(previousSummary, transcript);
     try {
-      return (
-        await this.model.generateText(
-          input.model,
-          this.summaryMessages(previousSummary, transcript),
-          this.compactionSignal(input.signal),
-        )
-      ).trim();
+      return await this.runCompactionModelCall(input, primaryMessages);
     } catch (error) {
       if (input.signal?.aborted) throw error;
       this.logger?.warn(
         `上下文压缩摘要失败，尝试精简提示 | 会话=${shortLogId(input.sessionId)} | 原因=${describeLogError(error)}`,
       );
       try {
-        return (
-          await this.model.generateText(
-            input.model,
-            [
-              {
-                role: 'system',
-                content: 'Return a text-only continuation summary. Do not call tools.',
-              },
-              {
-                role: 'user',
-                content: `${previousSummary ? `Previous summary:\n${previousSummary}\n\n` : ''}${transcript}`,
-              },
-            ],
-            this.compactionSignal(input.signal),
-          )
-        ).trim();
+        const retryMessages: ModelMessage[] = [
+          {
+            role: 'system',
+            content: 'Return a text-only continuation summary. Do not call tools.',
+          },
+          {
+            role: 'user',
+            content: `${previousSummary ? `Previous summary:\n${previousSummary}\n\n` : ''}${transcript}`,
+          },
+        ];
+        return await this.runCompactionModelCall(input, retryMessages);
       } catch (retryError) {
         if (input.signal?.aborted) throw retryError;
         this.logger?.warn(
@@ -568,6 +560,56 @@ export class ContextEngineeringService {
         return null;
       }
     }
+  }
+
+  private async runCompactionModelCall(
+    input: ContextCompileInput,
+    messages: ModelMessage[],
+  ): Promise<string> {
+    const signal = this.compactionSignal(input.signal);
+    if (typeof this.model.generateTextWithUsage === 'function') {
+      const result = await this.model.generateTextWithUsage(input.model, messages, signal);
+      const trimmed = result.text.trim();
+      if (input.userId) {
+        const hasUsage =
+          result.usage.promptTokens !== null || result.usage.completionTokens !== null;
+        const promptTokens = hasUsage
+          ? (result.usage.promptTokens ?? 0)
+          : await this.estimate(messages);
+        const completionTokens = hasUsage
+          ? (result.usage.completionTokens ?? 0)
+          : await this.estimator.countText(trimmed);
+        void this.usage?.record({
+          userId: input.userId,
+          sessionId: input.sessionId,
+          runId: input.runId,
+          source: 'compaction',
+          provider: result.provider,
+          model: result.model,
+          promptTokens,
+          completionTokens,
+          cachedTokens: hasUsage ? (result.usage.cachedTokens ?? 0) : 0,
+          isEstimated: !hasUsage,
+        });
+      }
+      return trimmed;
+    }
+    const text = (await this.model.generateText(input.model, messages, signal)).trim();
+    if (input.userId) {
+      void this.usage?.record({
+        userId: input.userId,
+        sessionId: input.sessionId,
+        runId: input.runId,
+        source: 'compaction',
+        provider: this.model.profile?.(input.model).provider ?? 'unknown',
+        model: input.model,
+        promptTokens: await this.estimate(messages),
+        completionTokens: await this.estimator.countText(text),
+        cachedTokens: 0,
+        isEstimated: true,
+      });
+    }
+    return text;
   }
 
   private compactionSignal(external: AbortSignal | undefined): AbortSignal {

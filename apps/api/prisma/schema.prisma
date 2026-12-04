@@ -678,3 +678,32 @@ model McpServerSecret {
   @@unique([mcpServerConfigId, kind, name])
   @@map("mcp_server_secrets")
 }
+
+enum TokenUsageSource {
+  chat
+  compaction
+  session_title
+  memory_embedding
+}
+
+model TokenUsageRecord {
+  id               String           @id @default(uuid())
+  userId           String           @map("user_id")
+  sessionId        String?          @map("session_id")
+  runId            String?          @map("run_id")
+  roundSequence    Int?             @map("round_sequence")
+  source           TokenUsageSource
+  provider         String
+  model            String
+  promptTokens     Int              @map("prompt_tokens")
+  completionTokens Int              @map("completion_tokens")
+  cachedTokens     Int              @default(0) @map("cached_tokens")
+  totalTokens      Int              @map("total_tokens")
+  isEstimated      Boolean          @default(false) @map("is_estimated")
+  createdAt        DateTime         @default(now()) @map("created_at")
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([createdAt(sort: Desc)])
+  @@index([runId])
+  @@map("token_usage_records")
+}

@@ -1470,3 +1470,220 @@
 .settings-dialog__mcp-tool-item code {
   word-break: break-all;
 }
+
+/* Usage section */
+
+.settings-usage {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.settings-usage__toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.settings-usage__controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.settings-usage__range-group {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 10px;
+  background: var(--theme-surface-subtle);
+  border: 0.5px solid var(--settings-border-l4);
+}
+
+.settings-usage__range-btn {
+  padding: 4px 10px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--theme-text-secondary);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 18px;
+  cursor: pointer;
+  transition: background 150ms ease, color 150ms ease;
+}
+
+.settings-usage__range-btn:hover {
+  color: var(--theme-text-primary);
+}
+
+.settings-usage__range-btn.is-active {
+  background: var(--theme-surface);
+  color: var(--theme-text-primary);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 8%);
+}
+
+@keyframes settings-usage-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.settings-usage__spin {
+  animation: settings-usage-spin 0.8s linear infinite;
+}
+
+.settings-usage__cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+@media (max-width: 600px) {
+  .settings-usage__cards {
+    grid-template-columns: 1fr;
+  }
+}
+
+.settings-usage__card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 0.5px solid var(--settings-border-l4);
+  background: var(--theme-surface-subtle);
+}
+
+.settings-usage__card-label {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--theme-text-secondary);
+}
+
+.settings-usage__card-value {
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 28px;
+  font-variant-numeric: tabular-nums;
+  color: var(--theme-text-primary);
+}
+
+.settings-usage__card-sub {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--theme-text-secondary);
+}
+
+.settings-usage__block {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.settings-usage__block-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+  color: var(--theme-text-secondary);
+}
+
+.settings-usage__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 0.5px solid var(--settings-border-l4);
+  border-radius: 14px;
+  overflow: hidden;
+  background: var(--theme-surface);
+}
+
+.settings-usage__row {
+  padding: 12px 14px;
+  border-bottom: 0.5px solid var(--settings-border-l4);
+}
+
+.settings-usage__row:last-child {
+  border-bottom: none;
+}
+
+.settings-usage__row--compact {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+}
+
+.settings-usage__row-main {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.settings-usage__row-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.settings-usage__model-name {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--theme-text-primary);
+}
+
+.settings-usage__row-tokens {
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--theme-text-primary);
+}
+
+.settings-usage__bar-track {
+  height: 5px;
+  border-radius: 999px;
+  background: var(--theme-surface-subtle);
+  overflow: hidden;
+}
+
+.settings-usage__bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--theme-accent);
+  transition: width 200ms ease;
+}
+
+.settings-usage__row-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--theme-text-secondary);
+}
+
+.settings-usage__source-name,
+.settings-usage__date {
+  font-size: 13px;
+  color: var(--theme-text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.settings-usage__row-meta-inline {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--theme-text-secondary);
+}
+
+.settings-usage__row-meta-inline strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--theme-text-primary);
+}

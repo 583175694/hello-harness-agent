@@ -19,11 +19,13 @@ import { ENV_KEYS } from '../bootstrap/env.constants';
 import { ModelAdapter } from './model-adapter';
 import { getConfiguredModel, resolveUpstreamModelId } from './model-catalog';
 import type {
+  GenerateTextResult,
   ModelFinishReason,
   ModelMessage,
   ModelRoundEvent,
   ModelRoundInput,
   ModelTextPhase,
+  ModelTextUsage,
   ModelToolCall,
   UserContentBlock,
 } from './model-adapter';
@@ -532,7 +534,23 @@ export class OpenAICompatibleModelAdapter extends ModelAdapter {
     messages: ModelMessage[],
     signal?: AbortSignal,
   ): Promise<string> {
+    const result = await this.generateTextWithUsage(model, messages, signal);
+    return result.text;
+  }
+
+  // 执行一次非流式文本生成，并提取供应商返回的 token 用量。
+  override async generateTextWithUsage(
+    model: string,
+    messages: ModelMessage[],
+    signal?: AbortSignal,
+  ): Promise<GenerateTextResult> {
     const configured = getConfiguredModel(model);
+    const provider = configured?.provider ?? this.profile(model).provider;
+    const emptyUsage: ModelTextUsage = {
+      promptTokens: null,
+      completionTokens: null,
+      cachedTokens: null,
+    };
     if (configured?.api === 'responses') {
       const request: Record<string, unknown> = {
         model: resolveUpstreamModelId(configured),
@@ -547,7 +565,25 @@ export class OpenAICompatibleModelAdapter extends ModelAdapter {
         request as never,
         requestSignal(signal),
       );
-      return response.output_text;
+      const rawUsage = response.usage as
+        | {
+            input_tokens?: number;
+            output_tokens?: number;
+            input_tokens_details?: { cached_tokens?: number };
+          }
+        | undefined;
+      return {
+        text: response.output_text,
+        provider,
+        model,
+        usage: rawUsage
+          ? {
+              promptTokens: rawUsage.input_tokens ?? null,
+              completionTokens: rawUsage.output_tokens ?? null,
+              cachedTokens: rawUsage.input_tokens_details?.cached_tokens ?? null,
+            }
+          : emptyUsage,
+      };
     }
     const request: Record<string, unknown> = {
       model: configured ? resolveUpstreamModelId(configured) : model,
@@ -564,8 +600,15 @@ export class OpenAICompatibleModelAdapter extends ModelAdapter {
       request as unknown as Parameters<OpenAI['chat']['completions']['create']>[0],
       requestSignal(signal),
     );
-    if (!('choices' in response)) return '';
-    return response.choices[0]?.message.content ?? '';
+    if (!('choices' in response)) {
+      return { text: '', provider, model, usage: emptyUsage };
+    }
+    return {
+      text: response.choices[0]?.message.content ?? '',
+      provider,
+      model,
+      usage: response.usage ? normalizeProviderUsage(response.usage as ProviderUsage) : emptyUsage,
+    };
   }
 
   private async toResponseInput(

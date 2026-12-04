@@ -1,4 +1,4 @@
-import { Inject, Injectable, OnModuleDestroy } from '@nestjs/common';
+import { Inject, Injectable, OnModuleDestroy, Optional } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import { Logger } from 'nestjs-pino';
 import type { ChatStreamEvent, RunSnapshot } from '@harness/agent-protocol';
@@ -25,6 +25,7 @@ import type { ToolApprovalDecision } from '@harness/agent-protocol';
 import { PendingUserInputService } from './pending-user-input.service';
 import { McpRunLatchService } from '../mcp/mcp-run-latch.service';
 import { ToolExposureService } from '../tools/tool-exposure/tool-exposure.service';
+import { UsageService } from '../usage/usage.service';
 
 @Injectable()
 export class RunExecutor implements OnModuleDestroy {
@@ -45,6 +46,7 @@ export class RunExecutor implements OnModuleDestroy {
     @Inject(ModuleRef) private readonly moduleRef: ModuleRef,
     @Inject(McpRunLatchService) private readonly mcpLatch: McpRunLatchService,
     @Inject(ToolExposureService) private readonly toolExposure: ToolExposureService,
+    @Optional() @Inject(UsageService) private readonly usage?: UsageService,
   ) {}
 
   // 启动一个 Run 的后台执行，并防止同一进程重复启动。
@@ -341,8 +343,25 @@ export class RunExecutor implements OnModuleDestroy {
       )) {
         if (event.type === 'message.completed') continue;
         if (event.type === 'stream.failed') throw new Error(event.detail);
-        if (event.type === 'model.round.completed' && event.context) {
-          active.liveSnapshot.context = structuredClone(event.context);
+        if (event.type === 'model.round.completed') {
+          const obs = event.observation;
+          const hasProviderUsage = obs.promptTokens !== null || obs.completionTokens !== null;
+          void this.usage?.record({
+            userId: ownerUserId,
+            sessionId: stored.sessionId,
+            runId,
+            roundSequence: obs.roundSequence,
+            source: 'chat',
+            provider: stored.provider,
+            model: stored.model,
+            promptTokens: hasProviderUsage ? (obs.promptTokens ?? 0) : obs.estimatedPromptTokens,
+            completionTokens: hasProviderUsage ? (obs.completionTokens ?? 0) : 0,
+            cachedTokens: hasProviderUsage ? (obs.cachedTokens ?? 0) : 0,
+            isEstimated: !hasProviderUsage,
+          });
+          if (event.context) {
+            active.liveSnapshot.context = structuredClone(event.context);
+          }
         }
         // 先更新内存 Snapshot，再提交和广播事件，保证重连看到最新计划。
         if (event.type === 'plan.updated')
@@ -670,7 +689,10 @@ export class RunExecutor implements OnModuleDestroy {
     });
     if (!firstUser || completedAssistants.length !== 1) return;
     try {
-      const title = await this.titles.generate(firstUser.content, completedAssistants[0]!.content);
+      const title = await this.titles.generate(firstUser.content, completedAssistants[0]!.content, {
+        userId: firstUser.userId,
+        sessionId,
+      });
       await this.prisma.session.update({ where: { id: sessionId }, data: { title } });
     } catch (error) {
       this.logger.warn(

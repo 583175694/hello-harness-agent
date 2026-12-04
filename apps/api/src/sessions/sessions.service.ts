@@ -542,7 +542,10 @@ export class SessionsService implements OnModuleInit {
       return { session: this.toSummary(session), generated: false };
 
     try {
-      const title = await this.titles.generate(firstUser.content, firstAssistant.content);
+      const title = await this.titles.generate(firstUser.content, firstAssistant.content, {
+        userId,
+        sessionId: session.id,
+      });
       const updated = await this.prisma.session.update({
         where: { id: session.id },
         data: { title },

@@ -62,7 +62,9 @@ export type MemoryContextInput = {
 };
 
 export type ContextCompileInput = {
+  userId?: string;
   sessionId: string;
+  runId?: string;
   model: string;
   messages: ModelMessage[];
   tools?: AgentToolDefinition[];

@@ -1,11 +1,22 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { describeLogError } from '../shared/logging.utils';
+import { UsageService } from '../usage/usage.service';
 import { MEMORY_LIMITS } from './memory.constants';
 import { MemoryConfigService } from './memory.config';
 import { buildMemoryDocumentText, deterministicEmbedding } from './memory.utils';
 
+export type EmbeddingUsageContext = {
+  userId?: string;
+  sessionId?: string;
+  runId?: string;
+};
+
 type EmbeddingResponse = {
   data?: Array<{ embedding?: number[] }>;
+  usage?: {
+    prompt_tokens?: number;
+    total_tokens?: number;
+  };
 };
 
 @Injectable()
@@ -14,14 +25,21 @@ export class MemoryEmbeddingService {
   private consecutiveQueryFailures = 0;
   private queryCircuitOpenUntil = 0;
 
-  constructor(@Inject(MemoryConfigService) private readonly config: MemoryConfigService) {}
+  constructor(
+    @Inject(MemoryConfigService) private readonly config: MemoryConfigService,
+    @Optional() @Inject(UsageService) private readonly usage?: UsageService,
+  ) {}
 
-  async embedDocument(title: string, summary: string): Promise<number[]> {
-    return this.embedText(buildMemoryDocumentText(title, summary));
+  async embedDocument(
+    title: string,
+    summary: string,
+    usageContext?: EmbeddingUsageContext,
+  ): Promise<number[]> {
+    return this.embedText(buildMemoryDocumentText(title, summary), { usageContext });
   }
 
   /** 在线检索专用：紧超时（2.5s）+ 连续失败轻量熔断（60s 冷却），避免服务未启时阻塞首字。 */
-  async embedQuery(text: string): Promise<number[]> {
+  async embedQuery(text: string, usageContext?: EmbeddingUsageContext): Promise<number[]> {
     const now = Date.now();
     if (now < this.queryCircuitOpenUntil) {
       throw new Error('EMBED_CIRCUIT_OPEN');
@@ -29,6 +47,7 @@ export class MemoryEmbeddingService {
     try {
       const vector = await this.embedText(text, {
         timeoutMs: MEMORY_LIMITS.queryEmbeddingTimeoutMs,
+        usageContext,
       });
       this.consecutiveQueryFailures = 0;
       this.queryCircuitOpenUntil = 0;
@@ -45,7 +64,10 @@ export class MemoryEmbeddingService {
     }
   }
 
-  async embedText(text: string, options?: { timeoutMs?: number }): Promise<number[]> {
+  async embedText(
+    text: string,
+    options?: { timeoutMs?: number; usageContext?: EmbeddingUsageContext },
+  ): Promise<number[]> {
     const mode = this.config.resolveEmbeddingMode();
     const dimensions = this.config.embeddingDimensions;
     if (mode === 'deterministic_dev') {
@@ -86,6 +108,23 @@ export class MemoryEmbeddingService {
         throw new Error(
           `EMBED_INVALID_RESPONSE:dim=${vector.length},expected=${dimensions}`,
         );
+      }
+      if (options?.usageContext?.userId) {
+        const promptTokens = payload.usage?.prompt_tokens ?? payload.usage?.total_tokens ?? 0;
+        if (promptTokens > 0) {
+          void this.usage?.record({
+            userId: options.usageContext.userId,
+            sessionId: options.usageContext.sessionId,
+            runId: options.usageContext.runId,
+            source: 'memory_embedding',
+            provider: 'embedding',
+            model: this.config.embeddingModel,
+            promptTokens,
+            completionTokens: 0,
+            cachedTokens: 0,
+            isEstimated: false,
+          });
+        }
       }
       return vector;
     } finally {

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
+  BarChart3,
   ChevronDown,
   ChevronUp,
   Copy,
@@ -52,8 +53,9 @@ import {
 } from './mcp-settings-shared';
 import { McpToolFilter } from './mcp-tool-filter';
 import { MemorySettingsSection } from './memory-settings-section';
+import { UsageSettingsSection } from './usage-settings-section';
 
-type SettingsSection = 'general' | 'mcp' | 'memory';
+type SettingsSection = 'general' | 'mcp' | 'memory' | 'usage';
 
 type SettingsDialogProps = {
   open: boolean;
@@ -463,6 +465,19 @@ export function SettingsDialog({
                 <Brain size={16} aria-hidden="true" />
                 <span>记忆</span>
               </button>
+              <button
+                type="button"
+                className={`settings-dialog__nav-cell${section === 'usage' ? ' is-active' : ''}`}
+                aria-current={section === 'usage' ? 'true' : undefined}
+                onClick={() => {
+                  setSection('usage');
+                  setMcpFormMode(null);
+                  setError(null);
+                }}
+              >
+                <BarChart3 size={16} aria-hidden="true" />
+                <span>用量</span>
+              </button>
             </div>
           </nav>
 
@@ -569,6 +584,8 @@ export function SettingsDialog({
               ) : null}
 
               {section === 'memory' ? <MemorySettingsSection authUser={authUser} /> : null}
+
+              {section === 'usage' ? <UsageSettingsSection authUser={authUser} /> : null}
 
               {section === 'mcp' ? (
                 <div className="settings-dialog__mcp-page">

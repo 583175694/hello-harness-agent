@@ -16,12 +16,14 @@ import { McpModule } from './mcp/mcp.module';
 import { AuthModule } from './auth/auth.module';
 import { SkillsModule } from './skills/skills.module';
 import { MemoryModule } from './memory/memory.module';
+import { UsageModule } from './usage/usage.module';
 
 @Module({
   imports: [
     BootstrapConfigModule,
     LoggingModule,
     DatabaseModule,
+    UsageModule,
     AuthModule,
     SkillsModule,
     MemoryModule,

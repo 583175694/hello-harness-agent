@@ -1541,4 +1541,68 @@ describe('ContextEngineeringService', () => {
       compiled.messages.find((message) => message.role === 'tool' && message.toolCallId === 'ts-old'),
     ).toEqual(expect.objectContaining({ content: searchPayload }));
   });
+
+  it('batches compaction units in O(N) without full-batch re-estimation and yields event loop', async () => {
+    const { service, model } = createService({ summary: '<goal>线性摘要</goal>' });
+    const estimator = getDeepSeekV3TokenEstimator();
+    const countMessagesSpy = vi.spyOn(estimator, 'countMessages');
+
+    const realEstimate = (
+      service as unknown as {
+        estimate: (messages: ModelMessage[], tools?: unknown[]) => Promise<number>;
+      }
+    ).estimate.bind(service);
+    let summaryEstimateCalls = 0;
+    let yieldedBeforeModelCall = false;
+    let immediateRan = false;
+    setImmediate(() => {
+      immediateRan = true;
+    });
+
+    model.generateText.mockImplementationOnce(async () => {
+      yieldedBeforeModelCall = immediateRan;
+      return '<goal>线性摘要</goal>';
+    });
+
+    vi.spyOn(
+      service as unknown as {
+        estimate: (messages: ModelMessage[], tools?: unknown[]) => Promise<number>;
+      },
+      'estimate',
+    ).mockImplementation(async (msgs, tools) => {
+      const isSummaryProbe =
+        msgs.length === 2 &&
+        msgs[0]?.role === 'system' &&
+        typeof msgs[0].content === 'string' &&
+        msgs[0].content.includes('Summarize the closed historical transcript');
+      if (isSummaryProbe) {
+        summaryEstimateCalls += 1;
+        return realEstimate(msgs, tools);
+      }
+      const hasCompaction = msgs.some(
+        (m) => m.role === 'system' && typeof m.content === 'string' && m.content.includes('<compaction_summary>'),
+      );
+      return hasCompaction ? 10_000 : 170_000;
+    });
+
+    const messages: ModelMessage[] = [
+      { role: 'system', content: 'system' },
+      ...Array.from({ length: 64 }, (_, index) => ({
+        role: 'user' as const,
+        content: `历史消息单元 ${index}：用于验证线性分批与事件循环让出。`,
+      })),
+    ];
+
+    const compiled = await service.compileRound({
+      sessionId: 'session-linear-compaction',
+      model: 'deepseek-flash',
+      messages,
+    });
+
+    expect(compiled.compactionTriggered).toBe(true);
+    expect(compiled.compactionState?.summary).toBe('<goal>线性摘要</goal>');
+    expect(summaryEstimateCalls).toBe(1);
+    expect(yieldedBeforeModelCall).toBe(true);
+    expect(countMessagesSpy).toHaveBeenCalled();
+  });
 });

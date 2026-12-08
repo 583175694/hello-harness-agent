@@ -1497,6 +1497,7 @@ function ConversationBody({
   const suppressStickToBottomUntilRef = useRef(0);
   const programmaticScrollUntilRef = useRef(0);
   const lastScrollTopRef = useRef(0);
+  const touchStartYRef = useRef<number | null>(null);
   const preservedScrollTopRef = useRef<number | null>(null);
   const prevWorkbenchOpenRef = useRef(Boolean(state.workbench?.open));
   const prevLoadingOlderRef = useRef(false);
@@ -1536,13 +1537,23 @@ function ConversationBody({
     initialRect: { width: 0, height: 800 },
     onChange: () => undefined,
   });
-  const pauseAutoScroll = useCallback(() => {
+  const cancelScheduledAutoScroll = useCallback(() => {
+    if (scrollFrameRef.current !== null) {
+      cancelAnimationFrame(scrollFrameRef.current);
+      scrollFrameRef.current = null;
+    }
+  }, []);
+  const disengageStickToBottom = useCallback(() => {
     stickToBottomRef.current = false;
     programmaticScrollUntilRef.current = 0;
+    cancelScheduledAutoScroll();
+  }, [cancelScheduledAutoScroll]);
+  const pauseAutoScroll = useCallback(() => {
+    disengageStickToBottom();
     suppressStickToBottomUntilRef.current = performance.now() + 2_000;
     const node = scrollRef.current;
     if (node) preservedScrollTopRef.current = node.scrollTop;
-  }, []);
+  }, [disengageStickToBottom]);
   const restorePreservedScroll = useCallback(() => {
     const node = scrollRef.current;
     const top = preservedScrollTopRef.current;
@@ -1639,39 +1650,43 @@ function ConversationBody({
     const distance = distanceFromBottom(node);
     const isNearBottom = distance <= AGENT_UI_BEHAVIOR.stickToBottomThresholdPx;
     const now = performance.now();
-    const scrolledUp = node.scrollTop < lastScrollTopRef.current - 2;
-    lastScrollTopRef.current = node.scrollTop;
+    const delta = node.scrollTop - lastScrollTopRef.current;
+    const scrolledUp = delta < -0.5 && distance > 0;
+    const scrolledDown = delta > 0.5;
+    if (Math.abs(delta) >= 0.5) {
+      lastScrollTopRef.current = node.scrollTop;
+    }
 
     if (scrolledUp) {
-      programmaticScrollUntilRef.current = 0;
-      stickToBottomRef.current = false;
+      disengageStickToBottom();
     } else if (isNearBottom) {
       programmaticScrollUntilRef.current = 0;
-      if (now >= suppressStickToBottomUntilRef.current) {
+      if (scrolledDown && now >= suppressStickToBottomUntilRef.current) {
         stickToBottomRef.current = true;
       }
     } else if (
+      Math.abs(delta) >= 0.5 &&
       now >= programmaticScrollUntilRef.current &&
       now >= suppressStickToBottomUntilRef.current
     ) {
-      stickToBottomRef.current = false;
+      disengageStickToBottom();
     }
 
     const nextShow =
       distance > AGENT_UI_BEHAVIOR.scrollToBottomButtonThresholdPx &&
       now >= programmaticScrollUntilRef.current;
     setShowScrollToBottom((current) => (current === nextShow ? current : nextShow));
-  }, []);
+  }, [disengageStickToBottom]);
   const handleScrollToBottomClick = useCallback(() => {
+    cancelScheduledAutoScroll();
     suppressStickToBottomUntilRef.current = 0;
     stickToBottomRef.current = true;
     setShowScrollToBottom(false);
     scrollConversationToBottom({ behavior: 'smooth' });
-  }, [scrollConversationToBottom]);
+  }, [cancelScheduledAutoScroll, scrollConversationToBottom]);
   const navigateToUserMessage = useCallback(
     (renderIndex: number) => {
-      stickToBottomRef.current = false;
-      programmaticScrollUntilRef.current = 0;
+      disengageStickToBottom();
       if (shouldVirtualize) virtualizer.scrollToIndex(renderIndex, { align: 'start' });
       else {
         const messageId = renderedConversation[renderIndex]?.id;
@@ -1687,6 +1702,7 @@ function ConversationBody({
       });
     },
     [
+      disengageStickToBottom,
       renderedConversation,
       shouldVirtualize,
       syncActiveUserMessage,
@@ -1766,6 +1782,7 @@ function ConversationBody({
   const isLandingSession = !sessionLoading && renderedConversation.length === 0;
 
   useLayoutEffect(() => {
+    cancelScheduledAutoScroll();
     pendingLandingComposerAnimRef.current = false;
     prevConversationLengthRef.current = latestRenderedLengthRef.current;
     prevUserMessageCountRef.current = latestUserMessageCountRef.current;
@@ -1773,6 +1790,7 @@ function ConversationBody({
     stickToBottomRef.current = true;
     programmaticScrollUntilRef.current = 0;
     lastScrollTopRef.current = 0;
+    touchStartYRef.current = null;
     preservedScrollTopRef.current = null;
     suppressStickToBottomUntilRef.current = 0;
     prevWorkbenchOpenRef.current = false;
@@ -1783,15 +1801,19 @@ function ConversationBody({
       measure.style.transform = '';
     }
     scrollConversationToBottomRef.current({ behavior: 'auto' });
-  }, [scopeKey]);
+  }, [cancelScheduledAutoScroll, scopeKey]);
 
   const followOrUpdateBottomVisibility = useCallback(() => {
     if (stickToBottomRef.current && performance.now() >= suppressStickToBottomUntilRef.current) {
-      if (scrollFrameRef.current !== null) {
-        cancelAnimationFrame(scrollFrameRef.current);
-      }
+      cancelScheduledAutoScroll();
       scrollFrameRef.current = requestAnimationFrame(() => {
         scrollFrameRef.current = null;
+        if (
+          !stickToBottomRef.current ||
+          performance.now() < suppressStickToBottomUntilRef.current
+        ) {
+          return;
+        }
         scrollConversationToBottom({ behavior: 'auto' });
         setShowScrollToBottom(false);
       });
@@ -1804,7 +1826,7 @@ function ConversationBody({
         distanceFromBottom(node) > AGENT_UI_BEHAVIOR.scrollToBottomButtonThresholdPx;
       setShowScrollToBottom((current) => (current === nextShow ? current : nextShow));
     }
-  }, [scrollConversationToBottom]);
+  }, [cancelScheduledAutoScroll, scrollConversationToBottom]);
 
   useEffect(() => {
     followOrUpdateBottomVisibility();
@@ -1921,8 +1943,7 @@ function ConversationBody({
 
   const scrollToRenderedRow = useCallback(
     (messageId: string, renderIndex: number) => {
-      stickToBottomRef.current = false;
-      programmaticScrollUntilRef.current = 0;
+      disengageStickToBottom();
       if (shouldVirtualize) {
         virtualizer.scrollToIndex(renderIndex, { align: 'center' });
       } else {
@@ -1939,6 +1960,7 @@ function ConversationBody({
       });
     },
     [
+      disengageStickToBottom,
       shouldVirtualize,
       syncActiveUserMessage,
       syncScrollBottomState,
@@ -2230,11 +2252,32 @@ function ConversationBody({
               className="conversation-scroll min-h-0 flex-1 overflow-x-hidden overflow-y-auto"
               ref={scrollRef}
               onScroll={handleConversationScroll}
-              onWheel={() => {
-                programmaticScrollUntilRef.current = 0;
+              onWheel={(event) => {
+                if (event.deltaY < 0) {
+                  disengageStickToBottom();
+                } else {
+                  programmaticScrollUntilRef.current = 0;
+                }
               }}
-              onTouchStart={() => {
+              onTouchStart={(event) => {
                 programmaticScrollUntilRef.current = 0;
+                touchStartYRef.current = event.touches[0]?.clientY ?? null;
+              }}
+              onTouchMove={(event) => {
+                const currentY = event.touches[0]?.clientY;
+                if (
+                  touchStartYRef.current !== null &&
+                  currentY !== undefined &&
+                  currentY > touchStartYRef.current + 2
+                ) {
+                  disengageStickToBottom();
+                }
+              }}
+              onTouchEnd={() => {
+                touchStartYRef.current = null;
+              }}
+              onTouchCancel={() => {
+                touchStartYRef.current = null;
               }}
               onMouseEnter={(event) => event.currentTarget.classList.add('is-scroll-active')}
               onMouseLeave={(event) => event.currentTarget.classList.remove('is-scroll-active')}

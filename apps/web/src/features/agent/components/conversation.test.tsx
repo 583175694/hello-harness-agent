@@ -1799,3 +1799,211 @@ describe('Conversation UX polish', () => {
     });
   });
 });
+
+describe('Conversation stick-to-bottom during streaming', () => {
+  function setupControlledRaf() {
+    let nextId = 1;
+    const queue = new Map<number, FrameRequestCallback>();
+    const rafSpy = vi
+      .spyOn(window, 'requestAnimationFrame')
+      .mockImplementation((callback: FrameRequestCallback) => {
+        const id = nextId++;
+        queue.set(id, callback);
+        return id;
+      });
+    const cancelSpy = vi
+      .spyOn(window, 'cancelAnimationFrame')
+      .mockImplementation((id: number) => {
+        queue.delete(id);
+      });
+    const flushAll = () => {
+      const entries = [...queue.entries()];
+      queue.clear();
+      for (const [, cb] of entries) {
+        cb(performance.now());
+      }
+    };
+    return {
+      flushAll,
+      restore: () => {
+        rafSpy.mockRestore();
+        cancelSpy.mockRestore();
+      },
+    };
+  }
+
+  function makeStreamingState(text: string): ComponentProps<typeof Conversation>['state'] {
+    return {
+      label: 'test',
+      subtitle: '',
+      conversation: [
+        { id: 'u-1', kind: 'user', content: '你好', createdAt: '2026-09-10T00:00:00.000Z' },
+        {
+          id: 'a-1',
+          kind: 'assistant',
+          pending: true,
+          deliveryStatus: 'streaming',
+          blocks: [{ id: 't-1', type: 'text', content: text }],
+        },
+      ],
+    };
+  }
+
+  function setupScrollMetrics(scrollContainer: HTMLElement, initialScrollHeight = 1200) {
+    let scrollHeightValue = initialScrollHeight;
+    Object.defineProperty(scrollContainer, 'scrollHeight', {
+      get: () => scrollHeightValue,
+      configurable: true,
+    });
+    Object.defineProperty(scrollContainer, 'clientHeight', {
+      value: 400,
+      configurable: true,
+    });
+    return {
+      setScrollHeight: (next: number) => {
+        scrollHeightValue = next;
+      },
+    };
+  }
+
+  it('cancels pending rAF auto-scroll on upward wheel/scroll and does not snap back during streaming', () => {
+    const raf = setupControlledRaf();
+    try {
+      const baseProps: ComponentProps<typeof Conversation> = {
+        state: makeStreamingState('第1段'),
+        error: null,
+        onDismissError: () => undefined,
+        onFocusWorkbench: () => undefined,
+        prompt: '',
+        submitting: true,
+        serviceState: 'ready',
+        composerMode: 'new-run',
+        onPromptChange: () => undefined,
+        onSubmit: () => undefined,
+      };
+      const { container, rerender } = render(<Conversation {...baseProps} />);
+      const scrollContainer = container.querySelector('.conversation-scroll') as HTMLElement;
+      const metrics = setupScrollMetrics(scrollContainer, 1200);
+
+      // Initial render schedules auto-scroll to bottom
+      raf.flushAll();
+      expect(scrollContainer.scrollTop).toBe(1200);
+
+      // Case A: streaming update schedules a rAF, user wheels up before rAF fires
+      metrics.setScrollHeight(1300);
+      rerender(<Conversation {...baseProps} state={makeStreamingState('第1段 第2段')} />);
+
+      fireEvent.wheel(scrollContainer, { deltaY: -40 });
+      scrollContainer.scrollTop = 750;
+      fireEvent.scroll(scrollContainer);
+
+      // Pending rAF must be cancelled / ignored and not pull scrollTop back to bottom
+      raf.flushAll();
+      expect(scrollContainer.scrollTop).toBe(750);
+
+      // Case B: subsequent streaming updates must not pull scrollTop back to bottom
+      metrics.setScrollHeight(1500);
+      rerender(<Conversation {...baseProps} state={makeStreamingState('第1段 第2段 第3段')} />);
+      raf.flushAll();
+      expect(scrollContainer.scrollTop).toBe(750);
+
+      // Also verify upward scroll past stickToBottomThresholdPx without wheel event disengages
+      scrollContainer.scrollTop = 1100; // within threshold of 1500 - 400 = 1100
+      fireEvent.scroll(scrollContainer); // scrolled down back into threshold
+      metrics.setScrollHeight(1600);
+      rerender(<Conversation {...baseProps} state={makeStreamingState('第1段 第2段 第3段 第4段')} />);
+      scrollContainer.scrollTop = 900; // 1600 - 900 - 400 = 300 > 32
+      fireEvent.scroll(scrollContainer);
+      raf.flushAll();
+      expect(scrollContainer.scrollTop).toBe(900);
+    } finally {
+      raf.restore();
+    }
+  });
+
+  it('disengages stick-to-bottom on small 1px incremental upward scrolls during streaming', () => {
+    const raf = setupControlledRaf();
+    try {
+      const baseProps: ComponentProps<typeof Conversation> = {
+        state: makeStreamingState('流式输出'),
+        error: null,
+        onDismissError: () => undefined,
+        onFocusWorkbench: () => undefined,
+        prompt: '',
+        submitting: true,
+        serviceState: 'ready',
+        composerMode: 'new-run',
+        onPromptChange: () => undefined,
+        onSubmit: () => undefined,
+      };
+      const { container, rerender } = render(<Conversation {...baseProps} />);
+      const scrollContainer = container.querySelector('.conversation-scroll') as HTMLElement;
+      const metrics = setupScrollMetrics(scrollContainer, 1200);
+
+      raf.flushAll();
+      // Browser clamps scrollTop to maxScrollTop = 1200 - 400 = 800
+      scrollContainer.scrollTop = 800;
+      fireEvent.scroll(scrollContainer);
+
+      // Simulate slow trackpad upward scroll of 1px per event (still within 32px threshold)
+      for (let i = 1; i <= 5; i += 1) {
+        scrollContainer.scrollTop = 800 - i;
+        fireEvent.scroll(scrollContainer);
+      }
+      expect(scrollContainer.scrollTop).toBe(795);
+
+      // Subsequent streaming update must NOT snap back to bottom
+      metrics.setScrollHeight(1400);
+      rerender(<Conversation {...baseProps} state={makeStreamingState('流式输出 继续')} />);
+      raf.flushAll();
+      expect(scrollContainer.scrollTop).toBe(795);
+    } finally {
+      raf.restore();
+    }
+  });
+
+  it('re-engages stick-to-bottom when user scrolls back down within threshold', () => {
+    const raf = setupControlledRaf();
+    try {
+      const baseProps: ComponentProps<typeof Conversation> = {
+        state: makeStreamingState('第一段'),
+        error: null,
+        onDismissError: () => undefined,
+        onFocusWorkbench: () => undefined,
+        prompt: '',
+        submitting: true,
+        serviceState: 'ready',
+        composerMode: 'new-run',
+        onPromptChange: () => undefined,
+        onSubmit: () => undefined,
+      };
+      const { container, rerender } = render(<Conversation {...baseProps} />);
+      const scrollContainer = container.querySelector('.conversation-scroll') as HTMLElement;
+      const metrics = setupScrollMetrics(scrollContainer, 1200);
+
+      raf.flushAll();
+      scrollContainer.scrollTop = 800;
+      fireEvent.scroll(scrollContainer);
+
+      // Scroll up to disengage
+      scrollContainer.scrollTop = 500;
+      fireEvent.scroll(scrollContainer);
+      metrics.setScrollHeight(1300);
+      rerender(<Conversation {...baseProps} state={makeStreamingState('第一段 第二段')} />);
+      raf.flushAll();
+      expect(scrollContainer.scrollTop).toBe(500);
+
+      // Scroll back down into stickToBottomThresholdPx (1300 - 400 = 900; 880 is 20px from bottom)
+      scrollContainer.scrollTop = 880;
+      fireEvent.scroll(scrollContainer);
+
+      // Subsequent streaming update should follow the bottom again
+      metrics.setScrollHeight(1500);
+      rerender(<Conversation {...baseProps} state={makeStreamingState('第一段 第二段 第三段')} />);
+      raf.flushAll();
+      expect(scrollContainer.scrollTop).toBe(1500);
+    } finally {
+      raf.restore();
+    }
+  });
+});

@@ -257,14 +257,14 @@ describe('OpenAICompatibleModelAdapter Responses API', () => {
     await expect(
       adapter.generateText('deepseek-flash', [{ role: 'user', content: '起个标题' }]),
     ).resolves.toBe('标题');
-    expect(responsesCreate).not.toHaveBeenCalled();
-    expect(chatCreate).toHaveBeenCalledWith(
+    expect(responsesCreate).toHaveBeenCalledWith(
       expect.objectContaining({
         model: 'deepseek/deepseek-flash',
-        thinking: { type: 'disabled' },
+        reasoning: { effort: 'none' },
       }),
       undefined,
     );
+    expect(chatCreate).not.toHaveBeenCalled();
 
     await expect(
       adapter.generateText('deepseek-v4-pro', [{ role: 'user', content: '起个标题' }]),
@@ -529,5 +529,218 @@ describe('fileRefMetadataText', () => {
     expect(text).toContain('scope=section');
     expect(text).toContain('lines 1..236');
     expect(text).toContain('search_file');
+  });
+});
+
+describe('OpenAICompatibleModelAdapter native tool_search (Responses API)', () => {
+  it('serializes tool_search as native client tool, parses tool_search_call, and replays tool_search_output', async () => {
+    const adapter = new OpenAICompatibleModelAdapter(
+      new ConfigService({ OPENAI_API_KEY: 'test-key' }),
+    );
+    const create = vi.fn(async () => ({
+      async *[Symbol.asyncIterator]() {
+        yield {
+          type: 'response.output_item.added',
+          output_index: 0,
+          item: {
+            type: 'tool_search_call',
+            id: 'item-1',
+            status: 'in_progress',
+            call_id: 'call_ts_2',
+            arguments: {},
+            execution: 'client',
+          },
+        };
+        yield {
+          type: 'response.output_item.done',
+          output_index: 0,
+          item: {
+            type: 'tool_search_call',
+            id: 'item-1',
+            status: 'completed',
+            call_id: 'call_ts_2',
+            arguments: { query: 'daily quotes' },
+            execution: 'client',
+          },
+        };
+        yield {
+          type: 'response.completed',
+          response: { usage: { input_tokens: 100, output_tokens: 10 } },
+        };
+      },
+    }));
+    (adapter as unknown as { client: unknown }).client = {
+      responses: { create },
+    };
+
+    const events = [];
+    for await (const event of adapter.streamRound({
+      model: 'deepseek-flash',
+      messages: [
+        { role: 'system', content: 'sys' },
+        { role: 'user', content: '查行情' },
+        {
+          role: 'assistant',
+          content: null,
+          toolCalls: [
+            {
+              id: 'call_ts_1',
+              name: 'tool_search',
+              arguments: '{"query":"weather"}',
+              blockSequence: 0,
+              providerIndex: 0,
+            },
+          ],
+        },
+        {
+          role: 'tool',
+          toolCallId: 'call_ts_1',
+          content: JSON.stringify({
+            ok: true,
+            output: {
+              tools: [
+                {
+                  name: 'mcp__tushare__daily',
+                  description: '日线行情',
+                  parameters: { type: 'object', properties: { code: { type: 'string' } } },
+                },
+              ],
+            },
+          }),
+        },
+      ],
+      tools: [
+        {
+          name: 'tool_search',
+          description: 'Search deferred tools',
+          parameters: { type: 'object', properties: { query: { type: 'string' } } },
+        },
+      ],
+      reasoningEffort: 'high',
+    })) {
+      events.push(event);
+    }
+
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tools: [
+          expect.objectContaining({
+            type: 'tool_search',
+            execution: 'client',
+            description: 'Search deferred tools',
+          }),
+        ],
+        input: expect.arrayContaining([
+          expect.objectContaining({
+            type: 'tool_search_call',
+            call_id: 'call_ts_1',
+            execution: 'client',
+            arguments: { query: 'weather' },
+          }),
+          expect.objectContaining({
+            type: 'tool_search_output',
+            call_id: 'call_ts_1',
+            status: 'completed',
+            tools: [
+              expect.objectContaining({
+                type: 'function',
+                name: 'mcp__tushare__daily',
+                description: '日线行情',
+              }),
+            ],
+          }),
+        ]),
+      }),
+      undefined,
+    );
+    expect(events).toContainEqual({
+      type: 'tool_calls.completed',
+      calls: [
+        expect.objectContaining({
+          id: 'call_ts_2',
+          name: 'tool_search',
+          arguments: '{"query":"daily quotes"}',
+        }),
+      ],
+    });
+  });
+
+  it('deduplicates repeated tool names across top-level tools and multiple tool_search_output items', async () => {
+    const adapter = new OpenAICompatibleModelAdapter(
+      new ConfigService({ OPENAI_API_KEY: 'test-key' }),
+    );
+    const create = vi.fn(async () => ({
+      async *[Symbol.asyncIterator]() {
+        yield {
+          type: 'response.completed',
+          response: { usage: { input_tokens: 100, output_tokens: 10 } },
+        };
+      },
+    }));
+    (adapter as unknown as { client: unknown }).client = {
+      responses: { create },
+    };
+
+    for await (const event of adapter.streamRound({
+      model: 'deepseek-flash',
+      messages: [
+        { role: 'system', content: 'sys' },
+        { role: 'user', content: '查行情' },
+        {
+          role: 'assistant',
+          content: null,
+          toolCalls: [
+            { id: 'ts_1', name: 'tool_search', arguments: '{"query":"a"}', blockSequence: 0, providerIndex: 0 },
+          ],
+        },
+        {
+          role: 'tool',
+          toolCallId: 'ts_1',
+          content: JSON.stringify({
+            ok: true,
+            output: {
+              tools: [
+                { name: 'direct_tool', description: 'dup top', parameters: { type: 'object' } },
+                { name: 'mcp__a', description: 'tool a', parameters: { type: 'object' } },
+              ],
+            },
+          }),
+        },
+        {
+          role: 'assistant',
+          content: null,
+          toolCalls: [
+            { id: 'ts_2', name: 'tool_search', arguments: '{"query":"b"}', blockSequence: 0, providerIndex: 0 },
+          ],
+        },
+        {
+          role: 'tool',
+          toolCallId: 'ts_2',
+          content: JSON.stringify({
+            ok: true,
+            output: {
+              tools: [
+                { name: 'mcp__a', description: 'tool a dup', parameters: { type: 'object' } },
+                { name: 'mcp__b', description: 'tool b', parameters: { type: 'object' } },
+              ],
+            },
+          }),
+        },
+      ],
+      tools: [
+        { name: 'direct_tool', description: 'Direct', parameters: { type: 'object' } },
+        { name: 'tool_search', description: 'Search', parameters: { type: 'object' } },
+      ],
+      reasoningEffort: 'high',
+    })) {
+      void event;
+    }
+
+    const request = (create.mock.calls as unknown as Array<[Record<string, unknown>]>)[0]?.[0];
+    const input = (request?.input ?? []) as Array<Record<string, unknown>>;
+    const outputs = input.filter((item) => item.type === 'tool_search_output');
+    expect(outputs).toHaveLength(2);
+    expect((outputs[0]?.tools as Array<{ name: string }>).map((t) => t.name)).toEqual(['mcp__a']);
+    expect((outputs[1]?.tools as Array<{ name: string }>).map((t) => t.name)).toEqual(['mcp__b']);
   });
 });

@@ -64,4 +64,18 @@ describe('model-transcript-integrity', () => {
       ]),
     ).not.toThrow();
   });
+
+  it('validates tool_search_call and tool_search_output pairing in Responses input', () => {
+    expect(() =>
+      assertResponsesInputToolChain([
+        { type: 'tool_search_call', call_id: 'ts-1', execution: 'client', arguments: { query: 'a' } },
+        { type: 'tool_search_output', call_id: 'ts-1', status: 'completed', tools: [] },
+      ]),
+    ).not.toThrow();
+    expect(() =>
+      assertResponsesInputToolChain([
+        { type: 'tool_search_output', call_id: 'ts-orphan', status: 'completed', tools: [] },
+      ]),
+    ).toThrow(ModelTranscriptIntegrityError);
+  });
 });

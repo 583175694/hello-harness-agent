@@ -10,6 +10,7 @@ import type {
 import type { ResponseStreamEvent } from 'openai/resources/responses/responses';
 import {
   AGENT_PROTOCOL_LIMITS,
+  AGENT_TOOL_NAMES,
   type ReasoningCapability,
   type ReasoningEffort,
 } from '@harness/agent-protocol';
@@ -48,6 +49,64 @@ function toProviderToolName(name: string): string {
 
 function fromProviderToolName(name: string): string {
   return name === 'skills__list' ? 'skills.list' : name === 'skills__read' ? 'skills.read' : name;
+}
+
+// Responses API 的 tool_search_call.arguments 通常为 JSON 对象；统一转为字符串进入 ModelToolCall 管线。
+function toolSearchCallArguments(isDone: boolean, raw: unknown, previous?: string): string {
+  if (typeof raw === 'string') return raw || previous || '{}';
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    const serialized = JSON.stringify(raw);
+    if (isDone || serialized !== '{}') return serialized;
+  }
+  return previous || '{}';
+}
+
+function parseJsonObjectOrEmpty(text: string): Record<string, unknown> {
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+  } catch {
+    // 忽略非 JSON 字符串，回退空对象以保证协议字段类型正确。
+  }
+  return {};
+}
+
+// 从 tool_search 工具执行结果 JSON 中提取带完整 Schema 的工具列表，构造 Responses API tool_search_output.tools。
+function extractToolSearchOutputTools(content: string): Record<string, unknown>[] {
+  try {
+    const parsed: unknown = JSON.parse(content);
+    if (!parsed || typeof parsed !== 'object') return [];
+    const record = parsed as { ok?: unknown; output?: { tools?: unknown } };
+    const tools = record.output?.tools;
+    if (!Array.isArray(tools)) return [];
+    return tools.flatMap((item) => {
+      if (!item || typeof item !== 'object') return [];
+      const tool = item as {
+        name?: unknown;
+        description?: unknown;
+        parameters?: unknown;
+      };
+      if (
+        typeof tool.name !== 'string' ||
+        !tool.parameters ||
+        typeof tool.parameters !== 'object'
+      ) {
+        return [];
+      }
+      return [
+        {
+          type: 'function',
+          name: toProviderToolName(tool.name),
+          description: typeof tool.description === 'string' ? tool.description : '',
+          parameters: tool.parameters,
+        },
+      ];
+    });
+  } catch {
+    return [];
+  }
 }
 const CLARIFICATION_CONTROL_TOOL: ChatCompletionTool = {
   type: 'function',
@@ -336,9 +395,17 @@ export class OpenAICompatibleModelAdapter extends ModelAdapter {
     input: ModelRoundInput,
     configured: NonNullable<ReturnType<typeof getConfiguredModel>>,
   ): AsyncIterable<ModelRoundEvent> {
-    const tools = this.collectResponseTools(input);
+    const nativeToolSearch = Boolean(configured.supportsNativeToolSearch);
+    const tools = this.collectResponseTools(input, { nativeToolSearch });
+    const topLevelToolNames = new Set(
+      (tools ?? [])
+        .map((tool) => tool.name)
+        .filter((name): name is string => typeof name === 'string'),
+    );
     const responseInput = await this.toResponseInput(input.messages, input.model, {
       replayReasoningWithTools: Boolean(tools?.length),
+      nativeToolSearch,
+      topLevelToolNames,
     });
     if (tools?.length) {
       try {
@@ -430,6 +497,21 @@ export class OpenAICompatibleModelAdapter extends ModelAdapter {
             id: String(item.call_id ?? item.id ?? current?.id ?? ''),
             name: fromProviderToolName(String(item.name ?? current?.name ?? '')),
             arguments: functionCallArguments(
+              value.type === 'response.output_item.done',
+              item.arguments,
+              current?.arguments,
+            ),
+            blockSequence: index,
+            providerIndex: index,
+          });
+        }
+        if (item.type === 'tool_search_call') {
+          const index = Number(value.output_index ?? calls.size);
+          const current = calls.get(index);
+          calls.set(index, {
+            id: String(item.call_id ?? item.id ?? current?.id ?? ''),
+            name: AGENT_TOOL_NAMES.toolSearch,
+            arguments: toolSearchCallArguments(
               value.type === 'response.output_item.done',
               item.arguments,
               current?.arguments,
@@ -614,12 +696,35 @@ export class OpenAICompatibleModelAdapter extends ModelAdapter {
   private async toResponseInput(
     messages: ModelMessage[],
     model: string,
-    options?: { replayReasoningWithTools?: boolean },
+    options?: {
+      replayReasoningWithTools?: boolean;
+      nativeToolSearch?: boolean;
+      topLevelToolNames?: ReadonlySet<string>;
+    },
   ): Promise<Record<string, unknown>[]> {
     const replayReasoningWithTools = options?.replayReasoningWithTools ?? false;
+    const nativeToolSearch = options?.nativeToolSearch ?? false;
+    const toolSearchCallIds = new Set<string>();
+    const loadedToolNames = new Set<string>(options?.topLevelToolNames ?? []);
     const items: Record<string, unknown>[] = [];
     for (const message of messages) {
       if (message.role === 'tool') {
+        if (nativeToolSearch && toolSearchCallIds.has(message.toolCallId)) {
+          // 跨轮及顶层 tools[] 去重，防止重复工具名触发上游 400 (tool names must be unique)。
+          const uniqueTools = extractToolSearchOutputTools(message.content).filter((tool) => {
+            const name = typeof tool.name === 'string' ? tool.name : '';
+            if (!name || loadedToolNames.has(name)) return false;
+            loadedToolNames.add(name);
+            return true;
+          });
+          items.push({
+            type: 'tool_search_output',
+            call_id: message.toolCallId,
+            status: 'completed',
+            tools: uniqueTools,
+          });
+          continue;
+        }
         items.push({
           type: 'function_call_output',
           call_id: message.toolCallId,
@@ -642,13 +747,24 @@ export class OpenAICompatibleModelAdapter extends ModelAdapter {
           if (message.phase) assistantMessage.phase = message.phase;
           items.push(assistantMessage);
         }
-        for (const call of message.toolCalls ?? [])
+        for (const call of message.toolCalls ?? []) {
+          if (nativeToolSearch && call.name === AGENT_TOOL_NAMES.toolSearch) {
+            toolSearchCallIds.add(call.id);
+            items.push({
+              type: 'tool_search_call',
+              call_id: call.id,
+              execution: 'client',
+              arguments: parseJsonObjectOrEmpty(call.arguments),
+            });
+            continue;
+          }
           items.push({
             type: 'function_call',
             call_id: call.id,
             name: toProviderToolName(call.name),
             arguments: call.arguments,
           });
+        }
         continue;
       }
       if (typeof message.content === 'string') {
@@ -688,20 +804,37 @@ export class OpenAICompatibleModelAdapter extends ModelAdapter {
     return tools;
   }
 
-  private collectResponseTools(input: ModelRoundInput): Record<string, unknown>[] | undefined {
+  private collectResponseTools(
+    input: ModelRoundInput,
+    options?: { nativeToolSearch?: boolean },
+  ): Record<string, unknown>[] | undefined {
     if (!input.tools && !input.allowClarification) return undefined;
-    const tools = [...(this.toResponseTools(input.tools) ?? [])];
+    const tools = [...(this.toResponseTools(input.tools, options) ?? [])];
     if (input.allowClarification) tools.push(this.toResponseClarificationTool());
     return tools;
   }
 
-  private toResponseTools(tools: ModelRoundInput['tools']): Record<string, unknown>[] | undefined {
-    return tools?.map((tool) => ({
-      type: 'function',
-      name: toProviderToolName(tool.name),
-      description: tool.description,
-      parameters: tool.parameters,
-    }));
+  private toResponseTools(
+    tools: ModelRoundInput['tools'],
+    options?: { nativeToolSearch?: boolean },
+  ): Record<string, unknown>[] | undefined {
+    const nativeToolSearch = options?.nativeToolSearch ?? false;
+    return tools?.map((tool) => {
+      if (nativeToolSearch && tool.name === AGENT_TOOL_NAMES.toolSearch) {
+        return {
+          type: 'tool_search',
+          execution: 'client',
+          description: tool.description,
+          parameters: tool.parameters,
+        };
+      }
+      return {
+        type: 'function',
+        name: toProviderToolName(tool.name),
+        description: tool.description,
+        parameters: tool.parameters,
+      };
+    });
   }
 
   private toResponseClarificationTool(): Record<string, unknown> {

@@ -48,22 +48,22 @@ export function assertCanonicalToolTranscript(messages: ModelMessage[]): void {
   }
 }
 
-/** 校验 Responses API input：每个 function_call_output 之前必须已有同 call_id 的 function_call。 */
+/** 校验 Responses API input：每个 function_call_output / tool_search_output 之前必须已有同 call_id 的调用。 */
 export function assertResponsesInputToolChain(items: Record<string, unknown>[]): void {
   const seenCallIds = new Set<string>();
   for (let index = 0; index < items.length; index += 1) {
     const item = items[index]!;
     const type = String(item.type ?? '');
-    if (type === 'function_call') {
+    if (type === 'function_call' || type === 'tool_search_call') {
       const callId = String(item.call_id ?? '');
       if (callId) seenCallIds.add(callId);
       continue;
     }
-    if (type === 'function_call_output') {
+    if (type === 'function_call_output' || type === 'tool_search_output') {
       const callId = String(item.call_id ?? '');
       if (!callId || !seenCallIds.has(callId)) {
         throw new ModelTranscriptIntegrityError(
-          `function_call_output without preceding function_call (call_id=${callId || 'empty'})`,
+          `${type} without preceding call (call_id=${callId || 'empty'})`,
           { callId: callId || undefined, itemIndex: index },
         );
       }
@@ -99,7 +99,12 @@ export function summarizeResponsesInputForLog(items: Record<string, unknown>[]):
   return items
     .map((item, index) => {
       const type = String(item.type ?? 'unknown');
-      if (type === 'function_call' || type === 'function_call_output') {
+      if (
+        type === 'function_call' ||
+        type === 'function_call_output' ||
+        type === 'tool_search_call' ||
+        type === 'tool_search_output'
+      ) {
         return `${index}:${type}:${String(item.call_id ?? '')}`;
       }
       if (type === 'reasoning') return `${index}:reasoning`;

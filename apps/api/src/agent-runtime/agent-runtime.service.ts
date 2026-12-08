@@ -59,6 +59,7 @@ import {
 } from './tool-turn-budget';
 import { recoverTruncatedModelRound } from './output-limit-recovery';
 import { ContextEngineeringService } from '../context-engineering/context-engineering.service';
+import { getConfiguredModel } from '../model/model-catalog';
 import type {
   CompactionState,
   MemoryContextInput,
@@ -72,7 +73,10 @@ import { MemoryConfigService } from '../memory/memory.config';
 import { composeMemoryRetrievalQuery, toContextMemorySourceRefs } from '../memory/memory.utils';
 import type { MemoryInjectionTrace } from '../memory/memory.types';
 import { ToolExposureService } from '../tools/tool-exposure/tool-exposure.service';
-import { DEFERRED_TOOL_SEARCH_SYSTEM_HINT } from '../tools/tool-exposure/tool-exposure.constants';
+import {
+  DEFERRED_TOOL_SEARCH_SYSTEM_HINT,
+  MCP_ACTIVATED_CAP,
+} from '../tools/tool-exposure/tool-exposure.constants';
 import { ActivatedToolPool } from '../tools/tool-exposure/activated-tool-pool';
 import { ToolExposureAudit } from '../tools/tool-exposure/tool-exposure-audit';
 import type { ToolSearchOutput } from '../tools/tool-exposure/tool-search.tool';
@@ -170,7 +174,16 @@ export class AgentRuntimeService {
 
   // 执行受通用调用上限约束的模型-工具循环，并输出供应商无关的 Runtime 事件。
   async *run(input: AgentRuntimeInput): AsyncGenerator<AgentRuntimeEvent> {
-    const activatedToolPool = new ActivatedToolPool();
+    const configuredModel = getConfiguredModel(input.model);
+    const omitActivatedFromDefinitions = Boolean(
+      configuredModel?.api === 'responses' && configuredModel.supportsNativeToolSearch,
+    );
+    const activatedToolPool = new ActivatedToolPool(
+      omitActivatedFromDefinitions ? Number.MAX_SAFE_INTEGER : MCP_ACTIVATED_CAP,
+    );
+    if (omitActivatedFromDefinitions) {
+      activatedToolPool.activate(this.extractHistoricalToolSearchLoadedNames(input.messages), 0);
+    }
     const deferredSearchIndex = this.toolExposure.createIndex(input.mcpSnapshot);
     const deferredCount = this.toolExposure.deferredCount(input.mcpSnapshot);
     // 观测直通名额利用率与 tool_search 命中率，不改路由。
@@ -181,6 +194,7 @@ export class AgentRuntimeService {
       mcpSnapshot: input.mcpSnapshot,
       toolPhase: 'investigation',
       activatedTools: activatedToolPool.asSet(),
+      omitActivatedFromDefinitions,
       deferredSearchIndex,
     };
     // Run 级耗时归因：模型/工具/记忆三段相加即为主干，剩余时间属于编译、落库等其它工作。
@@ -257,7 +271,8 @@ export class AgentRuntimeService {
 
     // 每次外层循环对应一次独立模型请求，也就是一个稳定的 Model Round。
     // 每一轮要么得到最终文本，要么执行工具并把结果追加到下一轮上下文。
-    runtimeLoop: while (modelRounds < DEFAULT_RUNTIME_POLICY.maxModelRounds) {
+    try {
+      runtimeLoop: while (modelRounds < DEFAULT_RUNTIME_POLICY.maxModelRounds) {
       this.assertRunActive(input.signal, runDeadlineSignal);
       modelRounds += 1;
       // 安全上限的最后一轮强制收尾：撤掉工具，只允许输出最终回答。
@@ -310,6 +325,7 @@ export class AgentRuntimeService {
         mcpSnapshot: input.mcpSnapshot,
         toolPhase,
         activatedTools: activatedToolPool.asSet(),
+        omitActivatedFromDefinitions,
         deferredSearchIndex,
       };
       if (!deferredHintAdded && deferredCount > 0 && toolPhase === 'investigation') {
@@ -960,6 +976,7 @@ export class AgentRuntimeService {
           mcpSnapshot: input.mcpSnapshot,
           toolPhase,
           activatedTools: activatedToolPool.asSet(),
+          omitActivatedFromDefinitions,
           deferredSearchIndex,
         };
         const budgetDecision = evaluateToolDispatchBudget({
@@ -1080,6 +1097,7 @@ export class AgentRuntimeService {
           mcpSnapshot: input.mcpSnapshot,
           toolPhase,
           activatedTools: activatedToolPool.asSet(),
+          omitActivatedFromDefinitions,
           deferredSearchIndex,
         };
       };
@@ -1473,12 +1491,15 @@ export class AgentRuntimeService {
         AgentRuntimeService.name,
       );
     }
-    yield {
-      type: 'run.completed',
-      content: finalContent,
-      toolCallCount,
-      ...(compactionState ? { compactionState } : {}),
-    };
+      yield {
+        type: 'run.completed',
+        content: finalContent,
+        toolCallCount,
+        ...(compactionState ? { compactionState } : {}),
+      };
+    } finally {
+      this.context?.clearPreCompaction?.(input.sessionId);
+    }
   }
 
   private extractSkillNames(messages: ModelMessage[]): string[] {
@@ -2130,5 +2151,39 @@ export class AgentRuntimeService {
       }
     }
     return { last: texts[0], prev: texts[1] };
+  }
+
+  // 从历史 transcript 的 tool_search 结果中恢复已加载过的 MCP 工具名，供跨 Run 调用授权使用。
+  private extractHistoricalToolSearchLoadedNames(messages: ModelMessage[]): string[] {
+    const searchCallIds = new Set<string>();
+    const names: string[] = [];
+    for (const message of messages) {
+      if (message.role === 'assistant' && message.toolCalls?.length) {
+        for (const call of message.toolCalls) {
+          if (call.name === AGENT_TOOL_NAMES.toolSearch) searchCallIds.add(call.id);
+        }
+        continue;
+      }
+      if (message.role === 'tool' && searchCallIds.has(message.toolCallId)) {
+        try {
+          const parsed = JSON.parse(message.content) as {
+            output?: { activatedCandidates?: unknown; tools?: Array<{ name?: unknown }> };
+          };
+          if (Array.isArray(parsed.output?.activatedCandidates)) {
+            for (const candidate of parsed.output.activatedCandidates) {
+              if (typeof candidate === 'string') names.push(candidate);
+            }
+          }
+          if (Array.isArray(parsed.output?.tools)) {
+            for (const item of parsed.output.tools) {
+              if (typeof item?.name === 'string') names.push(item.name);
+            }
+          }
+        } catch {
+          // 忽略非 JSON 历史结果。
+        }
+      }
+    }
+    return names;
   }
 }

@@ -15,7 +15,8 @@ describe('model catalog', () => {
     );
     expect(JSON.stringify(MODEL_CATALOG)).not.toMatch(/api.?key|secret/i);
     expect(getConfiguredModel('deepseek-flash')).toMatchObject({
-      api: 'chat_completions',
+      api: 'responses',
+      supportsNativeToolSearch: true,
       upstreamModel: 'deepseek/deepseek-flash',
       supportsVision: true,
     });

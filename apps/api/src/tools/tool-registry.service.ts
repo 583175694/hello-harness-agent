@@ -75,7 +75,10 @@ export class ToolRegistryService {
       .filter((tool) => tool.name !== AGENT_TOOL_NAMES.toolSearch)
       .map((tool) => tool.definition());
     const mcpDefs = ctx?.userId
-      ? this.toolExposure.buildMcpDefinitions(ctx.mcpSnapshot, ctx.activatedTools)
+      ? this.toolExposure.buildMcpDefinitions(
+          ctx.mcpSnapshot,
+          ctx.omitActivatedFromDefinitions ? undefined : ctx.activatedTools,
+        )
       : [];
     const definitions = [...staticDefs, ...mcpDefs];
     return definitions.length ? definitions : undefined;

@@ -436,7 +436,7 @@ describe('ContextEngineeringService', () => {
           role: 'tool',
           toolCallId: 'oldest',
           content:
-            '[Tool Result truncated: originalTokens=9000, retainedTokens=800, strategy=head-tail, fileId=aaaaaaaa-bbbb-4ccc-8ddd-111111111111, fileName=web_search_oldest.txt, lineCount=40]\n最旧预览正文不要进入下一轮',
+            `[Tool Result truncated: originalTokens=9000, retainedTokens=800, strategy=head-tail, fileId=aaaaaaaa-bbbb-4ccc-8ddd-111111111111, fileName=web_search_oldest.txt, lineCount=40]\n最旧预览正文不要进入下一轮${variedChinese(10_000)}`,
         },
         {
           role: 'assistant',
@@ -548,7 +548,7 @@ describe('ContextEngineeringService', () => {
             },
           ],
         },
-        { role: 'tool', toolCallId: 'web-oldest', content: '联网历史结果'.repeat(200) },
+        { role: 'tool', toolCallId: 'web-oldest', content: variedChinese(10_000) },
         {
           role: 'assistant',
           content: null,
@@ -667,7 +667,7 @@ describe('ContextEngineeringService', () => {
       service as unknown as { estimate: () => Promise<number> },
       'estimate',
     ).mockResolvedValue(130_000);
-    const oldContent = '历史搜索结果。'.repeat(200);
+    const oldContent = variedChinese(10_000);
     const live = [
       { role: 'system' as const, content: 'system' },
       { role: 'user' as const, content: '请分析' },
@@ -1225,5 +1225,320 @@ describe('ContextEngineeringService', () => {
     expect(withReasoning.estimatedInputTokens).toBeGreaterThan(
       withoutReasoning.estimatedInputTokens + 500,
     );
+  });
+
+  it('preserves skills and memories ahead of compaction summary without unit-offset drift', async () => {
+    const { service } = createService({
+      state: {
+        summary: '<goal>保留目标</goal>',
+        coveredMessageCount: 3,
+        coveredUnitCount: 3,
+        coveredThroughItemId: null,
+        version: 1,
+        tokenCount: 20,
+      },
+    });
+    const compiled = await service.compileRound({
+      sessionId: 'session-p0-1',
+      model: 'deepseek-flash',
+      messages: [
+        { role: 'system', content: 'base-system' },
+        { role: 'user', content: 'unit-0' },
+        { role: 'assistant', content: 'unit-1' },
+        { role: 'user', content: 'unit-2' },
+        { role: 'user', content: 'unit-3-recent' },
+      ],
+      skills: [{ skillId: 'catalog:demo', version: '1.0.0', content: '<skill name="demo" />' }],
+      memories: [
+        {
+          memoryId: 'mem-1',
+          content: '偏好中文输出',
+          sourceRefs: [{ type: 'session', id: 'session-p0-1' }],
+        },
+      ],
+    });
+
+    const systemContents = compiled.messages
+      .filter((message) => message.role === 'system')
+      .map((message) => message.content);
+    expect(systemContents.some((text) => text.includes('<skill_catalog>'))).toBe(true);
+    expect(systemContents.some((text) => text.includes('<user_memory>'))).toBe(true);
+    expect(systemContents.some((text) => text.includes('<compaction_summary>'))).toBe(true);
+    const skillIndex = systemContents.findIndex((text) => text.includes('<skill_catalog>'));
+    const memoryIndex = systemContents.findIndex((text) => text.includes('<user_memory>'));
+    const summaryIndex = systemContents.findIndex((text) => text.includes('<compaction_summary>'));
+    expect(skillIndex).toBeLessThan(memoryIndex);
+    expect(memoryIndex).toBeLessThan(summaryIndex);
+    const nonSystem = compiled.messages.filter((message) => message.role !== 'system');
+    expect(nonSystem).toEqual([{ role: 'user', content: 'unit-3-recent' }]);
+  });
+
+  it('allows compacting sessions with initial metadata-only file_ref and emits <session_files>', async () => {
+    const { service, model } = createService();
+    const compiled = await service.compileRound({
+      sessionId: 'session-p0-2',
+      model: 'deepseek-flash',
+      messages: [
+        { role: 'system', content: 'system' },
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: '请分析这份财报' },
+            {
+              type: 'file_ref',
+              fileId: 'file-meta-1',
+              fileName: 'report.pdf',
+              mediaType: 'application/pdf',
+              size: 1024,
+              pageCount: 12,
+            },
+          ],
+        },
+        { role: 'user', content: variedChinese(100_000) },
+        ...Array.from({ length: 6 }, (_, index) => ({
+          role: 'user' as const,
+          content: `最近消息 ${index}`,
+        })),
+      ],
+    });
+
+    expect(compiled.compactionTriggered).toBe(true);
+    expect(model.generateText).toHaveBeenCalled();
+    const sessionFilesMsg = compiled.messages.find(
+      (message) => message.role === 'system' && message.content.includes('<session_files>'),
+    );
+    expect(sessionFilesMsg).toBeDefined();
+    expect(sessionFilesMsg?.role === 'system' ? sessionFilesMsg.content : '').toContain(
+      'fileId=file-meta-1',
+    );
+  }, 15_000);
+
+  it('skips collapsing old Tool Results at 130k when reclaimable yield is below batch/token gate', async () => {
+    const { service, files } = createService();
+    vi.spyOn(
+      service as unknown as { estimate: () => Promise<number> },
+      'estimate',
+    ).mockResolvedValue(130_000);
+    const smallPayload = '这是一段略超256token但远低于8000token门槛的工具结果。'.repeat(25);
+    const compiled = await service.compileRound({
+      sessionId: 'session-p1-1',
+      model: 'deepseek-flash',
+      messages: [
+        { role: 'system', content: 'system' },
+        { role: 'user', content: '请分析' },
+        {
+          role: 'assistant',
+          content: null,
+          toolCalls: [
+            { id: 'c1', name: 'web_search', arguments: '{}', blockSequence: 0, providerIndex: 0 },
+          ],
+        },
+        { role: 'tool', toolCallId: 'c1', content: smallPayload },
+        {
+          role: 'assistant',
+          content: null,
+          toolCalls: [
+            { id: 'c2', name: 'web_search', arguments: '{}', blockSequence: 0, providerIndex: 0 },
+          ],
+        },
+        { role: 'tool', toolCallId: 'c2', content: 'r2' },
+        {
+          role: 'assistant',
+          content: null,
+          toolCalls: [
+            { id: 'c3', name: 'web_search', arguments: '{}', blockSequence: 0, providerIndex: 0 },
+          ],
+        },
+        { role: 'tool', toolCallId: 'c3', content: 'r3' },
+        {
+          role: 'assistant',
+          content: null,
+          toolCalls: [
+            { id: 'c4', name: 'web_search', arguments: '{}', blockSequence: 0, providerIndex: 0 },
+          ],
+        },
+        { role: 'tool', toolCallId: 'c4', content: 'r4' },
+      ],
+    });
+
+    expect(files.createToolResultFile).not.toHaveBeenCalled();
+    expect(
+      compiled.messages.find((message) => message.role === 'tool' && message.toolCallId === 'c1'),
+    ).toEqual(expect.objectContaining({ content: smallPayload }));
+  });
+
+  it('uses structured XML section template in compaction prompt', async () => {
+    const { service, model } = createService();
+    await service.compileRound({
+      sessionId: 'session-p1-2',
+      model: 'deepseek-flash',
+      messages: [
+        { role: 'system', content: 'system' },
+        { role: 'user', content: variedChinese(100_000) },
+        ...Array.from({ length: 6 }, (_, index) => ({
+          role: 'user' as const,
+          content: `最近消息 ${index}`,
+        })),
+      ],
+    });
+
+    const firstCallMessages = model.generateText.mock.calls[0]?.[1] as ModelMessage[] | undefined;
+    const systemPrompt = firstCallMessages?.[0]?.role === 'system' ? firstCallMessages[0].content : '';
+    expect(systemPrompt).toContain('<goal>');
+    expect(systemPrompt).toContain('<constraints>');
+    expect(systemPrompt).toContain('<artifacts>');
+  }, 15_000);
+
+  it('starts background pre-compaction at 85% threshold and reuses it above compaction trigger', async () => {
+    const { service, model } = createService({ summary: '<goal>预压缩摘要</goal>' });
+    const estimateSpy = vi.spyOn(
+      service as unknown as { estimate: (msgs: ModelMessage[]) => Promise<number> },
+      'estimate',
+    );
+    // 按消息状态决定估算值，避免后台预压缩与前台轮次互相消费 mockResolvedValueOnce 队列：
+    // 含摘要 -> 40K；第 2 轮（多 1 条 user 消息，总长 >= 9）-> 165K；第 1 轮 -> 140K。
+    estimateSpy.mockImplementation(async (msgs: ModelMessage[]) => {
+      const hasSummary = msgs.some(
+        (message) =>
+          message.role === 'system' &&
+          typeof message.content === 'string' &&
+          message.content.includes('<compaction_summary>'),
+      );
+      if (hasSummary) return 40_000;
+      return msgs.length >= 9 ? 165_000 : 140_000;
+    });
+    const messages: ModelMessage[] = [
+      { role: 'system', content: 'system' },
+      { role: 'user', content: variedChinese(5_000) },
+      ...Array.from({ length: 6 }, (_, index) => ({
+        role: 'user' as const,
+        content: `最近消息 ${index}`,
+      })),
+    ];
+
+    const first = await service.compileRound({
+      sessionId: 'session-p1-3',
+      model: 'deepseek-flash',
+      messages,
+    });
+    expect(first.compactionTriggered).toBe(false);
+
+    // 第 2 轮：跨过 160K 触发线，复用预压缩结果，不应重复调用 generateText。
+    const second = await service.compileRound({
+      sessionId: 'session-p1-3',
+      model: 'deepseek-flash',
+      messages: [...messages, { role: 'user', content: '继续分析' }],
+    });
+
+    expect(second.compactionTriggered).toBe(true);
+    expect(second.compactionState?.summary).toBe('<goal>预压缩摘要</goal>');
+    expect(model.generateText).toHaveBeenCalledTimes(1);
+
+    // clearPreCompaction 可安全清理不存在或进行中的会话任务
+    service.clearPreCompaction('session-p1-3');
+  });
+
+  it('spills multiple eligible Tool Results concurrently while preserving message order', async () => {
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const createToolResultFile = vi.fn().mockImplementation(async (input: { toolCallId: string }) => {
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      inFlight -= 1;
+      const suffix = input.toolCallId.replace(/[^a-f0-9]/gi, 'a').padEnd(12, 'a').slice(0, 12);
+      return {
+        fileId: `bbbbbbbb-cccc-4ddd-8eee-${suffix}`,
+        fileName: `${input.toolCallId}.txt`,
+        lineCount: 10,
+        characterCount: 100,
+        size: 100,
+      };
+    });
+    const { service } = createService({ files: { createToolResultFile } });
+    vi.spyOn(
+      service as unknown as { estimate: () => Promise<number> },
+      'estimate',
+    ).mockResolvedValue(130_000);
+
+    const payload = variedChinese(4_000);
+    const messages: ModelMessage[] = [
+      { role: 'system', content: 'system' },
+      { role: 'user', content: '请分析' },
+      ...Array.from({ length: 6 }, (_, index) => [
+        {
+          role: 'assistant' as const,
+          content: null,
+          toolCalls: [
+            {
+              id: `c${index}`,
+              name: 'web_search',
+              arguments: '{}',
+              blockSequence: 0,
+              providerIndex: 0,
+            },
+          ],
+        },
+        { role: 'tool' as const, toolCallId: `c${index}`, content: `${payload}-${index}` },
+      ]).flat(),
+    ];
+
+    const compiled = await service.compileRound({
+      sessionId: 'session-concurrent',
+      model: 'deepseek-flash',
+      messages,
+    });
+
+    expect(createToolResultFile).toHaveBeenCalledTimes(3);
+    expect(maxInFlight).toBeGreaterThan(1);
+    const toolIds = compiled.messages
+      .filter((message): message is Extract<ModelMessage, { role: 'tool' }> => message.role === 'tool')
+      .map((message) => message.toolCallId);
+    expect(toolIds).toEqual(['c0', 'c1', 'c2', 'c3', 'c4', 'c5']);
+  });
+
+  it('keeps tool_search results inline during 128k historical collapse', async () => {
+    const { service, files } = createService();
+    vi.spyOn(
+      service as unknown as { estimate: () => Promise<number> },
+      'estimate',
+    ).mockResolvedValue(130_000);
+    const searchPayload = JSON.stringify({
+      ok: true,
+      output: {
+        tools: [{ name: 'mcp__demo__run', description: 'demo'.repeat(400), parameters: { type: 'object' } }],
+      },
+    });
+    const compiled = await service.compileRound({
+      sessionId: 'session-tool-search-inline',
+      model: 'deepseek-flash',
+      messages: [
+        { role: 'system', content: 'system' },
+        { role: 'user', content: '请分析' },
+        {
+          role: 'assistant',
+          content: null,
+          toolCalls: [
+            { id: 'ts-old', name: 'tool_search', arguments: '{"query":"demo"}', blockSequence: 0, providerIndex: 0 },
+          ],
+        },
+        { role: 'tool', toolCallId: 'ts-old', content: searchPayload },
+        ...Array.from({ length: 3 }, (_, index) => [
+          {
+            role: 'assistant' as const,
+            content: null,
+            toolCalls: [
+              { id: `w${index}`, name: 'web_search', arguments: '{}', blockSequence: 0, providerIndex: 0 },
+            ],
+          },
+          { role: 'tool' as const, toolCallId: `w${index}`, content: `r${index}` },
+        ]).flat(),
+      ],
+    });
+
+    expect(files.createToolResultFile).not.toHaveBeenCalled();
+    expect(
+      compiled.messages.find((message) => message.role === 'tool' && message.toolCallId === 'ts-old'),
+    ).toEqual(expect.objectContaining({ content: searchPayload }));
   });
 });

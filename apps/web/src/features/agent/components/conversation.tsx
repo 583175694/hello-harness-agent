@@ -12,6 +12,7 @@ import {
   Globe,
   LayoutTemplate,
   LoaderCircle,
+  Palette,
   Paperclip,
   Pencil,
   Plus,
@@ -113,6 +114,8 @@ import {
 } from '@harness/agent-protocol';
 import { flattenAssistantText } from '../model/conversation-blocks';
 import { AGENT_UI_BEHAVIOR, AGENT_UI_COPY, APP_BRAND, STARTER_PROMPTS } from '../config/ui.constants';
+import { getPptThemeCard, type PptStyleId } from '../config/ppt-themes';
+import { PptTemplateGallery } from './ppt-template-gallery';
 import { BrandIcon } from './brand-icon';
 import {
   getFilePreview,
@@ -1346,6 +1349,10 @@ type ConversationProps = {
   hideComposer?: boolean;
   selectedSkills?: string[];
   onSkillsChange?: (skills: string[]) => void;
+  pptMode?: boolean;
+  pptStyleId?: PptStyleId;
+  onTogglePptMode?: () => void;
+  onSelectPptStyle?: (styleId: PptStyleId) => void;
   sessionId?: string | null;
   findOpen?: boolean;
   findQuery?: string;
@@ -1381,6 +1388,8 @@ function conversationPropsAreEqual(prev: ConversationProps, next: ConversationPr
   if (prev.selectedModel !== next.selectedModel) return false;
   if (prev.reasoningEffort !== next.reasoningEffort) return false;
   if (prev.selectedSkills !== next.selectedSkills) return false;
+  if (prev.pptMode !== next.pptMode) return false;
+  if (prev.pptStyleId !== next.pptStyleId) return false;
   if (prev.models !== next.models) return false;
   if (prev.attachments !== next.attachments) return false;
   if (prev.attachmentUploading !== next.attachmentUploading) return false;
@@ -1437,6 +1446,10 @@ function ConversationBody({
   hideComposer = false,
   selectedSkills = [],
   onSkillsChange = () => undefined,
+  pptMode = false,
+  pptStyleId = 'freestyle',
+  onTogglePptMode,
+  onSelectPptStyle,
   sessionId = null,
   findOpen = false,
   findQuery,
@@ -2225,6 +2238,11 @@ function ConversationBody({
             context={state.context}
             selectedSkills={selectedSkills}
             onSkillsChange={onSkillsChange}
+            pptMode={pptMode}
+            pptStyleId={pptStyleId}
+            onTogglePptMode={onTogglePptMode}
+            onSelectPptStyle={onSelectPptStyle}
+            showInlineGallery={!isLandingSession}
           />
         </div>
       )}
@@ -2530,7 +2548,7 @@ function ConversationBody({
             ref={composerAnchorRef}
             className={
               isLandingSession
-                ? 'conversation-landing-stack flex min-h-0 flex-1 flex-col items-center justify-center gap-8 px-5'
+                ? 'conversation-landing-stack flex min-h-0 flex-1 flex-col items-center justify-start gap-8 overflow-y-auto px-5'
                 : 'composer-anchor relative mt-auto flex w-full shrink-0 justify-center px-5'
             }
           >
@@ -2548,41 +2566,64 @@ function ConversationBody({
                 </p>
               </div>
             ) : null}
-            <div ref={composerMeasureRef} className="composer-measure mx-auto w-full">
-              {composerArea}
-            </div>
-            {isLandingSession && !submitting && !hideComposer ? (
-              <div className="starter-prompts" role="group" aria-label="推荐任务">
-                {STARTER_PROMPTS.map((starter) => {
-                  const Icon =
-                    starter.icon === 'research'
-                      ? Globe
-                      : starter.icon === 'document'
-                        ? FileText
-                        : starter.icon === 'slides'
-                          ? Presentation
-                          : LayoutTemplate;
-                  return (
-                    <button
-                      key={starter.id}
-                      type="button"
-                      className="starter-prompt-chip"
-                      onClick={() => {
-                        injectedDraftSeqRef.current += 1;
-                        setInjectedDraft({
-                          key: injectedDraftSeqRef.current,
-                          text: starter.prompt,
-                          mode: 'replace',
-                        });
-                      }}
-                    >
-                      <Icon size={14} strokeWidth={1.8} aria-hidden="true" />
-                      <span>{starter.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            ) : null}
+            {isLandingSession && pptMode && !submitting && !hideComposer && onSelectPptStyle ? (
+              <PptTemplateGallery
+                selectedStyleId={pptStyleId}
+                onSelect={onSelectPptStyle}
+                composerSlot={
+                  <div ref={composerMeasureRef} className="composer-measure mx-auto w-full">
+                    {composerArea}
+                  </div>
+                }
+              />
+            ) : (
+              <>
+                <div ref={composerMeasureRef} className="composer-measure mx-auto w-full">
+                  {composerArea}
+                </div>
+                {isLandingSession && !submitting && !hideComposer ? (
+                  <div className="landing-below-composer">
+                    <div className="starter-prompts" role="group" aria-label="推荐任务">
+                      {STARTER_PROMPTS.map((starter) => {
+                        const Icon =
+                          starter.icon === 'research'
+                            ? Globe
+                            : starter.icon === 'document'
+                              ? FileText
+                              : starter.icon === 'slides'
+                                ? Presentation
+                                : LayoutTemplate;
+                        const isPptStarter = starter.id === 'ppt-deck' && Boolean(onTogglePptMode);
+                        const isActive = isPptStarter && pptMode;
+                        return (
+                          <button
+                            key={starter.id}
+                            type="button"
+                            aria-pressed={isPptStarter ? isActive : undefined}
+                            className={`starter-prompt-chip${isActive ? ' is-active' : ''}`}
+                            onClick={() => {
+                              if (isPptStarter && onTogglePptMode) {
+                                onTogglePptMode();
+                                return;
+                              }
+                              injectedDraftSeqRef.current += 1;
+                              setInjectedDraft({
+                                key: injectedDraftSeqRef.current,
+                                text: starter.prompt,
+                                mode: 'replace',
+                              });
+                            }}
+                          >
+                            <Icon size={14} strokeWidth={1.75} aria-hidden="true" />
+                            <span>{starter.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ) : null}
+              </>
+            )}
           </div>
         ) : null}
 
@@ -2630,6 +2671,11 @@ export function Composer({
   context,
   selectedSkills: _selectedSkills = [],
   onSkillsChange = () => undefined,
+  pptMode = false,
+  pptStyleId = 'freestyle',
+  onTogglePptMode,
+  onSelectPptStyle,
+  showInlineGallery = false,
 }: {
   prompt: string;
   injectedDraft?: { key: number; text: string; mode?: 'append' | 'replace' } | null;
@@ -2657,6 +2703,11 @@ export function Composer({
   context?: RunContextDebug;
   selectedSkills?: string[];
   onSkillsChange?: (skills: string[]) => void;
+  pptMode?: boolean;
+  pptStyleId?: PptStyleId;
+  onTogglePptMode?: () => void;
+  onSelectPptStyle?: (styleId: PptStyleId) => void;
+  showInlineGallery?: boolean;
 }) {
   void _selectedSkills;
   const [draftPrompt, setDraftPrompt] = useState(prompt);
@@ -2803,7 +2854,9 @@ export function Composer({
   };
   const enableSkillComposer = mode === 'new-run' && !activeInterrupt;
   const composerCanSubmit = Boolean(draftPrompt.trim());
-  const placeholder = composerPlaceholder(mode);
+  const placeholder =
+    pptMode && mode === 'new-run' ? '输入你的 PPT 主题或粘贴大纲…' : composerPlaceholder(mode);
+  const activePptTheme = getPptThemeCard(pptStyleId);
   const hideComposerInput =
     activeInterrupt?.kind === 'clarification' || activeInterrupt?.kind === 'tool_approval';
   return (
@@ -2840,6 +2893,16 @@ export function Composer({
       {composerDragOver ? (
         <div className="composer-drop-overlay" aria-hidden="true">
           拖放文件或图片以添加附件（单文件最大 {FILE_MAX_MB} MB）
+        </div>
+      ) : null}
+      {showInlineGallery && pptMode && mode === 'new-run' && onSelectPptStyle ? (
+        <div className="composer-ppt-gallery-wrap">
+          <PptTemplateGallery
+            compact
+            selectedStyleId={pptStyleId}
+            onSelect={onSelectPptStyle}
+            onClose={onTogglePptMode}
+          />
         </div>
       ) : null}
       {composerPanel ? (
@@ -3175,30 +3238,49 @@ export function Composer({
       />
       {!hideComposerInput ? (
         <PromptInputBody>
-          <SkillPromptEditor
-            ref={composerEditorRef}
-            placeholder={placeholder}
-            disabled={mode === 'disabled' || controlState === 'waiting_for_user' || Boolean(activeInterrupt)}
-            enableSkills={enableSkillComposer}
-            resetKey={editorResetKey}
-            seedPlainText={seedPlainText}
-            onChange={({ plainText, skillNames }) => {
-              updateDraftPrompt(plainText);
-              onPromptChange?.(plainText);
-              onSkillsChange?.(skillNames);
-            }}
-            onBlurSync={(plainText) => {
-              draftPromptRef.current = plainText;
-              onPromptChange?.(plainText);
-            }}
-            onSubmitRequest={() => {
-              if (!composerCanSubmit || mode === 'disabled') return;
-              composerFormRef.current?.requestSubmit();
-            }}
-            canPasteAttachments={canPasteAttachments}
-            attachments={attachments}
-            onAttachmentSelected={onAttachmentSelected}
-          />
+          <div className={pptMode && mode === 'new-run' ? 'composer-ppt-body' : undefined}>
+            {pptMode && mode === 'new-run' ? (
+              <div
+                className={`composer-ppt-thumb-chip${activePptTheme.previewUrl ? '' : ' is-freestyle'}`}
+                title={`当前模板：${activePptTheme.name}`}
+              >
+                {activePptTheme.previewUrl ? (
+                  <img src={activePptTheme.previewUrl} alt={activePptTheme.name} />
+                ) : (
+                  <span className="composer-ppt-thumb-chip__freestyle">
+                    <Palette size={12} strokeWidth={1.8} aria-hidden="true" />
+                    <span>自由</span>
+                  </span>
+                )}
+              </div>
+            ) : null}
+            <div className={pptMode && mode === 'new-run' ? 'composer-ppt-editor-wrap' : undefined}>
+              <SkillPromptEditor
+                ref={composerEditorRef}
+                placeholder={placeholder}
+                disabled={mode === 'disabled' || controlState === 'waiting_for_user' || Boolean(activeInterrupt)}
+                enableSkills={enableSkillComposer}
+                resetKey={editorResetKey}
+                seedPlainText={seedPlainText}
+                onChange={({ plainText, skillNames }) => {
+                  updateDraftPrompt(plainText);
+                  onPromptChange?.(plainText);
+                  onSkillsChange?.(skillNames);
+                }}
+                onBlurSync={(plainText) => {
+                  draftPromptRef.current = plainText;
+                  onPromptChange?.(plainText);
+                }}
+                onSubmitRequest={() => {
+                  if (!composerCanSubmit || mode === 'disabled') return;
+                  composerFormRef.current?.requestSubmit();
+                }}
+                canPasteAttachments={canPasteAttachments}
+                attachments={attachments}
+                onAttachmentSelected={onAttachmentSelected}
+              />
+            </div>
+          </div>
         </PromptInputBody>
       ) : null}
       {!hideComposerInput ? (
@@ -3210,24 +3292,50 @@ export function Composer({
                 <span>回答后继续当前任务</span>
               </div>
             ) : mode === 'new-run' ? (
-              <div className="composer-add-wrap" ref={addMenuRef}>
-                <button
-                  type="button"
-                  className="composer-add-button"
-                  aria-label="添加附件与 Skill"
-                  aria-expanded={composerPanel === 'all'}
-                  title="添加附件与 Skill"
-                  disabled={attachmentUploading || submitting || serviceState !== 'ready'}
-              onClick={() => {
-                if (composerPanel === 'all') closeComposerPanel();
-                else {
-                  setComposerPanelClosing(false);
-                  setComposerPanel('all');
-                }
-              }}
-                >
-                  <Plus size={18} />
-                </button>
+              <div className="composer-tools-row">
+                <div className="composer-add-wrap" ref={addMenuRef}>
+                  <button
+                    type="button"
+                    className="composer-add-button"
+                    aria-label="添加附件与 Skill"
+                    aria-expanded={composerPanel === 'all'}
+                    title="添加附件与 Skill"
+                    disabled={attachmentUploading || submitting || serviceState !== 'ready'}
+                onClick={() => {
+                  if (composerPanel === 'all') closeComposerPanel();
+                  else {
+                    setComposerPanelClosing(false);
+                    setComposerPanel('all');
+                  }
+                }}
+                  >
+                    <Plus size={18} />
+                  </button>
+                </div>
+                {onTogglePptMode && pptMode ? (
+                  <button
+                    type="button"
+                    aria-pressed={true}
+                    title="点击退出 PPT 模式"
+                    className="composer-ppt-pill is-active"
+                    disabled={submitting || serviceState !== 'ready'}
+                    onClick={onTogglePptMode}
+                  >
+                    <span className="composer-ppt-pill__icon" aria-hidden="true">
+                      <Presentation
+                        className="composer-ppt-pill__icon-default"
+                        size={15}
+                        strokeWidth={1.8}
+                      />
+                      <X
+                        className="composer-ppt-pill__icon-close"
+                        size={15}
+                        strokeWidth={1.8}
+                      />
+                    </span>
+                    <span>PPT</span>
+                  </button>
+                ) : null}
               </div>
             ) : (
               <span />

@@ -73,7 +73,10 @@ VOID_TAGS = frozenset(
         "wbr",
     }
 )
-SKIP_TEXT_TAGS = frozenset({"head", "style", "script", "noscript", "template"})
+# dom-to-pptx exports <svg> as embedded images rather than <a:t> text runs,
+# so exclude <svg> from the XML text run coverage denominator while still
+# enforcing >=99% coverage on all HTML text.
+SKIP_TEXT_TAGS = frozenset({"head", "style", "script", "noscript", "template", "svg"})
 
 
 def hidden_classes(source: str) -> set[str]:

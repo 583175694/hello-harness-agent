@@ -99,25 +99,25 @@ export type StarterPromptItem = {
 export const STARTER_PROMPTS: readonly StarterPromptItem[] = [
   {
     id: 'deep-research',
-    label: '行业深度调研',
+    label: '深度调研',
     prompt: '帮我调研 2026 年企业级 AI Agent 的主流落地场景与代表产品，对比核心架构与商业化模式，并生成一份结构化调研报告。',
     icon: 'research',
   },
   {
     id: 'doc-analysis',
-    label: '文档/表格梳理',
+    label: '文档表格',
     prompt: '请帮我梳理一份季度业务复盘文档框架：包含核心指标对比表、关键问题归因与下季度行动计划，并导出为可下载的 Word 文档。',
     icon: 'document',
   },
   {
     id: 'ppt-deck',
-    label: '制作汇报演示',
+    label: 'PPT 演示',
     prompt: '请围绕「AI 工作台产品演进与核心能力」帮我策划并生成一份 6 页左右的高颜值汇报演示文稿。',
     icon: 'slides',
   },
   {
     id: 'interactive-web',
-    label: '生成交互网页',
+    label: '交互网页',
     prompt: '帮我制作一个简洁现代的「产品发布倒计时与特性介绍」单页交互网页，支持浅色/深色主题切换并可直接预览。',
     icon: 'web',
   },

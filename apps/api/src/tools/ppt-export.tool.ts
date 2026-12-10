@@ -113,7 +113,11 @@ export class PptExportTool implements AgentTool<PptExportInput, PptExportResult>
                   audience: { type: 'string', description: '目标受众，例如“管理层”。' },
                   language: { type: 'string', description: '语言代码，例如“zh-CN”。' },
                   aspectRatio: { type: 'string', enum: ['16:9'], description: '固定为 "16:9"。' },
-                  styleId: { type: 'string', description: '风格标识，默认 "default"。' },
+                  styleId: {
+                    type: 'string',
+                    description:
+                      '风格标识，默认 "default"；可选内置视觉模板："freestyle" | "honey-orange-memo" | "pine-green-strategy" | "black-gold-ledger" | "rice-paper-annual" | "wine-red-data" | "marine-blue-research"。',
+                  },
                 },
               },
               slides: {

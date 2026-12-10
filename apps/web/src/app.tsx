@@ -33,6 +33,7 @@ import {
   type RunReducerDeps,
   type SessionTimeGroup,
 } from '@harness/agent-run-state';
+import { buildPptPrompt, type PptStyleId } from './features/agent/config/ppt-themes';
 import {
   ApiProblem,
   cancelRun,
@@ -1396,6 +1397,14 @@ function PersistentAgentApp() {
   const [models, setModels] = useState<PublicModelConfig[]>([]);
   const [selectedModel, setSelectedModel] = useState('');
   const [selectedSkills, setSelectedSkills] = useState<string[]>([]);
+  const [pptMode, setPptMode] = useState(false);
+  const [pptStyleId, setPptStyleId] = useState<PptStyleId>('freestyle');
+  const handleTogglePptMode = useCallback(() => {
+    setPptMode((prev) => {
+      if (prev) setPptStyleId('freestyle');
+      return !prev;
+    });
+  }, []);
   // ref 为异步 SSE 回调提供最新值，避免闭包读取过期 React state。
   const selectedSessionIdRef = useRef<string | null>(null);
   const pendingSessionsRef = useRef<Record<string, boolean>>({});
@@ -2355,7 +2364,11 @@ function PersistentAgentApp() {
     clearSessionDraft(draftScopeKey(currentId));
     setPromptState('');
     setError(null);
-    const submittedSkills = [...selectedSkills];
+    const submittedSkills =
+      pptMode && !selectedSkills.includes('ai-ppt-html')
+        ? [...selectedSkills, 'ai-ppt-html']
+        : [...selectedSkills];
+    const submittedTask = pptMode ? buildPptPrompt(task, pptStyleId) : task;
     const createdAt = new Date().toISOString();
     // 乐观 ID 在服务端返回真实 messageId 前稳定定位本轮消息。
     const localUserId = `local-user-${createClientId()}`;
@@ -2371,7 +2384,7 @@ function PersistentAgentApp() {
     const optimisticUser: ConversationItem = {
       id: localUserId,
       kind: 'user',
-      content: task,
+      content: submittedTask,
       ...(submittedSkills.length ? { skillNames: submittedSkills } : {}),
       createdAt,
       ...(optimisticAttachments.length ? { attachments: optimisticAttachments } : {}),
@@ -2426,17 +2439,21 @@ function PersistentAgentApp() {
       if (!selectedModel) throw new Error('模型配置尚未加载，请稍后重试。');
       const run = await createRun(
         targetId,
-        task,
+        submittedTask,
         selectedModel,
         reasoningEffort,
         attachments.map((item) => item.fileId),
         uiState.revisionContext
-          ? { ...uiState.revisionContext, changeSummary: task.slice(0, 500) }
+          ? { ...uiState.revisionContext, changeSummary: submittedTask.slice(0, 500) }
           : undefined,
-        selectedSkills,
+        submittedSkills,
       );
       setAttachments([]);
       setSelectedSkills([]);
+      if (pptMode) {
+        setPptMode(false);
+        setPptStyleId('freestyle');
+      }
       if (uiState.revisionContext)
         setSessionStates((current) => ({
           ...current,
@@ -3227,6 +3244,10 @@ function PersistentAgentApp() {
                 onReasoningEffortChange={setReasoningEffort}
                 selectedSkills={selectedSkills}
                 onSkillsChange={setSelectedSkills}
+                pptMode={pptMode}
+                pptStyleId={pptStyleId}
+                onTogglePptMode={handleTogglePptMode}
+                onSelectPptStyle={setPptStyleId}
                 attachments={attachments}
                 attachmentUploading={attachmentUploading}
                 onAttachmentSelected={(files) => {

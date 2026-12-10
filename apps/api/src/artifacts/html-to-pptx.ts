@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { BuildDeckResult } from '@harness/ai-ppt';
+import { runPptVisualCritic } from './ppt-visual-critic';
 
 /** 与 @harness/ai-ppt 的 exportHtmlFileToPptx 保持结构兼容。 */
 export const ARTIFACTS_PPT_EXPORT_OPTIONS = Symbol('ARTIFACTS_PPT_EXPORT_OPTIONS');
@@ -46,7 +47,13 @@ export async function loadDefaultHtmlFileExporter(): Promise<
     specifier: string,
   ) => Promise<typeof import('@harness/ai-ppt')>;
   const pkg = await dynamicImport('@harness/ai-ppt');
-  return pkg.exportHtmlFileToPptx;
+  return (options) =>
+    pkg.exportHtmlFileToPptx({
+      runVisualAudit: true,
+      visualCritic: (contactSheetPath, slideCount) =>
+        runPptVisualCritic({ contactSheetPath, slideCount }),
+      ...options,
+    });
 }
 
 export async function loadDefaultPptxExporter(): Promise<(htmlPath: string) => Promise<Buffer>> {

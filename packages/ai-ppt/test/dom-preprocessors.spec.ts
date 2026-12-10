@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { materializeCompositeBorders } from '../src/export/composite-borders.js';
 import { applyDomCompatFixes } from '../src/export/dom-compat-fixes.js';
 import { applySingleLineFixes } from '../src/export/text-fit-fixes.js';
+import { rasterizeInlineSvgs } from '../src/export/rasterize-svgs.js';
 import { chromiumExecutablePath } from '../src/preflight/browser.js';
 
 const hasBrowser = Boolean(chromiumExecutablePath());
@@ -103,5 +104,88 @@ describe.skipIf(!hasBrowser)('DOM export preprocessors', () => {
     expect(result.html).toMatch(/class="right-label"[^>]*text-align:\s*right/u);
     expect(result.html).toMatch(/class="footer"[^>]*white-space:\s*nowrap/u);
     expect(result.html).not.toMatch(/class="para"[^>]*white-space:\s*nowrap/u);
+  });
+
+  it('keeps mixed-size KPI numbers and icon-prefixed headers on a single line, and rasterizes inline SVGs to PNG', async () => {
+    const htmlPath = await writeTempHtml(`<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+      .slide { width: 1280px; height: 720px; overflow: hidden; font-family: "Noto Sans CJK SC", sans-serif; }
+      .n { font-size: 32px; font-weight: 700; width: 90px; }
+      .n span { font-size: 14px; }
+      .brand { display: flex; align-items: center; gap: 8px; font-size: 10px; width: 160px; }
+      .bar { width: 20px; height: 3px; background: #C85A17; display: inline-block; }
+    </style></head><body><section class="slide">
+      <div class="brand"><span class="bar"></span>2026 AI 应用年度观察</div>
+      <div class="n">7<span>亿+</span></div>
+      <svg width="240" height="120" xmlns="http://www.w3.org/2000/svg"><rect x="10" y="10" width="200" height="80" fill="#C85A17"/></svg>
+    </section></body></html>`);
+
+    const fit = await applySingleLineFixes(htmlPath);
+    expect(fit.html).toMatch(/class="n"[^>]*white-space:\s*nowrap/u);
+    expect(fit.html).toMatch(/class="brand"[^>]*white-space:\s*nowrap/u);
+
+    const rast = await rasterizeInlineSvgs(htmlPath);
+    expect(rast.rasterized).toBe(1);
+    expect(rast.html).toContain('data-ppt-rasterized-svg="1"');
+    expect(rast.html).toContain('src="data:image/png;base64,');
+    expect(rast.html).not.toContain('<svg');
+  });
+
+  it('wraps inline-text-only display:flex takeaway bars into a single unified text container', async () => {
+    const htmlPath = await writeTempHtml(`<!DOCTYPE html><html><head><style>
+        .slide { width: 1280px; height: 720px; position: relative; }
+        .take { display: flex; align-items: center; padding: 12px 18px; }
+      </style></head><body><section class="slide">
+        <div class="take"><b>核心结论：</b>企业级平台必须在<b>Q3</b>完成全量切换。</div>
+      </section></body></html>`);
+
+    const compat = await applyDomCompatFixes(htmlPath);
+    expect(compat.wrappedFlexTextContainers).toBe(1);
+    expect(compat.html).toContain('data-ppt-flex-text');
+    expect(compat.html).toContain('<b>核心结论：</b>');
+  });
+
+  it('floats table-cell and mixed-text inline SVGs as slide-level 2x PNG overlays with spacers', async () => {
+    const htmlPath = await writeTempHtml(`<!DOCTYPE html><html><head><style>
+        .slide { width: 1280px; height: 720px; position: relative; }
+      </style></head><body><section class="slide">
+        <table><tr>
+          <td><svg width="18" height="18" viewBox="0 0 20 20"><circle cx="10" cy="10" r="9" fill="#16A34A"/><polyline points="6 10.5 9 13.5 14.5 7.5" stroke="#fff"/></svg></td>
+          <td><div><svg width="136" height="18" viewBox="0 0 136 18"><rect x="0" y="5" width="90" height="8" rx="4" fill="#E2E8F0"/><rect x="0" y="5" width="57.6" height="8" rx="4" fill="#14533C"/><text x="98" y="13" fill="#14221C">64%</text></svg></div></td>
+        </tr></table>
+        <p>图例：<span style="display:inline-flex"><svg width="14" height="14" viewBox="0 0 20 20"><circle cx="10" cy="10" r="9" fill="#16A34A"/></svg></span> 完整支持</p>
+      </section></body></html>`);
+
+    const rast = await rasterizeInlineSvgs(htmlPath);
+    expect(rast.rasterized).toBe(3);
+    expect(rast.html).not.toContain('<svg');
+    expect((rast.html.match(/data-ppt-svg-overlay="1"/g) ?? []).length).toBe(3);
+    expect((rast.html.match(/data-ppt-svg-spacer="1"/g) ?? []).length).toBe(3);
+    expect(rast.html).toContain('\u2002');
+    expect(rast.tableRowHeights[1]?.[0]?.[0]).toBeGreaterThan(0);
+    expect(rast.html).toContain('position: absolute');
+  });
+
+  it('rasterizes non-CJK rounded pills in table cells while keeping CJK badges as native text', async () => {
+    const htmlPath = await writeTempHtml(`<!DOCTYPE html><html><head><style>
+        .slide { width: 1280px; height: 720px; position: relative; }
+        table { width: 800px; border-collapse: collapse; }
+        .pill { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 13px; }
+        .neg { background: #FEE2E2; color: #DC2626; }
+        .cjk { background: #FEF3C7; color: #D97706; }
+      </style></head><body><section class="slide">
+        <table><tr>
+          <td>上证综指</td>
+          <td><span class="pill neg">-0.12% ▼</span></td>
+          <td><span class="pill cjk">极高</span></td>
+        </tr></table>
+      </section></body></html>`);
+
+    const rast = await rasterizeInlineSvgs(htmlPath);
+    expect(rast.rasterized).toBe(1);
+    expect((rast.html.match(/data-ppt-svg-overlay="1"/g) ?? []).length).toBe(1);
+    expect((rast.html.match(/data-ppt-svg-spacer="1"/g) ?? []).length).toBe(1);
+    expect(rast.html).not.toContain('-0.12% ▼');
+    expect(rast.html).toContain('极高');
+    expect(rast.tableRowHeights[1]?.[0]?.[0]).toBeGreaterThan(0);
   });
 });

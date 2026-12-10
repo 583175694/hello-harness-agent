@@ -17,6 +17,8 @@ export type DomCompatFixesResult = {
   insertedTableBreaks: number;
   /** 被替换为 <span data-ppt-bar-box> 以绕开 FontAwesome 图标分支的纯图形空 <i> 数量。 */
   replacedIconBars: number;
+  /** 被包入统一内联文本容器的 `display: flex` 混排文本节点（如 `.tk`/`.take`）数量。 */
+  wrappedFlexTextContainers: number;
 };
 
 /**
@@ -48,7 +50,8 @@ export async function applyDomCompatFixes(
         result.expandedBadgeRows === 0 &&
         result.flattenedPills === 0 &&
         result.insertedTableBreaks === 0 &&
-        result.replacedIconBars === 0
+        result.replacedIconBars === 0 &&
+        result.wrappedFlexTextContainers === 0
       ) {
         return { html, ...result };
       }
@@ -68,6 +71,7 @@ function runDomCompatFixesInPage(): {
   flattenedPills: number;
   insertedTableBreaks: number;
   replacedIconBars: number;
+  wrappedFlexTextContainers: number;
 } {
   const isVisibleColor = (color: string): boolean => {
     const normalized = color.trim().toLowerCase();
@@ -343,5 +347,98 @@ function runDomCompatFixesInPage(): {
     replacedIconBars += 1;
   }
 
-  return { expandedBadgeRows, flattenedPills, insertedTableBreaks, replacedIconBars };
+  // 5. 将内部仅含纯文本与行内标签的 `display: flex` 容器（如 `.tk`/`.take`）包入单个文本容器，
+  //    避免 dom-to-pptx 将每个 `<b>` 拆成独立文本框并发生重叠。
+  let wrappedFlexTextContainers = 0;
+  const INLINE_PHRASING_TAGS = new Set([
+    'B',
+    'STRONG',
+    'EM',
+    'I',
+    'SPAN',
+    'U',
+    'S',
+    'MARK',
+    'SUB',
+    'SUP',
+    'SMALL',
+    'CODE',
+    'A',
+    'BR',
+  ]);
+  const isInlineTextElement = (el: HTMLElement): boolean => {
+    if (!INLINE_PHRASING_TAGS.has(el.tagName.toUpperCase())) return false;
+    if (el.querySelector('svg, img')) return false;
+    return true;
+  };
+  const isLeadingBadgeOrIcon = (el: HTMLElement): boolean => {
+    if (el.querySelector('svg, img')) return true;
+    if (!INLINE_PHRASING_TAGS.has(el.tagName.toUpperCase())) return true;
+    const st = window.getComputedStyle(el);
+    return isVisibleColor(st.backgroundColor) || hasVisibleBorder(st);
+  };
+
+  for (const host of Array.from(document.querySelectorAll<HTMLElement>('.slide *'))) {
+    if (host.classList.contains('slide')) continue;
+    if (host.hasAttribute('data-ppt-badge-row') || host.closest('[data-ppt-badge-row]')) continue;
+    if (host.hasAttribute('data-ppt-flex-text') || host.closest('[data-ppt-flex-text]')) continue;
+    const hostDisplay = window.getComputedStyle(host).display;
+    if (hostDisplay !== 'flex' && hostDisplay !== 'inline-flex') continue;
+    if (!hasNonEmptyDirectTextNode(host)) continue;
+    if (host.children.length === 0) continue;
+
+    const childNodes = Array.from(host.childNodes);
+    const meaningful = childNodes.filter(
+      (n) => !(n.nodeType === Node.TEXT_NODE && (n.nodeValue ?? '').trim().length === 0),
+    );
+    if (meaningful.length === 0) continue;
+
+    const firstNode = meaningful[0]!;
+    let nodesToWrap: ChildNode[] | null = null;
+
+    if (
+      firstNode.nodeType === Node.ELEMENT_NODE &&
+      isLeadingBadgeOrIcon(firstNode as HTMLElement)
+    ) {
+      const firstIdx = childNodes.indexOf(firstNode);
+      const trailing = childNodes.slice(firstIdx + 1);
+      const hasTrailingText = trailing.some(
+        (n) => n.nodeType === Node.TEXT_NODE && (n.nodeValue ?? '').trim().length > 0,
+      );
+      const trailingElements = trailing.filter(
+        (n): n is HTMLElement => n.nodeType === Node.ELEMENT_NODE,
+      );
+      if (hasTrailingText && trailingElements.every(isInlineTextElement)) {
+        nodesToWrap = trailing;
+      }
+    } else if (Array.from(host.children).every((c) => isInlineTextElement(c as HTMLElement))) {
+      nodesToWrap = childNodes;
+    }
+
+    if (!nodesToWrap || nodesToWrap.length === 0) continue;
+
+    const wrapper = document.createElement('div');
+    wrapper.setAttribute('data-ppt-flex-text', '');
+    wrapper.style.setProperty('flex', '1 1 auto');
+    wrapper.style.setProperty('min-width', '0');
+
+    const firstWrapIdx = childNodes.indexOf(nodesToWrap[0]!);
+    for (const node of nodesToWrap) {
+      wrapper.appendChild(node);
+    }
+    if (firstWrapIdx === 0) {
+      host.prepend(wrapper);
+    } else {
+      host.appendChild(wrapper);
+    }
+    wrappedFlexTextContainers += 1;
+  }
+
+  return {
+    expandedBadgeRows,
+    flattenedPills,
+    insertedTableBreaks,
+    replacedIconBars,
+    wrappedFlexTextContainers,
+  };
 }

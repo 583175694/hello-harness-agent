@@ -16,6 +16,8 @@ export type PostprocessPptxOptions = {
    * 传入 `{}` 可禁用字体映射。
    */
   fontMap?: Record<string, string>;
+  /** 1-based slide index → per-table array of `<tr>` heights in EMU (fixes `<a:tr h="0">`). */
+  tableRowHeights?: Record<number, number[][]>;
 };
 
 export function isZipBuffer(buffer: Buffer): boolean {
@@ -46,7 +48,10 @@ export async function postprocessPptxBuffer(
     const file = zip.file(slidePath);
     if (!file) continue;
     const xml = await file.async('string');
-    const patched = postprocessSlideXml(xml, fontMap);
+    const slideMatch = /slide(\d+)\.xml$/u.exec(slidePath);
+    const slideNum = slideMatch ? Number.parseInt(slideMatch[1] ?? '0', 10) : 0;
+    const slideTableRowHeights = slideNum > 0 ? options.tableRowHeights?.[slideNum] : undefined;
+    const patched = postprocessSlideXml(xml, fontMap, slideTableRowHeights);
     if (patched !== xml) {
       zip.file(slidePath, patched);
     }
@@ -73,15 +78,21 @@ export async function postprocessPptxBuffer(
 export function postprocessSlideXml(
   xml: string,
   fontMap: Record<string, string> = DEFAULT_FONT_MAP,
+  slideTableRowHeights?: number[][],
 ): string {
   const containers = collectVisualContainers(xml);
+  const textShapes = collectTextShapes(xml);
   let shapeOrder = 0;
 
   let result = xml.replace(/<p:sp\b[\s\S]*?<\/p:sp>/gu, (shapeXml) => {
     const order = shapeOrder;
     shapeOrder += 1;
-    return patchTextShape(shapeXml, order, containers);
+    return patchTextShape(shapeXml, order, containers, textShapes);
   });
+
+  if (slideTableRowHeights && slideTableRowHeights.length > 0) {
+    result = patchTableRowHeights(result, slideTableRowHeights);
+  }
 
   for (const [from, to] of Object.entries(fontMap)) {
     if (!from || !to || from === to) continue;
@@ -125,6 +136,40 @@ function readShapeBox(shapeXml: string): ShapeBox | null {
   };
 }
 
+function patchTableRowHeights(xml: string, tableHeights: number[][]): string {
+  let tableIdx = 0;
+  return xml.replace(/<p:graphicFrame\b[\s\S]*?<\/p:graphicFrame>/gu, (frameXml) => {
+    if (!frameXml.includes('<a:tbl>')) return frameXml;
+    const heights = tableHeights[tableIdx];
+    tableIdx += 1;
+    if (!heights || heights.length === 0) return frameXml;
+
+    let rowIdx = 0;
+    let totalHeight = 0;
+    let patchedFrame = frameXml.replace(/<a:tr\b([^>]*)\bh="\d+"/gu, (m, attrs: string) => {
+      const h = heights[rowIdx];
+      rowIdx += 1;
+      if (h !== undefined && h > 0) {
+        totalHeight += h;
+        return `<a:tr${attrs}h="${h}"`;
+      }
+      return m;
+    });
+
+    if (totalHeight > 0) {
+      patchedFrame = patchedFrame.replace(
+        /(<p:xfrm\b[^>]*>[\s\S]*?<a:ext\s+cx="\d+"\s+cy=")(\d+)("\s*\/>)/u,
+        (_, prefix: string, oldCyStr: string, suffix: string) => {
+          const oldCy = Number.parseInt(oldCyStr, 10) || 0;
+          return `${prefix}${Math.max(oldCy, totalHeight)}${suffix}`;
+        },
+      );
+    }
+
+    return patchedFrame;
+  });
+}
+
 function collectVisualContainers(xml: string): ContainerEntry[] {
   const containers: ContainerEntry[] = [];
   let order = 0;
@@ -142,6 +187,25 @@ function collectVisualContainers(xml: string): ContainerEntry[] {
     order += 1;
   }
   return containers;
+}
+
+function collectTextShapes(xml: string): ContainerEntry[] {
+  const shapes: ContainerEntry[] = [];
+  let order = 0;
+  for (const match of xml.matchAll(/<p:sp\b[\s\S]*?<\/p:sp>/gu)) {
+    const shapeXml = match[0];
+    if (shapeXml.includes('<p:txBody>') && shapeXml.includes('<a:t>')) {
+      const box = readShapeBox(shapeXml);
+      if (
+        box &&
+        !(box.cx >= SLIDE_WIDTH_EMU * 0.98 && box.cy >= SLIDE_HEIGHT_EMU * 0.98)
+      ) {
+        shapes.push({ ...box, order });
+      }
+    }
+    order += 1;
+  }
+  return shapes;
 }
 
 function findContainingBox(
@@ -176,31 +240,73 @@ function horizontalBoundsForShape(
   box: ShapeBox,
   order: number,
   containers: ContainerEntry[],
+  textShapes: ContainerEntry[],
+  hasVisualBox: boolean,
 ): { minX: number; maxRight: number } {
   const parent = findContainingBox(box, order, containers);
-  if (!parent) return { minX: 0, maxRight: SLIDE_WIDTH_EMU };
+  let minX = 0;
+  let maxRight = SLIDE_WIDTH_EMU;
 
-  const originalLeftGap = Math.max(0, box.x - parent.x);
-  const originalRightGap = Math.max(0, parent.x + parent.cx - (box.x + box.cx));
-  const rightInset = Math.min(
-    originalRightGap,
-    Math.min(originalLeftGap, CONTAINER_INSET_EMU),
-  );
-  const leftInset = Math.min(
-    originalLeftGap,
-    Math.min(originalRightGap, CONTAINER_INSET_EMU),
-  );
+  if (parent) {
+    const originalLeftGap = Math.max(0, box.x - parent.x);
+    const originalRightGap = Math.max(0, parent.x + parent.cx - (box.x + box.cx));
+    const rightInset = Math.min(
+      originalRightGap,
+      Math.min(originalLeftGap, CONTAINER_INSET_EMU),
+    );
+    const leftInset = Math.min(
+      originalLeftGap,
+      Math.min(originalRightGap, CONTAINER_INSET_EMU),
+    );
+    minX = Math.min(box.x, parent.x + leftInset);
+    maxRight = Math.max(box.x + box.cx, parent.x + parent.cx - rightInset);
+  }
 
-  return {
-    minX: Math.min(box.x, parent.x + leftInset),
-    maxRight: Math.max(box.x + box.cx, parent.x + parent.cx - rightInset),
-  };
+  // Clamp against sibling visual boxes and borderless text shapes on the same
+  // horizontal band so expanding a tag or column never collides with its neighbor.
+  const boxBottom = box.y + box.cy;
+  const boxRight = box.x + box.cx;
+  const SIBLING_GAP_EMU = hasVisualBox ? 38_100 : 95_250; // ~4 px for chips, ~10 px for borderless columns
+  const seenOrders = new Set<number>();
+  for (const c of [...containers, ...textShapes]) {
+    if (seenOrders.has(c.order)) continue;
+    seenOrders.add(c.order);
+    if (c.order === order) continue;
+    if (parent && c.order === parent.order) continue;
+    const cBottom = c.y + c.cy;
+    const cRight = c.x + c.cx;
+    const isContaining =
+      c.x <= box.x + CONTAIN_TOLERANCE_EMU &&
+      cRight >= boxRight - CONTAIN_TOLERANCE_EMU &&
+      c.y <= box.y + CONTAIN_TOLERANCE_EMU &&
+      cBottom >= boxBottom - CONTAIN_TOLERANCE_EMU;
+    if (isContaining) continue;
+    const isContained =
+      box.x <= c.x + CONTAIN_TOLERANCE_EMU &&
+      boxRight >= cRight - CONTAIN_TOLERANCE_EMU &&
+      box.y <= c.y + CONTAIN_TOLERANCE_EMU &&
+      boxBottom >= cBottom - CONTAIN_TOLERANCE_EMU;
+    if (isContained) continue;
+
+    const vOverlap = Math.min(boxBottom, cBottom) - Math.max(box.y, c.y);
+    const minH = Math.min(box.cy, c.cy);
+    if (minH <= 0 || vOverlap / minH < 0.5) continue;
+
+    if (c.x >= boxRight - CONTAIN_TOLERANCE_EMU) {
+      maxRight = Math.min(maxRight, Math.max(boxRight, c.x - SIBLING_GAP_EMU));
+    } else if (cRight <= box.x + CONTAIN_TOLERANCE_EMU) {
+      minX = Math.max(minX, Math.min(box.x, cRight + SIBLING_GAP_EMU));
+    }
+  }
+
+  return { minX, maxRight };
 }
 
 function patchTextShape(
   shapeXml: string,
   order: number,
   containers: ContainerEntry[],
+  textShapes: ContainerEntry[],
 ): string {
   if (!shapeXml.includes('<p:txBody>')) return shapeXml;
   if (!shapeXml.includes('<a:t>')) return shapeXml;
@@ -220,7 +326,7 @@ function patchTextShape(
 
   const box = readShapeBox(updated);
   const bounds = box
-    ? horizontalBoundsForShape(box, order, containers)
+    ? horizontalBoundsForShape(box, order, containers, textShapes, hasVisualBox)
     : { minX: 0, maxRight: SLIDE_WIDTH_EMU };
 
   // 2. 多行文本框：移除 <a:spAutoFit/> 并为纯正文/列表文本框增加高/宽余量（夹紧在父容器内）
@@ -283,9 +389,18 @@ function calibrateParagraphLineSpacing(paraXml: string): string {
     const sz = Number.parseInt(match[1] ?? '0', 10);
     if (sz > maxFontSize) maxFontSize = sz;
   }
-  if (maxFontSize <= 0 || spcVal <= maxFontSize * 1.25) return paraXml;
+  if (maxFontSize <= 0) return paraXml;
 
-  const adjusted = Math.max(Math.round(spcVal * 0.9), Math.round(maxFontSize * 1.15));
+  let adjusted: number | undefined;
+  if (spcVal < maxFontSize * 1.05) {
+    // dom-to-pptx takes <a:spcPts> from the trailing inline unit (e.g. 11pt <em>亿</em>)
+    // even when the leading number is 25–33pt, pushing tall glyphs above the box into card borders.
+    adjusted = Math.round(maxFontSize * 1.12);
+  } else if (spcVal > maxFontSize * 1.25) {
+    adjusted = Math.max(Math.round(spcVal * 0.9), Math.round(maxFontSize * 1.15));
+  }
+  if (adjusted === undefined) return paraXml;
+
   return paraXml.replace(
     spcMatch[0],
     `<a:lnSpc><a:spcPts val="${adjusted}"/></a:lnSpc>`,

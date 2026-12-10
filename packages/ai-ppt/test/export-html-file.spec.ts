@@ -116,4 +116,23 @@ describe('exportHtmlFileToPptx contract gate', () => {
     expect(noCjk?.passed).toBe(true);
     expect(missingAllCjk?.passed).toBe(false);
   });
+
+  it('preserves inline SVG style attributes without injecting unescaped double quotes', async () => {
+    const outDir = await mkdtemp(join(tmpdir(), 'ai-ppt-svg-style-'));
+    const htmlWithSvg = `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><style>
+      .slide { width: 1280px; height: 720px; overflow: hidden; position: relative; font-family: PingFang SC, sans-serif; }
+    </style></head><body><section class="slide">
+      <h1>图表测试</h1>
+      <svg width="200" height="100" style="font-family: &quot;Noto Sans CJK SC&quot;, sans-serif; display: block;"><rect width="100" height="50" fill="#C85A17"/></svg>
+    </section></body></html>`;
+    const result = await exportHtmlFileToPptx({
+      html: Buffer.from(htmlWithSvg, 'utf8'),
+      fileName: 'svg-style.pptx',
+      outDir,
+      unpackScriptPath: '/does-not-exist/unpack.py',
+      exportPptx: async () => Buffer.from(''),
+    });
+    expect(result.html).toContain('<svg width="200" height="100" style="font-family: &quot;Noto Sans CJK SC&quot;, sans-serif; display: block;">');
+    expect(result.html).toContain('font-family: "Noto Sans CJK SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;');
+  });
 });

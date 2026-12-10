@@ -1,6 +1,11 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { materializePptComponents } from '../charts/materialize.js';
 import { lintPresentationHtml } from '../preflight/lint-html.js';
+import {
+  runVisualLayoutAudit,
+  type VisualLayoutAuditResult,
+} from '../preflight/visual-audit.js';
 import type { BuildDeckResult, ExportReport } from '../types.js';
 import {
   runUnpackCheckStrict,
@@ -8,12 +13,22 @@ import {
   unpackValidationPassed,
 } from '../verify/unpack-report.js';
 
+export type VisualCriticResult = {
+  skipped: boolean;
+  verdict?: 'pass' | 'revise';
+  issues?: string[];
+  reason?: string;
+};
+
 export type ExportHtmlFileOptions = {
   html: Buffer;
   fileName: string;
   outDir: string;
   unpackScriptPath: string;
   exportPptx: (htmlPath: string) => Promise<Buffer>;
+  runVisualAudit?: boolean;
+  visualAuditor?: (html: string, contactSheetPath?: string) => Promise<VisualLayoutAuditResult>;
+  visualCritic?: (contactSheetPath: string, slideCount: number) => Promise<VisualCriticResult>;
 };
 
 /**
@@ -36,7 +51,8 @@ export async function exportHtmlFileToPptx(
   // 先把旧稿的字体栈归一化成镜像可解析的字族，再做静态契约检查：模型手写的
   // 稿子常见 PingFang SC / -apple-system，归一化后它们不再构成导出风险，若在
   // 归一化前 lint 会把本来能成功导出的稿子误杀。
-  const normalizedHtml = normalizeFontStack(options.html.toString('utf8'));
+  const materialized = materializePptComponents(options.html.toString('utf8'));
+  const normalizedHtml = normalizeFontStack(materialized.html);
   await writeFile(htmlPath, normalizedHtml, 'utf8');
 
   const html = normalizedHtml;
@@ -57,6 +73,48 @@ export async function exportHtmlFileToPptx(
     report.failureReason = lint.issues.join('; ') || 'HTML does not satisfy the presentation contract';
     await writeFile(reportPath, `${JSON.stringify(report, null, 2)}\n`, 'utf8');
     return { ok: false, paths: { htmlPath, reportPath }, html, report };
+  }
+
+  if (options.runVisualAudit || options.visualAuditor) {
+    const contactSheetPath = join(options.outDir, 'contact-sheet.png');
+    const auditor =
+      options.visualAuditor ??
+      ((targetHtml: string, sheetPath?: string) =>
+        runVisualLayoutAudit(targetHtml, { contactSheetPath: sheetPath }));
+    const audit = await auditor(html, contactSheetPath);
+    report.checks.push(...audit.checks);
+    if (!audit.passed) {
+      report.degrade = 'html_only';
+      report.failureCode = 'visual_layout_defect';
+      report.failureReason =
+        audit.issues
+          .filter((i) => i.level === 'error')
+          .map((i) => i.message)
+          .join('; ') || 'Visual layout audit failed';
+      await writeFile(reportPath, `${JSON.stringify(report, null, 2)}\n`, 'utf8');
+      return { ok: false, paths: { htmlPath, reportPath }, html, report };
+    }
+    if (options.visualCritic && audit.contactSheetPath) {
+      try {
+        const critic = await options.visualCritic(audit.contactSheetPath, audit.slideCount);
+        if (!critic.skipped && critic.verdict === 'revise' && critic.issues?.length) {
+          report.checks.push({
+            code: 'visual_critic',
+            level: 'warn',
+            passed: false,
+            detail: critic.issues.join('; '),
+          });
+        } else if (!critic.skipped) {
+          report.checks.push({
+            code: 'visual_critic',
+            level: 'warn',
+            passed: true,
+          });
+        }
+      } catch {
+        // Visual critic is strictly fail-open.
+      }
+    }
   }
 
   const startedAt = Date.now();
@@ -143,10 +201,16 @@ export async function exportHtmlFileToPptx(
 }
 
 function normalizeFontStack(html: string): string {
-  return html.replace(
-    /font-family\s*:\s*[^;{}]+(?:;|\s*(?=\}))/giu,
-    'font-family: "Noto Sans CJK SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;',
-  );
+  // Only rewrite font-family inside <style>...</style> blocks so inline
+  // style="..." attributes (e.g. on <svg>) never get unescaped double quotes
+  // that truncate the attribute and corrupt the tag.
+  return html.replace(/(<style\b[^>]*>)([\s\S]*?)(<\/style>)/giu, (_full, open: string, css: string, close: string) => {
+    const patchedCss = css.replace(
+      /font-family\s*:\s*[^;{}]+(?:;|\s*(?=\}))/giu,
+      'font-family: "Noto Sans CJK SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;',
+    );
+    return `${open}${patchedCss}${close}`;
+  });
 }
 
 async function readPptxBuffer(path: string): Promise<Buffer | undefined> {

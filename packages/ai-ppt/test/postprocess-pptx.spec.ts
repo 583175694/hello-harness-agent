@@ -145,6 +145,67 @@ describe('postprocessSlideXml', () => {
       expect(outX).toBeGreaterThanOrEqual(cardX);
     }
   });
+
+  it('clamps boxed single-line tags so they do not expand into sibling tags', () => {
+    const makeTag = (x: number, cx: number, text: string) =>
+      '<p:sp>' +
+      `<p:spPr><a:xfrm><a:off x="${x}" y="5000000"/><a:ext cx="${cx}" cy="250000"/></a:xfrm>` +
+      '<a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill><a:ln w="12700"><a:solidFill><a:srgbClr val="DCCFBE"/></a:solidFill></a:ln></p:spPr>' +
+      `<p:txBody><a:bodyPr wrap="none"/><a:p><a:pPr algn="l"/><a:r><a:t>${text}</a:t></a:r></a:p></p:txBody></p:sp>`;
+    const out = postprocessSlideXml(wrapSlide(`${makeTag(800_000, 700_000, '用户普及')}${makeTag(1_600_000, 800_000, '智能体落地')}`));
+    const boxes = Array.from(out.matchAll(/<a:off x="(\d+)" y="(\d+)"\/>\s*<a:ext cx="(\d+)" cy="(\d+)"\/>/g)).map(
+      (m) => ({ x: Number(m[1]), cx: Number(m[3]) }),
+    );
+    expect(boxes).toHaveLength(2);
+    expect(boxes[0]!.x + boxes[0]!.cx).toBeLessThan(boxes[1]!.x);
+  });
+
+  it('raises undersized spcPts in mixed-font-size KPI paragraphs to prevent upward border bleed', () => {
+    const kpiXml = wrapSlide(
+      '<p:sp>' +
+        '<p:spPr><a:xfrm><a:off x="800080" y="4225359"/><a:ext cx="4190894" cy="419090"/></a:xfrm></p:spPr>' +
+        '<p:txBody><a:bodyPr wrap="none"/>' +
+        '<a:p><a:pPr algn="l"><a:lnSpc><a:spcPts val="1125"/></a:lnSpc></a:pPr>' +
+        '<a:r><a:rPr sz="3300" b="1"/><a:t>71.4</a:t></a:r>' +
+        '<a:r><a:rPr sz="1125"/><a:t>%</a:t></a:r>' +
+        '</a:p></p:txBody></p:sp>',
+    );
+    const out = postprocessSlideXml(kpiXml);
+    expect(out).toContain('<a:spcPts val="3696"/>');
+  });
+
+  it('clamps borderless multi-column text boxes so they do not expand into sibling columns', () => {
+    const makeCol = (x: number, cx: number, text: string) =>
+      '<p:sp>' +
+      `<p:spPr><a:xfrm><a:off x="${x}" y="5200000"/><a:ext cx="${cx}" cy="600000"/></a:xfrm></p:spPr>` +
+      `<p:txBody><a:bodyPr wrap="square"><a:spAutoFit/></a:bodyPr><a:p><a:r><a:t>${text}</a:t></a:r></a:p></p:txBody></p:sp>`;
+    const out = postprocessSlideXml(
+      wrapSlide(
+        `${makeCol(700_000, 3_600_000, '准入线：允许带条件上线')}${makeCol(4_400_000, 3_600_000, '当前缺口：沙箱覆盖率 64%')}${makeCol(8_100_000, 3_600_000, '验收方式：红队演练')}`,
+      ),
+    );
+    const boxes = Array.from(
+      out.matchAll(/<a:off x="(\d+)" y="(\d+)"\/>\s*<a:ext cx="(\d+)" cy="(\d+)"\/>/g),
+    ).map((m) => ({ x: Number(m[1]), cx: Number(m[3]) }));
+    expect(boxes).toHaveLength(3);
+    expect(boxes[0]!.x + boxes[0]!.cx).toBeLessThan(boxes[1]!.x);
+    expect(boxes[1]!.x + boxes[1]!.cx).toBeLessThan(boxes[2]!.x);
+  });
+
+  it('patches zeroed table row heights and graphicFrame cy from measured DOM row heights', () => {
+    const tblXml = wrapSlide(
+      '<p:graphicFrame>' +
+        '<p:xfrm><a:off x="533387" y="1017598"/><a:ext cx="11124922" cy="100000"/></p:xfrm>' +
+        '<a:graphic><a:graphicData><a:tbl>' +
+        '<a:tr h="0"><a:tc/></a:tr>' +
+        '<a:tr h="0"><a:tc/></a:tr>' +
+        '</a:tbl></a:graphicData></a:graphic></p:graphicFrame>',
+    );
+    const out = postprocessSlideXml(tblXml, undefined, [[360_000, 380_000]]);
+    expect(out).toContain('<a:tr h="360000">');
+    expect(out).toContain('<a:tr h="380000">');
+    expect(out).toContain('cy="740000"');
+  });
 });
 
 describe('postprocessPptxBuffer', () => {

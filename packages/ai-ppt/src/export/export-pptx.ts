@@ -6,6 +6,7 @@ import { materializeCompositeBorders } from './composite-borders.js';
 import { applyDomCompatFixes } from './dom-compat-fixes.js';
 import { postprocessPptxBuffer } from './postprocess-pptx.js';
 import { materializePseudoCounters } from './pseudo-counters.js';
+import { rasterizeInlineSvgs } from './rasterize-svgs.js';
 import { applySingleLineFixes } from './text-fit-fixes.js';
 
 export type ExportPptxOptions = {
@@ -48,6 +49,7 @@ export async function exportDeckToPptxBuffer(htmlPath: string): Promise<Buffer> 
   //   3. 单行小标签按 rect 估宽偏小在 PPTX 折行，flex 右侧文字缺右对齐。
   const html = await readFile(htmlPath, 'utf8');
   const needsCounters = /\bcounter[s]?\(/iu.test(html);
+  let tableRowHeights: Record<number, number[][]> = {};
   const browser = await launchChromium();
   try {
     if (needsCounters) {
@@ -56,6 +58,8 @@ export async function exportDeckToPptxBuffer(htmlPath: string): Promise<Buffer> 
     await applyDomCompatFixes(htmlPath, { browser });
     await materializeCompositeBorders(htmlPath, { browser });
     await applySingleLineFixes(htmlPath, { browser });
+    const rast = await rasterizeInlineSvgs(htmlPath, { browser });
+    tableRowHeights = rast.tableRowHeights;
   } finally {
     await browser.close();
   }
@@ -72,5 +76,8 @@ export async function exportDeckToPptxBuffer(htmlPath: string): Promise<Buffer> 
     },
   });
 
-  return postprocessPptxBuffer(rawBuffer);
+  const hasTableRowHeights = Object.keys(tableRowHeights).length > 0;
+  return hasTableRowHeights
+    ? postprocessPptxBuffer(rawBuffer, { tableRowHeights })
+    : postprocessPptxBuffer(rawBuffer);
 }

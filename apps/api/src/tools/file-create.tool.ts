@@ -88,13 +88,29 @@ export class FileCreateTool implements AgentTool<CreateFileInput, CreateFileResu
       };
     }
     try {
+      let resolvedContent = input.content;
+      if (
+        input.contentMode === 'html' &&
+        typeof resolvedContent === 'string' &&
+        /\bdata-(?:chart|diagram|icon|delta|status|bar)\s*=/iu.test(resolvedContent)
+      ) {
+        try {
+          const dynamicImport = new Function('specifier', 'return import(specifier)') as (
+            specifier: string,
+          ) => Promise<typeof import('@harness/ai-ppt')>;
+          const { materializePptComponents } = await dynamicImport('@harness/ai-ppt');
+          resolvedContent = materializePptComponents(resolvedContent).html;
+        } catch {
+          // Keep original HTML if component materialization fails to load.
+        }
+      }
       const output = createFileResultSchema.parse(
         await this.artifacts.create({
           sessionId: context.sessionId,
           runId: context.runId,
           toolCallId: context.toolCallId,
           fileName: input.fileName,
-          ...(input.content !== undefined ? { content: input.content } : {}),
+          ...(resolvedContent !== undefined ? { content: resolvedContent } : {}),
           ...(input.contentMode !== undefined ? { contentMode: input.contentMode } : {}),
           ...(input.reviseFileId !== undefined ? { reviseFileId: input.reviseFileId } : {}),
           ...(input.sheets !== undefined ? { sheets: input.sheets } : {}),

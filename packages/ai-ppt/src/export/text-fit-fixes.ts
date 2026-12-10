@@ -62,7 +62,10 @@ export async function applySingleLineFixes(
           for (const child of Array.from(element.children) as HTMLElement[]) {
             // <br> 是作者显式换行，不能改成单行。
             if (child.tagName.toUpperCase() === 'BR') return false;
-            if (!window.getComputedStyle(child).display.includes('inline')) return false;
+            const childDisplay = window.getComputedStyle(child).display;
+            const childText = child.textContent?.trim() ?? '';
+            // 允许空装饰块（如页眉左侧色条 <span class="bar"></span>）与文字同在单行容器内。
+            if (!childDisplay.includes('inline') && childText.length > 0) return false;
             if (!isInlineTextOnly(child)) return false;
           }
           return true;
@@ -70,7 +73,7 @@ export async function applySingleLineFixes(
 
         const countRenderedTextLines = (element: HTMLElement): number => {
           const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
-          const lineTops: number[] = [];
+          const lineBoxes: Array<{ top: number; bottom: number }> = [];
           let current = walker.nextNode();
           while (current) {
             if ((current.nodeValue ?? '').trim().length > 0) {
@@ -78,14 +81,23 @@ export async function applySingleLineFixes(
               range.selectNodeContents(current);
               for (const r of Array.from(range.getClientRects())) {
                 if (r.width <= 0 || r.height <= 0) continue;
-                const bucket = lineTops.find((top) => Math.abs(top - r.top) <= Math.max(4, r.height * 0.4));
-                if (bucket === undefined) lineTops.push(r.top);
+                // 同一行内混排大号数字与小号单位（如 32px "7" + 14px "亿+"）时，
+                // 它们的 top 差可能大于小字号自身高度，但纵向区间会明显重叠。
+                const bucket = lineBoxes.find(
+                  (b) => r.bottom > b.top + 2 && r.top < b.bottom - 2,
+                );
+                if (bucket) {
+                  bucket.top = Math.min(bucket.top, r.top);
+                  bucket.bottom = Math.max(bucket.bottom, r.bottom);
+                } else {
+                  lineBoxes.push({ top: r.top, bottom: r.bottom });
+                }
               }
               range.detach();
             }
             current = walker.nextNode();
           }
-          return lineTops.length;
+          return lineBoxes.length;
         };
 
         const shouldAlignRightInFlex = (

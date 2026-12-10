@@ -57,17 +57,35 @@ export const layoutSchema = z.object({
 
 export type Layout = z.infer<typeof layoutSchema>;
 
+export const coverVariantSchema = z.enum([
+  'default',
+  'memo',
+  'strategy',
+  'ledger',
+  'editorial',
+  'data',
+  'research',
+]);
+
+export type CoverVariant = z.infer<typeof coverVariantSchema>;
+
 export const styleSpecSchema = z.object({
   id: z.string(),
   fontFamily: z.string(),
+  isDark: z.boolean().optional(),
+  coverVariant: coverVariantSchema.optional(),
   colors: z.object({
     primary: z.string(),
     secondary: z.string(),
     background: z.string(),
+    surface: z.string().optional(),
+    border: z.string().optional(),
     text: z.string(),
+    cardText: z.string().optional(),
     muted: z.string(),
     accent: z.string(),
     tableHeader: z.string(),
+    chartPalette: z.array(z.string()).optional(),
   }),
   typography: z.object({
     coverTitle: z.number(),
@@ -80,6 +98,40 @@ export const styleSpecSchema = z.object({
 });
 
 export type StyleSpec = z.infer<typeof styleSpecSchema>;
+
+export const pptThemeIdSchema = z.enum([
+  'honey-orange-memo',
+  'pine-green-strategy',
+  'black-gold-ledger',
+  'rice-paper-annual',
+  'wine-red-data',
+  'marine-blue-research',
+  'ebony-ledger',
+  'cobalt-brand',
+  'teal-academic',
+  'warm-clay-impact',
+  'indigo-diligence',
+  'moss-transform',
+]);
+
+export type PptThemeId = z.infer<typeof pptThemeIdSchema>;
+
+export const pptThemePresetSchema = z.object({
+  id: pptThemeIdSchema,
+  name: z.string(),
+  englishName: z.string(),
+  tag: z.string(),
+  description: z.string(),
+  recommendedFor: z.array(z.string()),
+  style: styleSpecSchema,
+  promptGuidance: z.object({
+    visualGrammar: z.string(),
+    coverSnippet: z.string(),
+    contentSnippet: z.string(),
+  }),
+});
+
+export type PptThemePreset = z.infer<typeof pptThemePresetSchema>;
 
 export type ReviewRecord = {
   slideId: string;

@@ -1,8 +1,9 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ComponentProps } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { AGENT_UI_COPY } from '../config/ui.constants';
+import { buildPptPrompt } from '../config/ppt-themes';
 import { Composer, Conversation, CopyButton } from './conversation';
 
 function renderConversation(
@@ -1718,7 +1719,7 @@ describe('Conversation UX polish', () => {
       state: { label: '新任务', subtitle: '', conversation: [] },
     });
 
-    const starterBtn = screen.getByRole('button', { name: '行业深度调研' });
+    const starterBtn = screen.getByRole('button', { name: '深度调研' });
     expect(starterBtn).toBeInTheDocument();
     fireEvent.click(starterBtn);
 
@@ -1730,7 +1731,7 @@ describe('Conversation UX polish', () => {
     expect(onPromptChange).not.toHaveBeenCalledWith(
       expect.stringContaining('已有草稿内容'),
     );
-    expect(screen.getByRole('button', { name: '制作汇报演示' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'PPT 演示' })).toBeInTheDocument();
   });
 
   it('renders retry action on failed and cancelled assistant messages and triggers onRetryPrompt', () => {
@@ -2005,5 +2006,57 @@ describe('Conversation stick-to-bottom during streaming', () => {
     } finally {
       raf.restore();
     }
+  });
+
+  it('toggles PPT template gallery from starter button and selects a template', () => {
+    const onTogglePptMode = vi.fn();
+    const onSelectPptStyle = vi.fn();
+    const { rerender } = renderConversation({
+      state: { label: '新任务', subtitle: '', conversation: [] },
+      pptMode: false,
+      pptStyleId: 'freestyle',
+      onTogglePptMode,
+      onSelectPptStyle,
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'PPT 演示' }));
+    expect(onTogglePptMode).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <Conversation
+        state={{ label: '新任务', subtitle: '', conversation: [] }}
+        error={null}
+        onDismissError={() => undefined}
+        onFocusWorkbench={() => undefined}
+        prompt=""
+        submitting={false}
+        serviceState="ready"
+        composerMode="new-run"
+        onPromptChange={() => undefined}
+        onSubmit={() => undefined}
+        pptMode={true}
+        pptStyleId="freestyle"
+        onTogglePptMode={onTogglePptMode}
+        onSelectPptStyle={onSelectPptStyle}
+      />,
+    );
+
+    const gallery = screen.getByRole('region', { name: 'PPT 模板选择' });
+    expect(gallery).toBeInTheDocument();
+    expect(within(gallery).getByRole('button', { name: /自由风格/ })).toBeInTheDocument();
+    expect(within(gallery).getByText('琥珀橙备忘录')).toBeInTheDocument();
+    expect(within(gallery).getByText('黑金账本')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /黑金账本/ }));
+    expect(onSelectPptStyle).toHaveBeenCalledWith('black-gold-ledger');
+  });
+
+  it('formats PPT prompts with styleId for freestyle and preset themes', () => {
+    expect(buildPptPrompt('2026 AI 行业复盘', 'freestyle')).toBe(
+      '请制作一份演示文稿（PPT），使用自由风格（styleId: freestyle）。主题：2026 AI 行业复盘',
+    );
+    expect(buildPptPrompt('Q4 具身智能监测', 'black-gold-ledger')).toBe(
+      '请制作一份演示文稿（PPT），使用模板「黑金账本」（styleId: black-gold-ledger）。主题：Q4 具身智能监测',
+    );
   });
 });

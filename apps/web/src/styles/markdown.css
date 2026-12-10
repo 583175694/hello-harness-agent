@@ -280,12 +280,61 @@
 }
 .markdown-content img {
   display: block;
-  max-width: 100%;
+  width: auto;
+  max-width: min(100%, 480px);
+  max-height: 320px;
   height: auto;
+  object-fit: cover;
   margin: 14px 0 var(--markdown-flow-space);
-  border: 1px solid var(--markdown-border-subtle);
-  border-radius: 7px;
+  border: none;
+  border-radius: 8px;
+  outline: 1px solid oklch(0 0 0 / 0.1);
+  outline-offset: -1px;
   background: var(--theme-surface);
+}
+:root[data-theme='dark'] .markdown-content img {
+  outline-color: oklch(1 0 0 / 0.1);
+}
+.markdown-content--report img {
+  max-width: min(100%, 640px);
+  max-height: 400px;
+}
+.markdown-content [data-streamdown='image-wrapper'] {
+  display: block;
+  width: fit-content;
+  max-width: min(100%, 480px);
+  margin: 14px 0 var(--markdown-flow-space);
+}
+.markdown-content--report [data-streamdown='image-wrapper'] {
+  max-width: min(100%, 640px);
+}
+.markdown-content [data-streamdown='image-wrapper'] img {
+  width: 100%;
+  max-width: 100%;
+  margin: 0;
+}
+.markdown-content [data-streamdown='image-wrapper'] button {
+  background: oklch(0.16 0 0 / 0.72);
+  color: #ffffff;
+  border: 1px solid oklch(1 0 0 / 0.18);
+  border-radius: 6px;
+  box-shadow: 0 2px 8px oklch(0 0 0 / 0.24);
+  backdrop-filter: blur(8px);
+  transition-property: opacity, background-color, scale;
+  transition-duration: 150ms;
+  transition-timing-function: ease-out;
+  -webkit-tap-highlight-color: transparent;
+}
+@media (hover: hover) {
+  .markdown-content [data-streamdown='image-wrapper'] button:hover {
+    background: oklch(0.12 0 0 / 0.88);
+    color: #ffffff;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .markdown-content [data-streamdown='image-wrapper'] button:not(:disabled):active {
+    scale: 0.96;
+  }
 }
 
 /* Streamdown's styling contract exposes stable data attributes. Keep these

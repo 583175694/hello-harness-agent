@@ -1,5 +1,6 @@
 import type { FactoryProvider, Type } from '@nestjs/common';
 import { WebSearchTool } from './web-search.tool';
+import { ImageSearchTool } from './image-search.tool';
 import { WebFetchTool } from './web-fetch.tool';
 import type { AgentTool } from './agent-tool.types';
 import { ApprovalTestTool } from './approval-test.tool';
@@ -28,6 +29,8 @@ export const AGENT_TOOLS = Symbol('AGENT_TOOLS');
 export const AGENT_TOOL_CLASSES = [
   // 网页搜索工具，负责从外部 Provider 发现候选线索。
   WebSearchTool,
+  // 通用图片搜索工具，负责从多图源检索并缓存配图。
+  ImageSearchTool,
   // 网页读取工具，负责获取并筛选可定位原文。
   WebFetchTool,
   ApprovalTestTool,

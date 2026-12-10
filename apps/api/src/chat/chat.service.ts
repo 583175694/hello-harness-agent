@@ -35,6 +35,8 @@ import {
   mcpResourcesListInputSummarySchema,
   readMcpResourceInputSummarySchema,
   mcpAddServerInputSummarySchema,
+  imageSearchInputSummarySchema,
+  imageSearchToolResultSchema,
 } from '@harness/agent-protocol';
 import type {
   BuiltinToolPreviewResult,
@@ -50,6 +52,8 @@ import type {
   ResearchSourceSnapshot,
   RunObservability,
   SearchToolResult,
+  ImageSearchInputSummary,
+  ImageSearchToolResult,
   FileSearchResult,
   FileReadLinesResult,
   FileReadResult,
@@ -294,6 +298,7 @@ export class ChatService {
       }
       if (event.type === 'tool.started') {
         const isWebSearch = event.toolName === AGENT_TOOL_NAMES.webSearch;
+        const isImageSearch = event.toolName === AGENT_TOOL_NAMES.imageSearch;
         const isToolSearch = event.toolName === AGENT_TOOL_NAMES.toolSearch;
         const isExternalTool = isExternalPresentation(event.toolName);
         const isFetch = event.toolName === AGENT_TOOL_NAMES.webFetch;
@@ -318,10 +323,13 @@ export class ChatService {
         const isMcpAddServer = event.toolName === AGENT_TOOL_NAMES.mcpAddServer;
         const fetchInput = isFetch ? this.asWebFetchInput(event.input) : undefined;
         const searchInput = isWebSearch ? this.asSearchInput(event.input) : undefined;
+        const imageSearchInput = isImageSearch
+          ? this.asImageSearchInput(event.input)
+          : undefined;
         const toolSearchInput = isToolSearch
           ? toolSearchInputSummarySchema.safeParse(event.input)
           : undefined;
-        let toolSummary = searchInput?.query ?? '';
+        let toolSummary = searchInput?.query ?? imageSearchInput?.query ?? '';
         if (fetchInput) {
           toolSummary = `读取 ${fetchInput.urls.length} 个网页`;
         } else if (isToolSearch) {
@@ -739,6 +747,20 @@ export class ChatService {
             roundSequence: event.roundSequence,
             blockSequence: event.blockSequence,
           };
+        } else if (isImageSearch) {
+          yield {
+            type: 'tool.started',
+            messageId: prepared.assistantMessageId,
+            blockId: block.id,
+            toolCallId: event.toolCallId,
+            toolName: AGENT_TOOL_NAMES.imageSearch,
+            title: block.title,
+            input: imageSearchInput ?? { query: '' },
+            startedAt: event.startedAt,
+            roundId: event.roundId,
+            roundSequence: event.roundSequence,
+            blockSequence: event.blockSequence,
+          };
         } else if (isExternalTool) {
           yield {
             type: 'tool.started',
@@ -761,6 +783,7 @@ export class ChatService {
       }
       if (event.type === 'tool.completed') {
         const isWebSearch = event.toolName === AGENT_TOOL_NAMES.webSearch;
+        const isImageSearch = event.toolName === AGENT_TOOL_NAMES.imageSearch;
         const isToolSearch = event.toolName === AGENT_TOOL_NAMES.toolSearch;
         const isExternalTool = isExternalPresentation(event.toolName);
         const isFetch = event.toolName === AGENT_TOOL_NAMES.webFetch;
@@ -789,6 +812,7 @@ export class ChatService {
         const genericOutputPreview =
           !isExternalTool &&
           !isWebSearch &&
+          !isImageSearch &&
           !isFetch &&
           !isBash &&
           !isExecuteCommand &&
@@ -802,6 +826,9 @@ export class ChatService {
         const fetchResult = isFetch ? (event.output as WebFetchResult) : undefined;
         const jobToolResult = isJobTool ? this.toSandboxJobToolTextResult(event.output) : undefined;
         const searchResult = isWebSearch ? this.asSearchToolResult(event.output) : undefined;
+        const imageSearchResult = isImageSearch
+          ? this.asImageSearchToolResult(event.output)
+          : undefined;
         const toolSearchResult = isToolSearch
           ? this.asToolSearchResultSummary(event.input, event.output)
           : undefined;
@@ -834,6 +861,9 @@ export class ChatService {
             : undefined;
         const fetchInput = isFetch ? this.asWebFetchInput(event.input) : undefined;
         const searchInput = isWebSearch ? this.asSearchInput(event.input) : undefined;
+        const imageSearchInput = isImageSearch
+          ? this.asImageSearchInput(event.input)
+          : undefined;
         const externalOutputPreview = isExternalTool
           ? externalToolOutputPreview(event.output)
           : undefined;
@@ -852,6 +882,14 @@ export class ChatService {
             completedAt: event.completedAt,
             durationMs: event.durationMs,
             result: searchResult,
+          });
+        } else if (imageSearchResult) {
+          projection.recordImageSearchCompleted({
+            toolCallId: event.toolCallId,
+            toolInput: imageSearchInput ?? { query: '' },
+            completedAt: event.completedAt,
+            durationMs: event.durationMs,
+            result: imageSearchResult,
           });
         } else if (isExternalTool && externalOutputPreview) {
           const inputRecord = summarizeExternalToolInput(event.input);
@@ -1126,6 +1164,7 @@ export class ChatService {
             jobToolResult,
             jobToolName: isJobTool ? event.toolName : undefined,
             searchResult,
+            imageSearchResult,
             toolSearchResult,
             builtinPreviewResult,
             externalTool: isExternalTool
@@ -1216,6 +1255,20 @@ export class ChatService {
             completedAt: event.completedAt,
             durationMs: event.durationMs,
             result: searchResult,
+            roundId: event.roundId,
+            roundSequence: event.roundSequence,
+            blockSequence: event.blockSequence,
+          };
+        } else if (imageSearchResult) {
+          yield {
+            type: 'tool.completed',
+            messageId: prepared.assistantMessageId,
+            blockId,
+            toolCallId: event.toolCallId,
+            toolName: AGENT_TOOL_NAMES.imageSearch,
+            completedAt: event.completedAt,
+            durationMs: event.durationMs,
+            result: imageSearchResult,
             roundId: event.roundId,
             roundSequence: event.roundSequence,
             blockSequence: event.blockSequence,
@@ -1766,6 +1819,17 @@ export class ChatService {
     return { query: '' };
   }
 
+  private asImageSearchToolResult(output: unknown): ImageSearchToolResult | undefined {
+    const parsed = imageSearchToolResultSchema.safeParse(output);
+    return parsed.success ? parsed.data : undefined;
+  }
+
+  private asImageSearchInput(input: unknown): ImageSearchInputSummary {
+    const parsed = imageSearchInputSummarySchema.safeParse(input);
+    if (parsed.success) return parsed.data;
+    return this.asSearchInput(input);
+  }
+
   // 从 Runtime 未知输入中读取批量网页 Fetch 参数。
   private asWebFetchInput(input: unknown): WebFetchInput {
     if (
@@ -1788,6 +1852,12 @@ export class ChatService {
     }
     if (toolName === AGENT_TOOL_NAMES.webSearch) {
       return { toolName: AGENT_TOOL_NAMES.webSearch, input: this.asSearchInput(input) } as const;
+    }
+    if (toolName === AGENT_TOOL_NAMES.imageSearch) {
+      return {
+        toolName: AGENT_TOOL_NAMES.imageSearch,
+        input: this.asImageSearchInput(input),
+      } as const;
     }
     if (toolName === AGENT_TOOL_NAMES.toolSearch) {
       const parsed = toolSearchInputSummarySchema.safeParse(input);
@@ -2243,6 +2313,7 @@ export class ChatService {
     jobToolResult?: { text: string };
     jobToolName?: string;
     searchResult?: SearchToolResult;
+    imageSearchResult?: ImageSearchToolResult;
     toolSearchResult?: { query: string; matchedTools: string[]; activatedCount: number };
     builtinPreviewResult?: BuiltinToolPreviewResult;
     externalTool?: { publicName: string; input: unknown };
@@ -2291,6 +2362,9 @@ export class ChatService {
     }
     if (input.searchResult) {
       return `找到 ${input.searchResult.results?.length ?? 0} 个结果`;
+    }
+    if (input.imageSearchResult) {
+      return `找到 ${input.imageSearchResult.results.length} 张配图`;
     }
     if (input.toolSearchResult) {
       const count = input.toolSearchResult.matchedTools.length;

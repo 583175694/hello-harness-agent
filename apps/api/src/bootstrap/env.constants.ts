@@ -19,6 +19,16 @@ export const ENV_KEYS = {
   serperSearchUrl: 'SERPER_SEARCH_URL',
   // Serper 搜索密钥对应的环境变量。
   serperSearchApiKey: 'SERPER_SEARCH_API_KEY',
+  // 图片搜索启用的 Provider 列表（逗号分隔，按优先级路由）。
+  imageSearchProviders: 'IMAGE_SEARCH_PROVIDERS',
+  // Pexels 图片搜索 API Key。
+  pexelsApiKey: 'PEXELS_API_KEY',
+  // Pexels 图片搜索 API URL。
+  pexelsApiUrl: 'PEXELS_API_URL',
+  // Pixabay 图片搜索 API Key。
+  pixabayApiKey: 'PIXABAY_API_KEY',
+  // Pixabay 图片搜索 API URL。
+  pixabayApiUrl: 'PIXABAY_API_URL',
   cosSecretId: 'COS_SECRET_ID',
   cosSecretKey: 'COS_SECRET_KEY',
   cosBucket: 'COS_BUCKET',
@@ -51,4 +61,10 @@ export const ENV_DEFAULTS = {
   bochaSearchUrl: 'https://api.bochaai.com/v1/web-search',
   // Serper 搜索 Provider 的默认 endpoint。
   serperSearchUrl: 'https://google.serper.dev/search',
+  // 图片搜索默认启用的 Provider 优先级列表。
+  imageSearchProviders: 'pexels,pixabay',
+  // Pexels 图片搜索默认 endpoint。
+  pexelsApiUrl: 'https://api.pexels.com/v1/search',
+  // Pixabay 图片搜索默认 endpoint。
+  pixabayApiUrl: 'https://pixabay.com/api/',
 } as const;

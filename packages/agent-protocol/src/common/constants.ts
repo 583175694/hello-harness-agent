@@ -79,12 +79,16 @@ export const AGENT_PROTOCOL_LIMITS = {
   toolOutputPreviewMaxBytes: 8192,
   // AgentRunDetail.researchProjection 归档后 UTF-8 字节上限（防御性）。
   researchProjectionMaxBytes: 512_000,
+  // 图片搜索单次返回的最大图片数量。
+  imageSearchResultsMax: 5,
 } as const;
 
 // 集中维护协议中稳定的工具标识。
 export const AGENT_TOOL_NAMES = {
   // 网页检索工具在 Function Calling 协议中的稳定名称。
   webSearch: 'web_search',
+  // 图片检索工具在 Function Calling 协议中的稳定名称。
+  imageSearch: 'image_search',
   // 网页读取工具在 Function Calling 协议中的稳定名称。
   webFetch: 'web_fetch',
   searchFile: 'search_file',
@@ -186,6 +190,12 @@ export const AGENT_ERROR_CODES = {
   searchTimeout: 'SEARCH_TIMEOUT',
   // 搜索 Provider 返回了不可用或错误响应。
   searchProviderFailed: 'SEARCH_PROVIDER_FAILED',
+  // 图片搜索请求在外部取消信号触发后终止。
+  imageSearchCancelled: 'IMAGE_SEARCH_CANCELLED',
+  // 图片搜索 Provider 在规定时间内没有返回。
+  imageSearchTimeout: 'IMAGE_SEARCH_TIMEOUT',
+  // 图片搜索 Provider 返回了不可用或错误响应。
+  imageSearchProviderFailed: 'IMAGE_SEARCH_PROVIDER_FAILED',
   // 网页读取工具参数不符合批量输入约束。
   fetchInputInvalid: 'FETCH_INPUT_INVALID',
   // 网页读取目标 URL 超过允许长度。

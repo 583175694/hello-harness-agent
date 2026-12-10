@@ -3,6 +3,8 @@ import { AGENT_TOOL_NAMES, normalizeSourceUrl } from '@harness/agent-protocol';
 import type {
   ResearchSourceSnapshot,
   SearchToolResult,
+  ImageSearchInputSummary,
+  ImageSearchToolResult,
   FileSearchResult,
   FileReadLinesResult,
   FileReadResult,
@@ -38,6 +40,7 @@ type ToolOutputPreviewFields = {
 
 type ToolProjectionInput =
   | { toolName: typeof AGENT_TOOL_NAMES.webSearch; input: { query: string } }
+  | { toolName: typeof AGENT_TOOL_NAMES.imageSearch; input: ImageSearchInputSummary }
   | { toolName: typeof AGENT_TOOL_NAMES.toolSearch; input: { query: string; limit?: number } }
   | { toolName: typeof AGENT_TOOL_NAMES.webFetch; input: WebFetchInput }
   | { toolName: typeof AGENT_TOOL_NAMES.approvalTest; input: { message: string } }
@@ -150,6 +153,25 @@ export class ResearchProjectionCollector {
       completedAt: input.completedAt,
       durationMs: input.durationMs,
       ...this.previewFields(input),
+    });
+  }
+
+  recordImageSearchCompleted(input: {
+    toolCallId: string;
+    toolInput: ImageSearchInputSummary;
+    completedAt: string;
+    durationMs: number;
+    result: ImageSearchToolResult;
+  }): void {
+    this.executions.push({
+      toolCallId: input.toolCallId,
+      toolName: AGENT_TOOL_NAMES.imageSearch,
+      input: input.toolInput,
+      status: 'completed',
+      startedAt: this.startedAt(input.completedAt, input.durationMs),
+      completedAt: input.completedAt,
+      durationMs: input.durationMs,
+      resultCount: input.result.results.length,
     });
   }
 
@@ -683,6 +705,8 @@ export class ResearchProjectionCollector {
     };
     if (input.toolName === AGENT_TOOL_NAMES.webFetch)
       return { ...base, toolName: AGENT_TOOL_NAMES.webFetch, input: input.input };
+    if (input.toolName === AGENT_TOOL_NAMES.imageSearch)
+      return { ...base, toolName: AGENT_TOOL_NAMES.imageSearch, input: input.input };
     if (input.toolName === AGENT_TOOL_NAMES.toolSearch)
       return { ...base, toolName: AGENT_TOOL_NAMES.toolSearch, input: input.input };
     if (input.toolName === AGENT_TOOL_NAMES.approvalTest)

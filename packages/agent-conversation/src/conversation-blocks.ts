@@ -120,7 +120,7 @@ function toolActivityCompletedSummary(
     }
     return next;
   }
-  if (event.toolName === 'web_search') return currentSummary;
+  if (event.toolName === 'web_search' || event.toolName === 'image_search') return currentSummary;
   if (event.toolName === 'tool_search') {
     const count = event.result.matchedTools.length;
     return count > 0 ? `找到 ${count} 个工具` : '未找到匹配工具';

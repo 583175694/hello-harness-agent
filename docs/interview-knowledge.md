@@ -1276,7 +1276,28 @@ Host 在 `skills.read` 侧校验存在性、版本与 `modelCallable`；Skill �
 
 **已知边界**：图片省略只在单轮内生效，下一轮会从 `messageAttachment` 重建 `image_ref` 重新计算（触发条件接近 566K 输入预算，而压缩阈值是 40K，正常路径走不到；要做持久化需新增记录已省略 `fileId` 的字段）。每次请求现签 COS URL 会打断供应商的 KV prefix cache，彻底解法是接 DeepSeek Files API 的稳定 `file_id`。另外 WebP 预览（1600px / quality 82）省的是传输字节和请求体大小，不省 token，两者别混讲。
 
-## 27. 追加规则
+## 27. 通用图片搜索工具：多源抽象、同源缓存与前端图文渲染（2026-12）
+
+**一、技术选型与能力边界**
+- 参照 `web_search` / `web_fetch`，将图片检索抽象为通用原子工具 `image_search`，一处建设同时服务聊天 Markdown 回复、正式报告、HTML 交付物与后续 PPT 配图，而不是绑定在 `ppt_export` 内部。
+- 内部通过 `ImageSearchProviderAdapter` + `IMAGE_SEARCH_PROVIDERS_TOKEN` 封装多图源（目前已接入 Pexels 与 Pixabay），通过 `IMAGE_SEARCH_PROVIDERS=pexels,pixabay` 控制优先级与降级；对外契约（`imageSearchToolResultSchema`）只暴露标准化元数据与同源 URL，上层模型与前端完全无感。
+- 当前边界：仅覆盖免版权摄影图库检索与本地磁盘缓存，不包含 AI 生图与分布式对象存储同步（多实例部署需将 `media-cache` 挂载共享盘或切至 COS）。
+
+**二、真实遇到的难点与踩坑**
+1. **图源参数与链接时效差异**：Pexels 使用 `orientation=landscape|portrait|square` 与十六进制/英文颜色；Pixabay 仅支持 `horizontal|vertical`、`q` 上限 100 字符、颜色仅支持 14 个固定枚举且返回的临时下载链接约 24 小时过期。
+2. **预览 CSP 与国内网络限制**：仓库 HTML 预览强约束 `img-src 'self' data:`，外链图片会被直接拦截；同时国内服务器/用户浏览器直连海外图库 CDN 延迟高且偶发裂图。
+3. **Streamdown 图片 hover 蒙版错位**：给 `.markdown-content img` 加上 `max-height: 320px` 后，宽图在高度受限时 `width: auto` 缩窄，但外层 `[data-streamdown='image-wrapper']` 仍停留在原 `max-width`，导致图片右侧多出一截灰色蒙版；同时浅底黑字的下载按钮在图片暗/亮角上对比度不足。
+
+**三、方案与工程取舍**
+- **同源缓存代理（`/api/media/images/:fileName`）**：服务端拿到候选后即刻并发拉取并原子落盘（`.tmp` + `rename`）到 `<ARTIFACT_ROOT>/media-cache/images/`，工具返回 `/api/media/images/<provider>-<id>.<ext>`。相比直接返回外链，一次解决国内访问慢、Pixabay 链接过期、HTML 预览 CSP 拦截及后续 PPTX 导出内联四个问题；接口侧用严格正则白名单 `/^[a-z0-9-]+-[a-zA-Z0-9_-]{1,80}\.(?:jpg|jpeg|png|webp)$/` 防路径穿越。
+- **主源失败自动降级与冗余拉取**：按 `count + 2` 拉取候选并限流并发下载，单张下载失败静默跳过、主源异常自动切次源，保证最终返回可用图片；对重复查询做 10 分钟内存 TTL 缓存节省外部配额。
+- **前端样式对齐**：将 `max-width` 上移到 `[data-streamdown='image-wrapper']`，内层 `img` 设为 `width: 100%; object-fit: cover;`，使蒙版与图片严格等宽；下载按钮改为深色半透明毛玻璃（`oklch(0.16 0 0 / 0.72)` + 白字）并用 `outline: 1px solid oklch(0 0 0 / 0.1)` 替代边框，避免杂色边缘。
+
+**四、面试表述（可由代码与测试直接验证）**
+
+> 为了让聊天 Markdown、报告和 HTML 交付物都能稳定配图，我把 `image_search` 做成了和 `web_search` 同级的通用工具：内部用 `ImageSearchProviderAdapter` 屏蔽 Pexels/Pixabay 的参数与限流差异并支持优先级降级；服务端落盘缓存后通过 `/api/media/images/:fileName` 同源分发，既绕开 HTML 预览的 `img-src 'self'` CSP 限制和海外 CDN 抖动，也为后续 PPTX 导出内联图片复用同一份本地资产。
+
+## 28. 追加规则
 
 每个阶段只追加四类内容：
 

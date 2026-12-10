@@ -33,6 +33,20 @@ export const envSchema = z
       (value) => (value === '' ? undefined : value),
       z.string().min(1).optional(),
     ),
+    IMAGE_SEARCH_PROVIDERS: z.preprocess(
+      (value) => (value === '' ? undefined : value),
+      z.string().min(1).default(ENV_DEFAULTS.imageSearchProviders),
+    ),
+    PEXELS_API_KEY: z.preprocess(
+      (value) => (value === '' ? undefined : value),
+      z.string().min(1).optional(),
+    ),
+    PEXELS_API_URL: z.string().url().default(ENV_DEFAULTS.pexelsApiUrl),
+    PIXABAY_API_KEY: z.preprocess(
+      (value) => (value === '' ? undefined : value),
+      z.string().min(1).optional(),
+    ),
+    PIXABAY_API_URL: z.string().url().default(ENV_DEFAULTS.pixabayApiUrl),
     COS_SECRET_ID: z.string().min(1).optional(),
     COS_SECRET_KEY: z.string().min(1).optional(),
     COS_BUCKET: z.string().min(1).optional(),

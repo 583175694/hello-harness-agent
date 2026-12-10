@@ -110,6 +110,7 @@ export function toolInputSummary(toolName: string, input: ToolCopyInput): string
   if (toolName === 'job_list') return '列出后台 job';
   if (toolName === 'execute_command') return input.command ?? '';
   if (toolName === 'web_search') return input.query ?? '';
+  if (toolName === 'image_search') return input.query ?? '';
   if (toolName === 'tool_search') return input.query ?? '';
   if (toolName === 'memory_write') {
     const action = typeof input.action === 'string' ? input.action : '';
@@ -155,6 +156,7 @@ export function toolTitle(toolName: string, input: ToolCopyInput): string {
   if (toolName === 'job_kill') return '终止后台 job';
   if (toolName === 'execute_command') return '执行命令';
   if (toolName === 'web_search') return `搜索：${input.query}`;
+  if (toolName === 'image_search') return `搜索图片：${input.query}`;
   if (toolName === 'tool_search') return input.query ? `检索工具：${input.query}` : '检索工具';
   if (toolName === 'memory_write') return '写入记忆';
   if (toolName === 'skills.list') return input.query ? `列出技能：${input.query}` : '列出技能';
@@ -225,6 +227,7 @@ export function toolRunningDetail(toolName: string): string {
   if (toolName === 'job_kill') return '正在终止后台 job';
   if (toolName === 'execute_command') return '正在执行命令';
   if (toolName === 'web_search') return '正在搜索公开网页';
+  if (toolName === 'image_search') return '正在搜索配图';
   if (toolName === 'tool_search') return '正在检索可用工具';
   if (toolName === 'memory_write') return '正在写入记忆';
   if (toolName === 'skills.list') return '正在列出可用技能';
@@ -252,6 +255,7 @@ export function persistedCompletedDetail(toolName: string): string {
   if (toolName === 'job_kill') return '已终止后台 job';
   if (toolName === 'execute_command') return '命令执行已完成';
   if (toolName === 'web_search') return '公开网页检索已完成';
+  if (toolName === 'image_search') return '配图搜索已完成';
   if (toolName === 'tool_search') return '工具检索已完成';
   if (toolName === 'memory_write') return '记忆操作已完成';
   if (toolName === 'skills.list') return '技能列表已获取';
@@ -319,6 +323,7 @@ export function persistedOutputSummary(input: {
   if (input.toolName === 'ppt_export') return 'PPT 导出已完成';
   if (input.toolName === 'execute_command') return '命令执行已完成';
   if (input.toolName === 'web_search') return `返回 ${input.resultCount ?? 0} 条网页结果`;
+  if (input.toolName === 'image_search') return `返回 ${input.resultCount ?? 0} 张配图`;
   if (input.toolName === 'get_current_time') {
     return input.outputPreview?.trim() || '当前时间已获取';
   }
@@ -428,6 +433,7 @@ export function liveOutputSummary(input: {
   if (input.toolName === 'job_kill') return '已终止后台 job';
   if (input.toolName === 'execute_command') return '命令执行已完成';
   if (input.toolName === 'web_search') return `返回 ${input.searchResultCount ?? 0} 条网页结果`;
+  if (input.toolName === 'image_search') return `返回 ${input.searchResultCount ?? 0} 张配图`;
   if (input.toolName === 'tool_search' && input.toolSearch) {
     return formatToolSearchMatchedSummary(input.toolSearch.matchedTools);
   }
@@ -456,7 +462,9 @@ export function liveToolCounts(
 ): number | undefined {
   if (
     completedEvent &&
-    (completedEvent.toolName === 'web_search' || completedEvent.toolName === 'web_fetch')
+    (completedEvent.toolName === 'web_search' ||
+      completedEvent.toolName === 'image_search' ||
+      completedEvent.toolName === 'web_fetch')
   ) {
     const result = completedEvent.result as { results?: unknown[] } | undefined;
     return result?.results?.length;

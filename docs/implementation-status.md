@@ -901,3 +901,28 @@ C7 MVP 完成「写 Tool + 写入时 embed + 编译前向量召回 + K5 注入 +
 | P1 | GitHub Actions 自动发布、迁移与冒烟回滚 + Staging 环境 | 消除手工部署风险，隔离研发测试与生产环境 | planned |
 | P2 | Agent 离线评测集（Eval）+ 线上 Bad Case 回流 + FinOps 预算 | 保障 Prompt/工具迭代质量可控、Token 成本可治理 | planned |
 | P2 | 核心服务独立部署 + Run 队列/SSE 总线外置解耦 | 消除混部干扰，支持零停机发布与多实例扩展 | planned |
+
+---
+
+## 15. 通用图片搜索工具与同源媒体缓存（2026-12-10，已完成）
+
+### 15.1 已完成能力
+
+1. **对外单一通用工具 `image_search`**（[image-search.tool.ts](../apps/api/src/tools/image-search.tool.ts)）：
+   - 与 `web_search`、`web_fetch` 同级的基础检索能力，支持 `query`、`orientation`（`landscape` / `portrait` / `square`）、`color`、`count`（默认 3，上限 5）。
+   - 已在 `packages/agent-protocol`、`packages/agent-conversation`、`apps/api/src/chat/chat.service.ts`、`apps/api/src/projection/research-projection.collector.ts` 与 `apps/api/src/agent-runtime/tool-batch-scheduler.ts` 全链路注册，支持同批只读并行与 Run 级幂等去重。
+2. **可扩展多图源内部层**（`apps/api/src/image-search/`）：
+   - 定义 `ImageSearchProviderAdapter` 接口与 `IMAGE_SEARCH_PROVIDERS_TOKEN` 多源注入列表（[image-search.module.ts](../apps/api/src/image-search/image-search.module.ts)），当前已接入 `PexelsImageProvider`（[pexels-image.provider.ts](../apps/api/src/image-search/providers/pexels-image.provider.ts)）与 `PixabayImageProvider`（[pixabay-image.provider.ts](../apps/api/src/image-search/providers/pixabay-image.provider.ts)）。
+   - `ImageSearchService` 读取 `IMAGE_SEARCH_PROVIDERS`（逗号分隔，默认 `pexels,pixabay`）按优先级路由：主源失败自动降级次源、候选不足自动补位，并提供 10 分钟查询内存缓存。
+3. **同源本地媒体缓存与分发**：
+   - `ImageMediaCacheService`（[image-media-cache.service.ts](../apps/api/src/image-search/image-media-cache.service.ts)）将选中图片原子落盘至 `<ARTIFACT_ROOT>/media-cache/images/`（并发下载去重 + 8MB 上限 + 正则文件名白名单防路径穿越）。
+   - `ImageMediaController`（[image-media.controller.ts](../apps/api/src/image-search/image-media.controller.ts)）提供 `@Public()` 端点 `GET /api/media/images/:fileName`（强缓存头 + `nosniff`），工具统一返回 `/api/media/images/...` 同源路径，直接兼容聊天 Markdown、正式报告与带 `img-src 'self' data:` CSP 的 HTML Artifact 预览。
+4. **前端图文展示与交互细节优化**（[markdown.css](../apps/web/src/styles/markdown.css)、[styles.css](../apps/web/src/styles.css)）：
+   - 聊天正文图片限制为 `max-width: min(100%, 480px); max-height: 320px; object-fit: cover;`，报告内为 `640×400px`；采用 `1px` 内嵌纯黑/纯白透明度描边（`oklch(0 0 0 / 0.1)` / `oklch(1 0 0 / 0.1)`）。
+   - 修复 Streamdown `image-wrapper` 与内层 `<img>` 在 `max-height` 裁剪下右侧多出灰色 hover 蒙版的问题；将图片右下角下载按钮优化为深色半透明毛玻璃样式；取消 PPT 模板分类 tab（`.ppt-gallery__tab`）字重加粗（`500 → 400`）。
+
+### 15.2 验证记录
+
+- 单元测试：`apps/api/test/unit/image-search/`（4 个文件）与 `apps/api/test/unit/tools/image-search.tool.spec.ts` 共 6 个测试文件、15 条用例全部通过；`apps/web/src/components/markdown-content.test.tsx` 4 条用例通过。
+- 类型检查：全仓 `pnpm typecheck` 通过，0 错误。
+- 端到端实测：聊天直接图文回复、正式 Markdown 报告以及带严格 CSP 的单页 HTML 图文攻略均已正常检索并加载同源配图。

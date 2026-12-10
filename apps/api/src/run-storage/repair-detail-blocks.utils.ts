@@ -24,6 +24,7 @@ function displayToolName(execution: ToolExecutionSnapshot): string {
 
 function executionTitle(execution: ToolExecutionSnapshot): string {
   if (execution.toolName === 'web_search') return `搜索：${execution.input.query}`;
+  if (execution.toolName === 'image_search') return `搜索图片：${execution.input.query}`;
   if (execution.toolName === AGENT_TOOL_NAMES.externalTool) return execution.publicName;
   if (execution.toolName === 'bash' && execution.input.description)
     return execution.input.description;

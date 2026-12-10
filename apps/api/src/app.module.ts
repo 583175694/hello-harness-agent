@@ -17,6 +17,7 @@ import { AuthModule } from './auth/auth.module';
 import { SkillsModule } from './skills/skills.module';
 import { MemoryModule } from './memory/memory.module';
 import { UsageModule } from './usage/usage.module';
+import { ImageSearchModule } from './image-search/image-search.module';
 
 @Module({
   imports: [
@@ -27,6 +28,7 @@ import { UsageModule } from './usage/usage.module';
     AuthModule,
     SkillsModule,
     MemoryModule,
+    ImageSearchModule,
     ToolsModule,
     ChatModule,
     RunsModule,

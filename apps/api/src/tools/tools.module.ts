@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 
 import { SearchModule } from '../search/search.module';
+import { ImageSearchModule } from '../image-search/image-search.module';
 import { WebFetchModule } from '../web-fetch/web-fetch.module';
 import { FilesModule } from '../files/files.module';
 import { ArtifactsModule } from '../artifacts/artifacts.module';
@@ -16,6 +17,7 @@ import { ToolExposureModule } from './tool-exposure/tool-exposure.module';
   imports: [
     ToolExposureModule,
     SearchModule,
+    ImageSearchModule,
     WebFetchModule,
     FilesModule,
     ArtifactsModule,

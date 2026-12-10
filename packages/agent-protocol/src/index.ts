@@ -238,6 +238,35 @@ export const searchToolResultSchema = z.object({
   results: z.array(searchResultSchema).max(AGENT_PROTOCOL_LIMITS.searchResultsMax),
 });
 
+export const imageSearchOrientationSchema = z.enum(['landscape', 'portrait', 'square']);
+
+export const imageSearchInputSummarySchema = z.object({
+  query: z.string().min(1),
+  orientation: imageSearchOrientationSchema.optional(),
+  color: z.string().min(1).optional(),
+  count: z.number().int().min(1).max(AGENT_PROTOCOL_LIMITS.imageSearchResultsMax).optional(),
+});
+
+export const imageSearchResultItemSchema = z.object({
+  id: z.string().min(1),
+  provider: z.string().min(1),
+  url: z.string().min(1),
+  sourceUrl: z.string().url().optional(),
+  width: z.number().int().positive(),
+  height: z.number().int().positive(),
+  avgColor: z.string().optional(),
+  alt: z.string().optional(),
+  photographer: z.string().optional(),
+  photographerUrl: z.string().url().optional(),
+});
+
+// 定义 image_search 返回给模型和前端的统一结果（屏蔽底层多图源差异）。
+export const imageSearchToolResultSchema = z.object({
+  query: z.string().min(1),
+  providers: z.array(z.string().min(1)),
+  results: z.array(imageSearchResultItemSchema).max(AGENT_PROTOCOL_LIMITS.imageSearchResultsMax),
+});
+
 // 定义 assistant metadata 中可恢复的工具执行摘要。
 const toolExecutionBaseSchema = z.object({
   toolCallId: z.string().min(1),
@@ -315,6 +344,10 @@ export const toolExecutionSnapshotSchema = z.discriminatedUnion('toolName', [
   toolExecutionBaseSchema.extend({
     toolName: z.literal('web_search'),
     input: z.object({ query: z.string().min(1) }),
+  }),
+  toolExecutionBaseSchema.extend({
+    toolName: z.literal(AGENT_TOOL_NAMES.imageSearch),
+    input: imageSearchInputSummarySchema,
   }),
   toolExecutionBaseSchema.extend({
     toolName: z.literal(AGENT_TOOL_NAMES.toolSearch),
@@ -650,6 +683,19 @@ const toolStartedEventSchema = z.discriminatedUnion('toolName', [
     roundSequence: z.number().int().positive(),
     blockSequence: z.number().int().nonnegative(),
     toolCallId: z.string().min(1),
+    toolName: z.literal(AGENT_TOOL_NAMES.imageSearch),
+    title: z.string().min(1),
+    input: imageSearchInputSummarySchema,
+    startedAt: z.string().datetime(),
+  }),
+  z.object({
+    type: z.literal('tool.started'),
+    messageId: z.string().min(1),
+    blockId: z.string().min(1),
+    roundId: z.string().min(1),
+    roundSequence: z.number().int().positive(),
+    blockSequence: z.number().int().nonnegative(),
+    toolCallId: z.string().min(1),
     toolName: z.literal(AGENT_TOOL_NAMES.toolSearch),
     title: z.string().min(1),
     input: toolSearchInputSummarySchema,
@@ -967,6 +1013,19 @@ const toolCompletedEventSchema = z.discriminatedUnion('toolName', [
     completedAt: z.string().datetime(),
     durationMs: z.number().int().nonnegative(),
     result: searchToolResultSchema,
+  }),
+  z.object({
+    type: z.literal('tool.completed'),
+    messageId: z.string().min(1),
+    blockId: z.string().min(1),
+    roundId: z.string().min(1),
+    roundSequence: z.number().int().positive(),
+    blockSequence: z.number().int().nonnegative(),
+    toolCallId: z.string().min(1),
+    toolName: z.literal(AGENT_TOOL_NAMES.imageSearch),
+    completedAt: z.string().datetime(),
+    durationMs: z.number().int().nonnegative(),
+    result: imageSearchToolResultSchema,
   }),
   z.object({
     type: z.literal('tool.completed'),
@@ -1716,6 +1775,10 @@ export type ChatStreamEvent = z.infer<typeof chatStreamEventSchema>;
 export type SearchProvider = z.infer<typeof searchProviderSchema>;
 export type SearchResult = z.infer<typeof searchResultSchema>;
 export type SearchToolResult = z.infer<typeof searchToolResultSchema>;
+export type ImageSearchOrientation = z.infer<typeof imageSearchOrientationSchema>;
+export type ImageSearchInputSummary = z.infer<typeof imageSearchInputSummarySchema>;
+export type ImageSearchResultItem = z.infer<typeof imageSearchResultItemSchema>;
+export type ImageSearchToolResult = z.infer<typeof imageSearchToolResultSchema>;
 export type ToolExecutionSnapshot = z.infer<typeof toolExecutionSnapshotSchema>;
 export type SourceProvenance = z.infer<typeof sourceProvenanceSchema>;
 export type SearchSourceSnapshot = z.infer<typeof searchSourceSnapshotSchema>;

@@ -7,6 +7,7 @@ export const TOOL_BATCH_MAX_CONCURRENCY = 4;
 
 const PARALLEL_SAFE_BUILTIN_TOOLS = new Set<string>([
   AGENT_TOOL_NAMES.webSearch,
+  AGENT_TOOL_NAMES.imageSearch,
   AGENT_TOOL_NAMES.webFetch,
   AGENT_TOOL_NAMES.readFile,
   AGENT_TOOL_NAMES.readFileLines,

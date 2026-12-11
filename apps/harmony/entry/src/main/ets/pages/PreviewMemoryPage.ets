@@ -60,9 +60,9 @@ struct PreviewMemoryPage {
       content: () => {
         Scroll() {
           Column({ space: 20 }) {
-            SettingsSection({ sectionLabel: '写入', useDark: this.themeDark }) {
+            SettingsSection({ sectionLabel: '开关', useDark: this.themeDark }) {
               Row() {
-                Text('允许 Agent 写入记忆')
+                Text('允许使用记忆')
                   .fontSize(16)
                   .layoutWeight(1)
                   .fontColor(HarnessColors.secondaryText(this.themeDark))

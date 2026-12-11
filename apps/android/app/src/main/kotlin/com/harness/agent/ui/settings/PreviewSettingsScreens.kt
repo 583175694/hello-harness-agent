@@ -416,9 +416,9 @@ fun PreviewMemoryHubScreen(
                         .padding(top = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(HarnessLayout.settingsGroupGap),
             ) {
-                SettingsGroup(sectionLabel = "写入") {
+                SettingsGroup(sectionLabel = "开关") {
                     SettingsToggleRow(
-                        title = "允许 Agent 写入记忆",
+                        title = "允许使用记忆",
                         checked = state.allowAgentWrite,
                         onCheckedChange = { enabled ->
                             scope.launch {

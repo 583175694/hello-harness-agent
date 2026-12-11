@@ -248,6 +248,9 @@ export class AgentRuntimeService {
     let frozenMemoryQuery: string | undefined;
     let frozenMemories: MemoryContextInput[] | undefined;
     const memoryQueryEmbedCache = new Map<string, number[]>();
+    const userMemoryEnabled = this.memoryRetriever?.isUserMemoryEnabled
+      ? await this.memoryRetriever.isUserMemoryEnabled(input.userId)
+      : true;
     // 同 Run 只读工具幂等去重缓存（含同批 in-flight 复用；仅保留成功结果）。
     const runReadOnlyDedupCache = new Map<string, Promise<ToolExecutionResult<unknown>>>();
     // Runtime 仅保留最新计划，用于事件发布和下一轮只读上下文。
@@ -350,7 +353,7 @@ export class AgentRuntimeService {
               ...(this.toolExposure.shouldInjectToolSearch({ deferredCount, toolPhase })
                 ? [this.toolExposure.toolSearchDefinition()]
                 : []),
-            ],
+            ].filter((tool) => userMemoryEnabled || tool.name !== AGENT_TOOL_NAMES.memoryWrite),
             toolPhase,
           );
       // 每次模型尝试都重新收集文本、工具调用和结束原因，污染重试不得混入上一轮内容。
@@ -359,7 +362,7 @@ export class AgentRuntimeService {
       try {
         lastMemoryTrace = undefined;
         roundMemories = undefined;
-        if (this.memoryRetriever && this.memoryConfig?.readEnabled && input.runId) {
+        if (userMemoryEnabled && this.memoryRetriever && this.memoryConfig?.readEnabled && input.runId) {
           const retriever = this.memoryRetriever;
           const { last, prev } = this.extractRecentUserTexts(messages);
           const query = composeMemoryRetrievalQuery(last, prev);

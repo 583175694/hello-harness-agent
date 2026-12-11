@@ -135,6 +135,7 @@ function toolActivityCompletedSummary(
   if (event.toolName === 'memory_write') {
     if (!event.result.ok) {
       if (event.result.reason === 'memory_write_disabled') return '记忆写入未开启';
+      if (event.result.reason === 'user_write_disabled') return '记忆功能未开启';
       return event.result.reason ? `未写入：${event.result.reason}` : '记忆未写入';
     }
     if (event.result.action === 'delete') return '记忆已删除';

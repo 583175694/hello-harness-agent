@@ -644,9 +644,9 @@ struct PreviewMemoryHubView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                settingsGroup(sectionLabel: "写入") {
+                settingsGroup(sectionLabel: "开关") {
                     Toggle(isOn: $allowWrite) {
-                        Text("允许 Agent 写入记忆")
+                        Text("允许使用记忆")
                             .foregroundStyle(HarnessColors.secondary(colorScheme))
                     }
                     .tint(HarnessColors.primary(colorScheme))

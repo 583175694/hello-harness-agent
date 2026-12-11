@@ -30,10 +30,16 @@ export class MemoryRetrieverService {
     @Inject(MemoryRepository) private readonly repository: MemoryRepository,
   ) {}
 
+  async isUserMemoryEnabled(userId: string): Promise<boolean> {
+    const settings = await this.repository.getUserSettings(userId);
+    return settings.allowAgentWrite;
+  }
+
   async retrieve(request: MemoryRetrievalRequest): Promise<MemoryRetrievalResult | null> {
     if (!this.config.readEnabled) return null;
     const query = request.query.trim();
     if (!query) return null;
+    if (!(await this.isUserMemoryEnabled(request.userId))) return null;
 
     const stepId = crypto.randomUUID();
     const trace: MemoryInjectionTrace = {

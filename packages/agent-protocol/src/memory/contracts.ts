@@ -45,6 +45,7 @@ export function formatMemoryWriteResultSummary(
 ): string {
   if (!result.ok) {
     if (result.reason === 'memory_write_disabled') return '记忆写入未开启';
+    if (result.reason === 'user_write_disabled') return '记忆功能未开启';
     if (result.reason) return `未写入：${result.reason}`;
     return '记忆未写入';
   }

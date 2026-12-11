@@ -260,14 +260,14 @@ export function MemorySettingsSection({ authUser }: MemorySettingsSectionProps) 
       <section className="settings-dialog__memory-card" aria-label="记忆设置">
         <div className="settings-dialog__memory-toggle">
           <div className="settings-dialog__memory-toggle-text">
-            <span className="settings-dialog__memory-toggle-label">允许 Agent 写入记忆</span>
+            <span className="settings-dialog__memory-toggle-label">允许使用记忆</span>
             <span className="settings-dialog__memory-toggle-desc">
-              开启后，对话中 Agent 可调用 memory_write 保存长期记忆；关闭后仅能在下方条目里手动维护。
+              开启后，对话中 Agent 可读取并保存长期记忆；关闭后不再使用或自动写入记忆，仍可在下方条目中手动维护。
             </span>
           </div>
           <SettingsSwitch
             checked={allowAgentWrite}
-            label="允许 Agent 写入记忆"
+            label="允许使用记忆"
             onCheckedChange={(next) => void toggleAllowAgentWrite(next)}
           />
         </div>

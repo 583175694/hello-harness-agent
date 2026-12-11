@@ -368,6 +368,7 @@ export function formatMemoryWriteOutputLabel(result: {
 }): string {
   if (!result.ok) {
     if (result.reason === 'memory_write_disabled') return '记忆写入未开启';
+    if (result.reason === 'user_write_disabled') return '记忆功能未开启';
     return result.reason ? `未写入：${result.reason}` : '记忆未写入';
   }
   if (result.action === 'delete') return '记忆已删除';

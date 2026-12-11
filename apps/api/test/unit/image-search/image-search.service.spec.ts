@@ -148,4 +148,47 @@ describe('ImageSearchService', () => {
       'ImageSearchProviderNotConfigured',
     );
   });
+
+  it('prioritizes bocha for CJK queries while keeping configured order for English queries', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'img-svc-'));
+    tempDirs.push(dir);
+    const config = makeConfig({
+      ARTIFACT_ROOT: dir,
+      [ENV_KEYS.imageSearchProviders]: 'pexels,bocha',
+    });
+    const cache = new ImageMediaCacheService(config);
+
+    const pexels = makeProvider('pexels', {
+      candidates: [
+        {
+          externalId: 'p10',
+          provider: 'pexels',
+          downloadUrl: 'https://example.com/p10.jpg',
+          width: 1280,
+          height: 720,
+        },
+      ],
+    });
+    const bocha = makeProvider('bocha', {
+      candidates: [
+        {
+          externalId: 'b10',
+          provider: 'bocha',
+          downloadUrl: 'https://example.com/b10.jpg',
+          width: 1280,
+          height: 720,
+        },
+      ],
+    });
+
+    const service = new ImageSearchService(config, cache, [pexels, bocha]);
+
+    const cjkRes = await service.search({ query: '茶卡盐湖', count: 1 });
+    expect(cjkRes.providers[0]).toBe('bocha');
+    expect(cjkRes.results[0]?.provider).toBe('bocha');
+
+    const enRes = await service.search({ query: 'salt lake landscape', count: 1 });
+    expect(enRes.providers[0]).toBe('pexels');
+    expect(enRes.results[0]?.provider).toBe('pexels');
+  });
 });

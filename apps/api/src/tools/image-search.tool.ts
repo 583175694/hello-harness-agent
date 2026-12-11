@@ -38,9 +38,9 @@ export class ImageSearchTool implements AgentTool<ImageSearchToolInput, ImageSea
     return {
       name: AGENT_TOOL_NAMES.imageSearch,
       description:
-        '搜索免版权高清摄影图片并缓存为同源地址（/api/media/images/...），可用于 Markdown 回复、正式报告、HTML 页面或 PPT 封面与配图。' +
+        '搜索高清配图并缓存为同源地址（/api/media/images/...），可用于 Markdown 回复、正式报告、HTML 页面或 PPT 封面与配图。' +
         '仅在配图能明显提升阅读或视觉体验时调用（纯写代码、排错或纯数据分析不要调用）。' +
-        '请使用简洁的英文视觉描述关键词（如 "minimalist modern office architecture"），按版式选择 orientation（横幅/PPT 封面用 landscape，竖版分栏用 portrait，卡片用 square）。' +
+        '国内景点、城市地标、美食或特定中文实体可用简洁中文关键词（优先匹配国内实拍图源）；通用氛围、商务或 PPT 封面摄影建议用英文视觉描述词（如 "minimalist modern office architecture"）。按版式选择 orientation（横幅/PPT 封面用 landscape，竖版分栏用 portrait，卡片用 square）。' +
         '严禁自行编造图片 URL，必须使用本工具返回的 url。',
       parameters: {
         type: 'object',
@@ -49,7 +49,7 @@ export class ImageSearchTool implements AgentTool<ImageSearchToolInput, ImageSea
           query: {
             type: 'string',
             maxLength: IMAGE_SEARCH_LIMITS.queryMaxLength,
-            description: '简洁具体的英文视觉搜索词，描述画面主体与氛围。',
+            description: '简洁具体的视觉搜索词；通用摄影用英文，国内地标/美食/中文实体可用中文。',
           },
           orientation: {
             type: 'string',

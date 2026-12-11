@@ -12,6 +12,8 @@ import { ImageMediaCacheService } from './image-media-cache.service';
 import { IMAGE_SEARCH_LIMITS, IMAGE_SEARCH_PROVIDERS_TOKEN } from './image-search.constants';
 import type { ImageSearchProviderAdapter, RawImageSearchCandidate } from './image-search.types';
 
+const CJK_QUERY_RE = /[\u4e00-\u9fff]/;
+
 export type ImageSearchRequest = {
   query: string;
   orientation?: ImageSearchOrientation;
@@ -74,12 +76,13 @@ export class ImageSearchService {
     }
 
     const query = request.query.trim();
+    const orderedProviders = this.prioritizeProvidersForQuery(enabledProviders, query);
     const count = Math.min(
       Math.max(request.count ?? IMAGE_SEARCH_LIMITS.defaultCount, 1),
       IMAGE_SEARCH_LIMITS.maxCount,
     );
     const cacheKey = this.buildCacheKey(
-      enabledProviders.map((p) => p.name),
+      orderedProviders.map((p) => p.name),
       query,
       request.orientation,
       request.color,
@@ -90,14 +93,14 @@ export class ImageSearchService {
       return cached;
     }
 
-    const providerByName = new Map(enabledProviders.map((p) => [p.name, p] as const));
+    const providerByName = new Map(orderedProviders.map((p) => [p.name, p] as const));
     const collectedCandidates: RawImageSearchCandidate[] = [];
     const seenCandidateKeys = new Set<string>();
     const usedProviders: string[] = [];
     let succeededProviderCount = 0;
     let lastError: unknown;
 
-    for (const provider of enabledProviders) {
+    for (const provider of orderedProviders) {
       if (signal?.aborted) {
         throw signal.reason ?? new Error('Aborted');
       }
@@ -149,7 +152,10 @@ export class ImageSearchService {
       throw lastError;
     }
 
-    const candidatesToDownload = collectedCandidates.slice(0, Math.min(count + 2, 8));
+    const candidatesToDownload = collectedCandidates.slice(
+      0,
+      Math.min(collectedCandidates.length, Math.max(count * 3, 10)),
+    );
     const downloadResults = await runWithConcurrencyLimit(
       candidatesToDownload,
       IMAGE_SEARCH_LIMITS.downloadConcurrency,
@@ -162,13 +168,18 @@ export class ImageSearchService {
             (c, sig) => provider.downloadImage(c, sig),
             signal,
           );
+          const width = asset.width ?? candidate.width;
+          const height = asset.height ?? candidate.height;
+          if (!width || width <= 0 || !height || height <= 0) {
+            return null;
+          }
           const item: ImageSearchResultItem = {
             id: `${candidate.provider}-${candidate.externalId}`,
             provider: candidate.provider,
             url: asset.publicUrl,
             ...(candidate.sourceUrl ? { sourceUrl: candidate.sourceUrl } : {}),
-            width: candidate.width,
-            height: candidate.height,
+            width,
+            height,
             ...(candidate.avgColor ? { avgColor: candidate.avgColor } : {}),
             ...(candidate.alt ? { alt: candidate.alt } : {}),
             ...(candidate.photographer ? { photographer: candidate.photographer } : {}),
@@ -193,7 +204,7 @@ export class ImageSearchService {
 
     const finalResult: ImageSearchToolResult = {
       query,
-      providers: usedProviders.length > 0 ? usedProviders : enabledProviders.map((p) => p.name),
+      providers: usedProviders.length > 0 ? usedProviders : orderedProviders.map((p) => p.name),
       results,
     };
 
@@ -202,6 +213,17 @@ export class ImageSearchService {
     }
 
     return finalResult;
+  }
+
+  // 中文实体/国内景点/美食等查询优先走 Bocha，英文摄影氛围词保持配置顺序（Pexels/Pixabay 优先）。
+  private prioritizeProvidersForQuery(
+    enabledProviders: ImageSearchProviderAdapter[],
+    query: string,
+  ): ImageSearchProviderAdapter[] {
+    if (!CJK_QUERY_RE.test(query)) return enabledProviders;
+    const bocha = enabledProviders.find((p) => p.name === 'bocha');
+    if (!bocha) return enabledProviders;
+    return [bocha, ...enabledProviders.filter((p) => p.name !== 'bocha')];
   }
 
   private buildCacheKey(

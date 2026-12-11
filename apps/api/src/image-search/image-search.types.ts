@@ -21,11 +21,16 @@ export type RawImageSearchCandidate = {
   photographer?: string;
   photographerUrl?: string;
   preferredExt?: ImageExt;
+  referer?: string;
+  fallbackDownloadUrl?: string;
+  requestedOrientation?: ImageSearchOrientation;
 };
 
 export type DownloadedImageBinary = {
   buffer: Buffer;
   contentType: string;
+  width?: number;
+  height?: number;
 };
 
 export interface ImageSearchProviderAdapter {

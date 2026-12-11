@@ -62,7 +62,7 @@ export const ENV_DEFAULTS = {
   // Serper 搜索 Provider 的默认 endpoint。
   serperSearchUrl: 'https://google.serper.dev/search',
   // 图片搜索默认启用的 Provider 优先级列表。
-  imageSearchProviders: 'pexels,pixabay',
+  imageSearchProviders: 'pexels,pixabay,bocha',
   // Pexels 图片搜索默认 endpoint。
   pexelsApiUrl: 'https://api.pexels.com/v1/search',
   // Pixabay 图片搜索默认 endpoint。

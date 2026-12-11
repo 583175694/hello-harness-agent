@@ -7,15 +7,17 @@ import { ImageSearchService } from './image-search.service';
 import type { ImageSearchProviderAdapter } from './image-search.types';
 import { PexelsImageProvider } from './providers/pexels-image.provider';
 import { PixabayImageProvider } from './providers/pixabay-image.provider';
+import { BochaImageProvider } from './providers/bocha-image.provider';
 
 @Module({
   controllers: [ImageMediaController],
   providers: [
     PexelsImageProvider,
     PixabayImageProvider,
+    BochaImageProvider,
     {
       provide: IMAGE_SEARCH_PROVIDERS_TOKEN,
-      inject: [PexelsImageProvider, PixabayImageProvider],
+      inject: [PexelsImageProvider, PixabayImageProvider, BochaImageProvider],
       useFactory: (...providers: ImageSearchProviderAdapter[]) => providers,
     },
     ImageMediaCacheService,

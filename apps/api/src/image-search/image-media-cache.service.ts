@@ -4,6 +4,7 @@ import { access, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/prom
 import { extname, join, resolve } from 'node:path';
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import sharp from 'sharp';
 
 import { ENV_DEFAULTS } from '../bootstrap/env.constants';
 import { IMAGE_MEDIA_ROUTE_PREFIX } from './image-search.constants';
@@ -44,6 +45,8 @@ export type CachedImageAsset = {
   fileName: string;
   publicUrl: string;
   filePath: string;
+  width?: number;
+  height?: number;
 };
 
 @Injectable()
@@ -91,10 +94,25 @@ export class ImageMediaCacheService {
     const initialPath = join(this.cacheDir, initialFileName);
 
     if (await this.fileExists(initialPath)) {
+      let width = candidate.width > 0 ? candidate.width : undefined;
+      let height = candidate.height > 0 ? candidate.height : undefined;
+      if (!width || !height) {
+        try {
+          const meta = await sharp(initialPath).metadata();
+          if (meta.width && meta.height) {
+            width = meta.width;
+            height = meta.height;
+          }
+        } catch {
+          // Ignore metadata read failure; caller validates dimensions.
+        }
+      }
       return {
         fileName: initialFileName,
         publicUrl: `${IMAGE_MEDIA_ROUTE_PREFIX}/${initialFileName}`,
         filePath: initialPath,
+        ...(width ? { width } : {}),
+        ...(height ? { height } : {}),
       };
     }
 
@@ -154,6 +172,8 @@ export class ImageMediaCacheService {
       fileName,
       publicUrl: `${IMAGE_MEDIA_ROUTE_PREFIX}/${fileName}`,
       filePath: targetPath,
+      ...(binary.width ? { width: binary.width } : {}),
+      ...(binary.height ? { height: binary.height } : {}),
     };
   }
 

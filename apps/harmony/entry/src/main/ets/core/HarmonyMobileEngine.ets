@@ -334,6 +334,15 @@ export class HarmonyMobileEngine {
     const followUps = HarmonyMobileEngine.followUpsFromDetail(detail);
     const composer = parseComposer(undefined);
     composer.followUps = followUps;
+    if (this.selectedSessionId === sessionId) {
+      composer.attachmentNames = this.composerAttachmentNames.slice();
+      composer.attachmentItems = this.composerAttachmentIds.map((fileId, index) => ({
+        fileId,
+        fileName: this.composerAttachmentNames[index] ?? fileId,
+        mediaType: this.composerAttachmentMediaTypes[index] ?? 'application/octet-stream',
+      }));
+      composer.selectedSkills = this.composerSkills.slice();
+    }
     const series = detail.artifactSeries ?? [];
     const workbench =
       series.length > 0

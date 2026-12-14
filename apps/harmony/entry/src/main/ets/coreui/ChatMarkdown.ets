@@ -1,4 +1,7 @@
+import { pasteboard } from '@kit.BasicServicesKit';
+import { AppToast } from './AppFeedback';
 import { HarnessColors } from './HarnessColors';
+import { HarnessRoundedCopyIcon } from './HarnessVectorIcons';
 
 /**
  * FROZEN（M3）：禁止扩展手写 Markdown 解析。终态见 docs/47-harmony-markdown-m3-poc.md（cmark-gfm NAPI）。
@@ -44,16 +47,12 @@ export struct ChatMarkdown {
               top: this.blockTopMargin(index, block) + this.headingTopMargin(index, block.level),
             })
         } else if (block.kind === 'code') {
-          Text(block.text)
-            .fontSize(12)
-            .fontFamily('monospace')
-            .lineHeight(Math.round(12 * 1.55))
-            .fontColor(HarnessColors.terminalForeground(this.useDark))
-            .padding(CODE_INNER_PADDING)
-            .width('100%')
+          ChatMarkdownCodeBlock({
+            code: block.text,
+            language: block.language ?? '',
+            useDark: this.useDark,
+          })
             .margin({ top: this.blockTopMargin(index, block) })
-            .backgroundColor(HarnessColors.terminalBackground(this.useDark))
-            .borderRadius(CONTROL_RADIUS)
         } else if (block.kind === 'list') {
           Text(`• ${block.text}`)
             .fontSize(this.fontSize)
@@ -167,8 +166,7 @@ export struct ChatMarkdown {
       if (line.trim().startsWith('```')) {
         if (inCode) {
           const body = codeBuf.trim();
-          const labeled = codeLang.length > 0 ? `${codeLang}\n${body}` : body;
-          out.push({ kind: 'code', text: labeled, order: 0, depth: 0 });
+          out.push({ kind: 'code', text: body, language: codeLang, order: 0, depth: 0 });
           codeBuf = '';
           codeLang = '';
           inCode = false;
@@ -225,8 +223,7 @@ export struct ChatMarkdown {
     });
     if (codeBuf.length > 0) {
       const body = codeBuf.trim();
-      const labeled = codeLang.length > 0 ? `${codeLang}\n${body}` : body;
-      out.push({ kind: 'code', text: labeled, order: 0, depth: 0 });
+      out.push({ kind: 'code', text: body, language: codeLang, order: 0, depth: 0 });
     }
     if (out.length === 0 && this.markdown.trim().length > 0) {
       out.push({ kind: 'paragraph', text: this.markdown.trim(), order: 0, depth: 0 });
@@ -238,7 +235,79 @@ export struct ChatMarkdown {
 interface MarkdownBlock {
   kind: string;
   text: string;
+  language?: string;
   level?: number;
   order: number;
   depth: number;
+}
+
+@Component
+struct ChatMarkdownCodeBlock {
+  @Prop code: string = '';
+  @Prop language: string = '';
+  @Prop useDark: boolean = false;
+  @State copied: boolean = false;
+
+  build() {
+    Column() {
+      Row() {
+        if (this.language.length > 0) {
+          Text(this.language)
+            .fontSize(11)
+            .fontFamily('monospace')
+            .fontColor(HarnessColors.secondaryText(this.useDark))
+            .maxLines(1)
+        }
+        Blank().layoutWeight(1)
+        Row({ space: 4 }) {
+          HarnessRoundedCopyIcon({
+            color: this.copied
+              ? HarnessColors.primaryText(this.useDark)
+              : HarnessColors.secondaryText(this.useDark),
+            size: 13,
+          })
+          Text(this.copied ? '已复制' : '复制')
+            .fontSize(11)
+            .fontColor(
+              this.copied
+                ? HarnessColors.primaryText(this.useDark)
+                : HarnessColors.secondaryText(this.useDark),
+            )
+        }
+        .padding({ left: 6, right: 6, top: 3, bottom: 3 })
+        .borderRadius(4)
+        .onClick(() => {
+          const data = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, this.code);
+          pasteboard.getSystemPasteboard().setData(data);
+          this.copied = true;
+          AppToast.show('已复制代码');
+          setTimeout(() => {
+            this.copied = false;
+          }, 1400);
+        })
+      }
+      .width('100%')
+      .padding({ left: CODE_INNER_PADDING, right: CODE_INNER_PADDING, top: 6, bottom: 6 })
+
+      Divider()
+        .color(HarnessColors.borderColor(this.useDark))
+        .strokeWidth(1)
+
+      Scroll() {
+        Text(this.code)
+          .fontSize(12)
+          .fontFamily('monospace')
+          .lineHeight(Math.round(12 * 1.55))
+          .fontColor(HarnessColors.terminalForeground(this.useDark))
+      }
+      .scrollable(ScrollDirection.Horizontal)
+      .scrollBar(BarState.Off)
+      .width('100%')
+      .padding(CODE_INNER_PADDING)
+    }
+    .width('100%')
+    .backgroundColor(HarnessColors.terminalBackground(this.useDark))
+    .border({ width: 1, color: HarnessColors.borderColor(this.useDark) })
+    .borderRadius(CONTROL_RADIUS)
+  }
 }

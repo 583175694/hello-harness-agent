@@ -1,38 +1,56 @@
 package com.harness.agent.ui.chat
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.content.MediaType
+import androidx.compose.foundation.content.ReceiveContentListener
+import androidx.compose.foundation.content.consume
+import androidx.compose.foundation.content.contentReceiver
+import androidx.compose.foundation.content.hasMediaType
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.CloseFullscreen
+import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import com.harness.agent.coreui.motion.harnessPressOpacity
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -40,6 +58,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.TextStyle
@@ -50,6 +69,8 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.harness.agent.coreui.primitives.AppButton
 import com.harness.agent.coreui.primitives.AppText
 import com.harness.agent.coreui.primitives.AppTextStyle
@@ -77,6 +98,9 @@ fun ComposerStack(
     onLoginClick: () -> Unit = {},
     onPreviewAction: (PreviewUiAction) -> Unit = {},
     useCoreAttachments: Boolean = false,
+    pendingLandingMaterialization: Boolean = false,
+    onConsumeLandingMaterialization: () -> Unit = {},
+    onUploadPastedText: (String) -> Unit = {},
     onPickImageAttachment: () -> Unit = {},
     onPickDocumentAttachment: () -> Unit = {},
     modelCatalog: List<ComposerModelOption> = PREVIEW_COMPOSER_MODELS,
@@ -190,6 +214,9 @@ fun ComposerStack(
                             onClearComposerRevisionSeed = onClearComposerRevisionSeed,
                             onDismissKeyboard = dismissKeyboard,
                             draftPersistenceKey = draftPersistenceKey,
+                            pendingLandingMaterialization = pendingLandingMaterialization,
+                            onConsumeLandingMaterialization = onConsumeLandingMaterialization,
+                            onUploadPastedText = onUploadPastedText,
                         )
                     }
                 }
@@ -446,6 +473,7 @@ private fun HitlActionButton(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ComposerInputRow(
     state: ComposerState,
@@ -459,6 +487,9 @@ private fun ComposerInputRow(
     onClearComposerRevisionSeed: () -> Unit = {},
     onDismissKeyboard: () -> Unit = {},
     draftPersistenceKey: Any? = null,
+    pendingLandingMaterialization: Boolean = false,
+    onConsumeLandingMaterialization: () -> Unit = {},
+    onUploadPastedText: (String) -> Unit = {},
 ) {
     val colors = LocalHarnessColors.current
     val running = state.submitting || state.composerTextMode == "steer"
@@ -473,22 +504,200 @@ private fun ComposerInputRow(
                 else -> "描述你想完成的任务……"
             }
         }
-    // 以会话为键保存草稿：旋转/临时 composerTextMode 变化不会清空输入。
-    var draft by rememberSaveable(draftPersistenceKey ?: state.composerTextMode) { mutableStateOf("") }
+    val sessionKey = (draftPersistenceKey ?: state.composerTextMode).toString()
+    val textFieldState = rememberTextFieldState()
+    var draftsBySession by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var previousSessionKey by remember { mutableStateOf(sessionKey) }
+    var measuredLineCount by remember { mutableIntStateOf(1) }
+    var expandedEditorOpen by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(sessionKey) {
+        if (sessionKey != previousSessionKey) {
+            val transition =
+                ComposerDraftSessionTransition.resolve(
+                    oldKey = previousSessionKey,
+                    newKey = sessionKey,
+                    currentDraft = textFieldState.text.toString(),
+                    draftsBySession = draftsBySession,
+                    pendingLandingMaterialization = pendingLandingMaterialization,
+                )
+            draftsBySession = transition.draftsBySession
+            if (transition.draft != textFieldState.text.toString()) {
+                textFieldState.setTextAndPlaceCursorAtEnd(transition.draft)
+            }
+            if (transition.consumedMaterialization) {
+                onConsumeLandingMaterialization()
+            }
+            previousSessionKey = sessionKey
+        }
+    }
+
     LaunchedEffect(state.revisionDraftSeed) {
         val seed = state.revisionDraftSeed?.trim().orEmpty()
         if (seed.isNotEmpty()) {
-            draft = seed
+            textFieldState.setTextAndPlaceCursorAtEnd(seed)
             onClearComposerRevisionSeed()
         }
     }
-    val canSend = enabled && !running && draft.isNotBlank()
+
+    val receiveContentListener =
+        remember(enabled, onUploadPastedText) {
+            ReceiveContentListener { transferableContent ->
+                if (!enabled || !transferableContent.hasMediaType(MediaType.PlainText)) {
+                    return@ReceiveContentListener transferableContent
+                }
+                val clip = transferableContent.clipEntry.clipData
+                val pastedBuilder = StringBuilder()
+                for (i in 0 until clip.itemCount) {
+                    val itemText = clip.getItemAt(i).text
+                    if (!itemText.isNullOrEmpty()) {
+                        pastedBuilder.append(itemText)
+                    }
+                }
+                val pastedText = pastedBuilder.toString()
+                if (ComposerPasteHelper.exceedsLongPasteThreshold(pastedText)) {
+                    onUploadPastedText(pastedText)
+                    transferableContent.consume { true }
+                } else {
+                    transferableContent
+                }
+            }
+        }
+
+    val currentText = textFieldState.text.toString()
+    val canSend = enabled && !running && currentText.isNotBlank()
     val canPressSend = enabled && (running || canSend)
 
+    fun triggerSubmit(closeExpanded: Boolean = false) {
+        when {
+            running -> onPreviewAction(PreviewUiAction.StopRun)
+            canSend -> {
+                onDismissKeyboard()
+                val submittedText = textFieldState.text.toString()
+                onPreviewAction(
+                    PreviewUiAction.SendComposerText(
+                        text = submittedText,
+                        modelId = modelId,
+                        reasoningEffort = reasoningEffort,
+                        skillNames = state.selectedSkills,
+                        onResult = { ok ->
+                            if (ok && textFieldState.text.toString() == submittedText) {
+                                textFieldState.setTextAndPlaceCursorAtEnd("")
+                                draftsBySession = draftsBySession - sessionKey
+                                if (closeExpanded) {
+                                    expandedEditorOpen = false
+                                }
+                            }
+                        },
+                    ),
+                )
+            }
+        }
+    }
+
+    if (expandedEditorOpen) {
+        Dialog(
+            onDismissRequest = { expandedEditorOpen = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+        ) {
+            BackHandler(enabled = true) { expandedEditorOpen = false }
+            Surface(
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                        .imePadding(),
+                color = colors.surface,
+            ) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    Row(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "编辑内容",
+                            color = colors.primary,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Spacer(modifier = Modifier.weight(1f))
+                        Box(
+                            modifier =
+                                Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(colors.subtle)
+                                    .clickable { expandedEditorOpen = false },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CloseFullscreen,
+                                contentDescription = "收起输入框",
+                                tint = colors.secondary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                    HorizontalDivider(color = colors.border)
+                    BasicTextField(
+                        state = textFieldState,
+                        enabled = enabled,
+                        textStyle = TextStyle(fontSize = 15.sp, lineHeight = 23.sp, color = colors.primary),
+                        cursorBrush = SolidColor(colors.primary),
+                        lineLimits = TextFieldLineLimits.MultiLine(),
+                        modifier =
+                            Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .contentReceiver(receiveContentListener)
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                        decorator = { innerTextField ->
+                            Box(modifier = Modifier.fillMaxSize()) {
+                                if (textFieldState.text.isEmpty()) {
+                                    Text(text = placeholder, color = colors.composerPlaceholder, fontSize = 15.sp)
+                                }
+                                innerTextField()
+                            }
+                        },
+                    )
+                    ComposerAttachmentStrip(
+                        fileNames = state.attachmentNames,
+                        items = state.attachmentItems,
+                        onRemoveAttachment = { id -> onPreviewAction(PreviewUiAction.RemoveAttachment(id)) },
+                    )
+                    HorizontalDivider(color = colors.border)
+                    Row(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        ComposerModelMenuChip(
+                            modelLabel = modelLabel,
+                            onClick = onOpenModelMenu,
+                            enabled = enabled,
+                            modifier = Modifier.defaultMinSize(minHeight = HarnessLayout.composerPlusSize),
+                        )
+                        Spacer(modifier = Modifier.weight(1f))
+                        ComposerSendButton(
+                            running = running,
+                            canSend = canSend,
+                            canPressSend = canPressSend,
+                            enabled = enabled,
+                            onClick = { triggerSubmit(closeExpanded = true) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        TextField(
-            value = draft,
-            onValueChange = { if (enabled) draft = it },
+        Box(
             modifier =
                 Modifier
                     .fillMaxWidth()
@@ -496,23 +705,63 @@ private fun ComposerInputRow(
                         min = HarnessLayout.composerMinInputHeight,
                         max = HarnessLayout.composerMaxInputHeight,
                     ),
-            enabled = enabled,
-            placeholder = {
-                Text(text = placeholder, color = colors.composerPlaceholder, fontSize = 14.sp)
-            },
-            textStyle = TextStyle(fontSize = 14.sp, lineHeight = 22.sp, color = colors.primary),
-            colors =
-                TextFieldDefaults.colors(
-                    focusedContainerColor = Color.Transparent,
-                    unfocusedContainerColor = Color.Transparent,
-                    disabledContainerColor = Color.Transparent,
-                    focusedIndicatorColor = Color.Transparent,
-                    unfocusedIndicatorColor = Color.Transparent,
-                    disabledIndicatorColor = Color.Transparent,
-                ),
-            minLines = 1,
-            maxLines = HarnessLayout.composerInputMaxLines,
-        )
+        ) {
+            BasicTextField(
+                state = textFieldState,
+                enabled = enabled,
+                textStyle = TextStyle(fontSize = 14.sp, lineHeight = 22.sp, color = colors.primary),
+                cursorBrush = SolidColor(colors.primary),
+                lineLimits =
+                    TextFieldLineLimits.MultiLine(
+                        minHeightInLines = 1,
+                        maxHeightInLines = HarnessLayout.composerInputMaxLines,
+                    ),
+                onTextLayout = { getResult ->
+                    val count = getResult()?.lineCount ?: 1
+                    if (count != measuredLineCount) {
+                        measuredLineCount = count
+                    }
+                },
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .contentReceiver(receiveContentListener)
+                        .padding(
+                            start = 4.dp,
+                            end = if (measuredLineCount >= 3 && enabled) 34.dp else 4.dp,
+                            top = 10.dp,
+                            bottom = 6.dp,
+                        ),
+                decorator = { innerTextField ->
+                    Box {
+                        if (textFieldState.text.isEmpty()) {
+                            Text(text = placeholder, color = colors.composerPlaceholder, fontSize = 14.sp)
+                        }
+                        innerTextField()
+                    }
+                },
+            )
+            if (measuredLineCount >= 3 && enabled) {
+                Box(
+                    modifier =
+                        Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 4.dp)
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(colors.subtle.copy(alpha = 0.9f))
+                            .clickable { expandedEditorOpen = true },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.OpenInFull,
+                        contentDescription = "展开输入框",
+                        tint = colors.secondary,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+            }
+        }
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -536,67 +785,68 @@ private fun ComposerInputRow(
                     enabled = enabled,
                     modifier = Modifier.defaultMinSize(minHeight = HarnessLayout.composerPlusSize),
                 )
-                val sendInteractionSource = remember { MutableInteractionSource() }
-                Box(
-                    modifier =
-                        Modifier
-                            .padding(start = 4.dp)
-                            .size(HarnessLayout.composerSendSize)
-                            .harnessPressOpacity(
-                                enabled = canPressSend,
-                                interactionSource = sendInteractionSource,
-                            )
-                            .clip(CircleShape)
-                            .background(
-                                when {
-                                    !enabled -> colors.subtle
-                                    running -> colors.primary
-                                    canSend -> colors.primary
-                                    else -> colors.subtle
-                                },
-                            )
-                            .clickable(
-                                enabled = canPressSend,
-                                interactionSource = sendInteractionSource,
-                                indication = null,
-                            ) {
-                                when {
-                                    running ->
-                                        onPreviewAction(PreviewUiAction.StopRun)
-                                    canSend -> {
-                                        onDismissKeyboard()
-                                        val submittedText = draft
-                                        onPreviewAction(
-                                            PreviewUiAction.SendComposerText(
-                                                text = submittedText,
-                                                modelId = modelId,
-                                                reasoningEffort = reasoningEffort,
-                                                skillNames = state.selectedSkills,
-                                                onResult = { ok -> if (ok && draft == submittedText) draft = "" },
-                                            ),
-                                        )
-                                    }
-                                }
-                            },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (running) {
-                        Icon(
-                            imageVector = Icons.Rounded.Stop,
-                            contentDescription = "停止当前任务",
-                            modifier = Modifier.size(16.dp),
-                            tint = colors.primaryForeground,
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Rounded.ArrowUpward,
-                            contentDescription = "发送任务",
-                            modifier = Modifier.size(18.dp),
-                            tint = colors.primaryForeground,
-                        )
-                    }
-                }
+                ComposerSendButton(
+                    running = running,
+                    canSend = canSend,
+                    canPressSend = canPressSend,
+                    enabled = enabled,
+                    onClick = { triggerSubmit() },
+                )
             }
+        }
+    }
+}
+
+@Composable
+private fun ComposerSendButton(
+    running: Boolean,
+    canSend: Boolean,
+    canPressSend: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    val colors = LocalHarnessColors.current
+    val sendInteractionSource = remember { MutableInteractionSource() }
+    Box(
+        modifier =
+            Modifier
+                .padding(start = 4.dp)
+                .size(HarnessLayout.composerSendSize)
+                .harnessPressOpacity(
+                    enabled = canPressSend,
+                    interactionSource = sendInteractionSource,
+                )
+                .clip(CircleShape)
+                .background(
+                    when {
+                        !enabled -> colors.subtle
+                        running -> colors.primary
+                        canSend -> colors.primary
+                        else -> colors.subtle
+                    },
+                )
+                .clickable(
+                    enabled = canPressSend,
+                    interactionSource = sendInteractionSource,
+                    indication = null,
+                    onClick = onClick,
+                ),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (running) {
+            Icon(
+                imageVector = Icons.Rounded.Stop,
+                contentDescription = "停止当前任务",
+                modifier = Modifier.size(16.dp),
+                tint = colors.primaryForeground,
+            )
+        } else {
+            Icon(
+                imageVector = Icons.Rounded.ArrowUpward,
+                contentDescription = "发送任务",
+                modifier = Modifier.size(18.dp),
+                tint = colors.primaryForeground,
+            )
         }
     }
 }

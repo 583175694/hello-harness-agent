@@ -157,6 +157,7 @@ fun PreviewChatShellScreen(
     val context = LocalContext.current
     val state by viewModel.sessionState.collectAsState()
     val toast = LocalAppToast.current
+    var pendingLandingMaterialization by remember { mutableStateOf(false) }
     val imagePicker =
         rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
             if (uris.isEmpty()) return@rememberLauncherForActivityResult
@@ -173,6 +174,9 @@ fun PreviewChatShellScreen(
                 } else {
                     uris
                 }
+            if (state.scenarioId == com.harness.agent.ui.chat.ComposerDraftSessionTransition.LANDING_SESSION_KEY) {
+                pendingLandingMaterialization = true
+            }
             viewModel.uploadComposerAttachments(context.contentResolver, selected) { msg ->
                 toast.show(msg)
             }
@@ -193,6 +197,9 @@ fun PreviewChatShellScreen(
                 } else {
                     uris
                 }
+            if (state.scenarioId == com.harness.agent.ui.chat.ComposerDraftSessionTransition.LANDING_SESSION_KEY) {
+                pendingLandingMaterialization = true
+            }
             viewModel.uploadComposerAttachments(context.contentResolver, selected) { msg ->
                 toast.show(msg)
             }
@@ -355,6 +362,30 @@ fun PreviewChatShellScreen(
             }
         },
         useCoreAttachments = viewModel.coreEngineActive,
+        pendingLandingMaterialization = pendingLandingMaterialization,
+        onConsumeLandingMaterialization = { pendingLandingMaterialization = false },
+        onUploadPastedText = { text ->
+            val currentFiles = state.composer.attachmentItems.count { !it.mediaType.startsWith("image/") }
+            if (currentFiles >= MAX_FILE_ATTACHMENTS) {
+                toast.show("超出数量限制，文件最多 $MAX_FILE_ATTACHMENTS 个")
+            } else {
+                val fileName =
+                    com.harness.agent.ui.chat.ComposerPasteHelper.nextPastedTextFileName(
+                        state.composer.attachmentItems.map { it.fileName },
+                    )
+                if (state.scenarioId == com.harness.agent.ui.chat.ComposerDraftSessionTransition.LANDING_SESSION_KEY) {
+                    pendingLandingMaterialization = true
+                }
+                if (viewModel.coreEngineActive) {
+                    viewModel.uploadPastedTextAttachment(fileName, text) { msg ->
+                        toast.show(msg)
+                    }
+                } else {
+                    viewModel.applyPreviewAction(PreviewUiAction.AddAttachment(fileName))
+                }
+                toast.show("已将超长文本转为 $fileName")
+            }
+        },
         onPickImageAttachment = {
             val currentImages = state.composer.attachmentItems.count { it.mediaType.startsWith("image/") }
             if (currentImages >= MAX_IMAGE_ATTACHMENTS) {
@@ -460,6 +491,9 @@ private fun PreviewChatShellLayout(
     onDownloadDeliverable: (WorkbenchDeliverableFile) -> Unit = {},
     onClearComposerRevisionSeed: () -> Unit = {},
     useCoreAttachments: Boolean = false,
+    pendingLandingMaterialization: Boolean = false,
+    onConsumeLandingMaterialization: () -> Unit = {},
+    onUploadPastedText: (String) -> Unit = {},
     onPickImageAttachment: () -> Unit = {},
     onPickDocumentAttachment: () -> Unit = {},
     modelCatalog: List<com.harness.agent.model.ComposerModelOption> =
@@ -490,8 +524,16 @@ private fun PreviewChatShellLayout(
         hasLoadOlderHeader = state.canLoadOlderMessages,
     )
 
+    var previousScenarioId by remember { mutableStateOf(state.scenarioId) }
     LaunchedEffect(state.scenarioId) {
-        dismissKeyboard()
+        val materializedFromLanding =
+            previousScenarioId == com.harness.agent.ui.chat.ComposerDraftSessionTransition.LANDING_SESSION_KEY &&
+                state.scenarioId != previousScenarioId &&
+                pendingLandingMaterialization
+        previousScenarioId = state.scenarioId
+        if (!materializedFromLanding) {
+            dismissKeyboard()
+        }
     }
 
     LaunchedEffect(drawerOpen, workbenchOpen) {
@@ -692,6 +734,9 @@ private fun PreviewChatShellLayout(
                 onLoginClick = onOpenLogin,
                 onPreviewAction = onPreviewAction,
                 useCoreAttachments = useCoreAttachments,
+                pendingLandingMaterialization = pendingLandingMaterialization,
+                onConsumeLandingMaterialization = onConsumeLandingMaterialization,
+                onUploadPastedText = onUploadPastedText,
                 onPickImageAttachment = onPickImageAttachment,
                 onPickDocumentAttachment = onPickDocumentAttachment,
                 modelCatalog = modelCatalog,

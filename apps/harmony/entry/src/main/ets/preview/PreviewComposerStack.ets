@@ -12,6 +12,7 @@ export struct PreviewComposerStack {
   @Prop useDark: boolean = false;
   @Prop workbenchOpen: boolean = false;
   @Prop composerBlock: PreviewComposerBlockKind = PreviewComposerBlockKind.NONE;
+  @Link draft: string;
   onLoginClick: () => void = () => {
   };
   onModelClick: () => void = () => {
@@ -27,10 +28,15 @@ export struct PreviewComposerStack {
   };
   onClearComposerRevisionSeed: () => void = () => {
   };
+  onLongPasteText: (text: string) => void = () => {
+  };
+  onExpandClick: () => void = () => {
+  };
 
   build() {
     PreviewComposerBar({
       composer: this.composer,
+      draft: this.$draft,
       modelLabelOverride: this.modelLabelOverride,
       selectedModelId: this.selectedModelId,
       selectedReasoningEffort: this.selectedReasoningEffort,
@@ -45,6 +51,8 @@ export struct PreviewComposerStack {
       onSendComposerText: (text, modelId, reasoningEffort, skillNames, onAccepted) =>
         this.onSendComposerText(text, modelId, reasoningEffort, skillNames, onAccepted),
       onClearComposerRevisionSeed: () => this.onClearComposerRevisionSeed(),
+      onLongPasteText: (text: string) => this.onLongPasteText(text),
+      onExpandClick: () => this.onExpandClick(),
     })
   }
 }

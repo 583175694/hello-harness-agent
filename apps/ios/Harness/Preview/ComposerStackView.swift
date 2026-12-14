@@ -23,6 +23,9 @@ struct ComposerStackView: View {
     var onSendComposerText: ((String, String?, String?, [String], @escaping (Bool) -> Void) -> Void)? = nil
     @State private var draft: String = ""
     @State private var draftsBySession: [String: String] = [:]
+    @State private var pendingLandingMaterialization = false
+    @State private var measuredLineCount = 1
+    @State private var expandedEditorOpen = false
     @State private var fileImporterOpen = false
     @State private var photoPickerOpen = false
     @State private var selectedPhotoItems: [PhotosPickerItem] = []
@@ -140,10 +143,18 @@ struct ComposerStackView: View {
             }
         }
         .onChange(of: sessionKey) { oldKey, newKey in
-            if !oldKey.isEmpty {
-                draftsBySession[oldKey] = draft
+            let transition = ComposerDraftSessionTransition.resolve(
+                oldKey: oldKey,
+                newKey: newKey,
+                currentDraft: draft,
+                draftsBySession: draftsBySession,
+                pendingLandingMaterialization: pendingLandingMaterialization
+            )
+            draftsBySession = transition.draftsBySession
+            draft = transition.draft
+            if transition.consumedMaterialization {
+                pendingLandingMaterialization = false
             }
-            draft = draftsBySession[newKey] ?? ""
         }
         .onChange(of: state.revisionDraftSeed) { _, seed in
             guard let seed, !seed.isEmpty else { return }
@@ -161,6 +172,9 @@ struct ComposerStackView: View {
         }
         .onChange(of: skillOpen) { _, open in
             if open { onSkillSheetOpen() }
+        }
+        .fullScreenCover(isPresented: $expandedEditorOpen) {
+            expandedComposerOverlay
         }
         .fileImporter(
             isPresented: $fileImporterOpen,
@@ -203,6 +217,9 @@ struct ComposerStackView: View {
             let mime = contentType?.preferredMIMEType ?? "image/jpeg"
             let name = "photo-\(Int(Date().timeIntervalSince1970) % 100_000)-\(index + 1).\(ext)"
             if useCoreAttachments, let onUploadAttachmentData {
+                if sessionKey == ComposerDraftSessionTransition.landingSessionKey {
+                    pendingLandingMaterialization = true
+                }
                 onUploadAttachmentData(name, data, mime)
             } else {
                 onPreviewAction(.addAttachment(name))
@@ -253,6 +270,9 @@ struct ComposerStackView: View {
                 continue
             }
             if useCoreAttachments, let onUploadAttachmentData {
+                if sessionKey == ComposerDraftSessionTransition.landingSessionKey {
+                    pendingLandingMaterialization = true
+                }
                 onUploadAttachmentData(name, data, mime)
             } else {
                 onPreviewAction(.addAttachment(name))
@@ -472,6 +492,173 @@ struct ComposerStackView: View {
         )
     }
 
+    private func handleLongPastedText(_ text: String) {
+        let currentImages = state.attachmentItems.filter { $0.mediaType.hasPrefix("image/") }.count
+        let currentFiles = state.attachmentItems.count - currentImages
+        if currentFiles >= Self.maxFileAttachments {
+            appToast.show("超出数量限制，文件最多 \(Self.maxFileAttachments) 个")
+            return
+        }
+        guard let data = text.data(using: .utf8), !data.isEmpty else { return }
+        if data.count > Self.maxAttachmentBytes {
+            appToast.show("粘贴文本超过 20MB 限制，无法转为文件")
+            return
+        }
+        let fileName = ComposerPasteHelper.nextPastedTextFileName(
+            existingNames: state.attachmentItems.map(\.fileName)
+        )
+        if useCoreAttachments, let onUploadAttachmentData {
+            if sessionKey == ComposerDraftSessionTransition.landingSessionKey {
+                pendingLandingMaterialization = true
+            }
+            onUploadAttachmentData(fileName, data, "text/plain")
+        } else {
+            onPreviewAction(.addAttachment(fileName))
+        }
+        appToast.show("已将超长文本转为 \(fileName)")
+    }
+
+    private func submitCurrentDraft(closeExpanded: Bool = false) {
+        if state.attachmentItems.contains(where: { $0.status == "uploading" }) {
+            appToast.show("附件上传中，请稍候再发送")
+            return
+        }
+        if let onSendComposerText {
+            onSendComposerText(draft, selectedModelId, reasoningEffort, state.selectedSkills) { accepted in
+                if accepted {
+                    draft = ""
+                    if !sessionKey.isEmpty { draftsBySession.removeValue(forKey: sessionKey) }
+                    if closeExpanded { expandedEditorOpen = false }
+                }
+            }
+        } else {
+            onPreviewAction(
+                .sendComposerText(
+                    text: draft,
+                    modelId: selectedModelId,
+                    reasoningEffort: reasoningEffort,
+                    skillNames: state.selectedSkills
+                )
+            )
+            draft = ""
+            if !sessionKey.isEmpty { draftsBySession.removeValue(forKey: sessionKey) }
+            if closeExpanded { expandedEditorOpen = false }
+        }
+    }
+
+    private var composerPlaceholder: String {
+        let running = state.submitting || state.composerTextMode == "steer"
+        if running { return "正在回复，请稍候……" }
+        switch state.composerTextMode {
+        case "clarification": return "回答确认问题以继续……"
+        case "disabled": return "正在取消当前任务……"
+        default: return "描述你想完成的任务……"
+        }
+    }
+
+    private var expandedComposerOverlay: some View {
+        let running = state.submitting || state.composerTextMode == "steer"
+        let enabled = state.composerTextMode != "disabled" && state.mode != "hitl" && composerBlock == .none
+        let canSend = enabled && !running && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return NavigationStack {
+            VStack(spacing: 0) {
+                HStack {
+                    Text("编辑内容")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(HarnessColors.primary)
+                    Spacer()
+                    Button {
+                        expandedEditorOpen = false
+                    } label: {
+                        HarnessSymbol.image("arrow.down.right.and.arrow.up.left", size: 15)
+                            .foregroundStyle(HarnessColors.secondary)
+                            .frame(width: 34, height: 34)
+                            .background(HarnessColors.subtle)
+                            .clipShape(Circle())
+                    }
+                    .accessibilityLabel("收起输入框")
+                    .buttonStyle(HarnessPressScaleButtonStyle())
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                Divider().overlay(HarnessColors.border)
+
+                ComposerTextEditorView(
+                    text: $draft,
+                    placeholder: composerPlaceholder,
+                    isEnabled: enabled,
+                    maxHeight: nil,
+                    placeholderColor: UIColor(HarnessColors.muted),
+                    textColor: UIColor(HarnessColors.primary),
+                    tintColor: UIColor(HarnessColors.primary),
+                    onLineCountChange: { _ in },
+                    onLongPasteText: { pasted in
+                        handleLongPastedText(pasted)
+                    }
+                )
+                .padding(.horizontal, 12)
+                .padding(.top, 8)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                ComposerAttachmentStripView(
+                    items: state.attachmentItems,
+                    onRemove: { fileId in onPreviewAction(.removeAttachment(fileId)) }
+                )
+                .padding(.horizontal, 12)
+
+                Divider().overlay(HarnessColors.border)
+                HStack(spacing: 12) {
+                    if state.composerTextMode != "clarification" {
+                        Button {
+                            modelOpen = true
+                        } label: {
+                            HStack(spacing: 3) {
+                                Text(modelChipLabel)
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(HarnessColors.secondary)
+                                    .lineLimit(1)
+                                HarnessSymbol.image("chevron.down", size: 11)
+                                    .foregroundStyle(HarnessColors.muted)
+                            }
+                            .frame(minHeight: 34)
+                        }
+                        .buttonStyle(HarnessPressScaleButtonStyle())
+                        .disabled(!enabled)
+                    }
+                    Spacer()
+                    Button {
+                        if running {
+                            onPreviewAction(.stopRun)
+                        } else if canSend {
+                            submitCurrentDraft(closeExpanded: true)
+                        }
+                    } label: {
+                        let canPress = enabled && (running || canSend)
+                        let iconColor = canPress ? HarnessColors.primaryForeground : HarnessColors.muted
+                        Group {
+                            if running {
+                                RoundedRectangle(cornerRadius: 3)
+                                    .fill(iconColor)
+                                    .frame(width: 12, height: 12)
+                            } else {
+                                HarnessSymbol.image("arrow.up", size: 16)
+                                    .foregroundStyle(iconColor)
+                            }
+                        }
+                        .frame(width: HarnessLayout.composerSendSize, height: HarnessLayout.composerSendSize)
+                        .background(canPress ? HarnessColors.primary : HarnessColors.subtle)
+                        .clipShape(Circle())
+                    }
+                    .buttonStyle(HarnessPressScaleButtonStyle())
+                    .disabled(!(enabled && (running || canSend)))
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+            }
+            .background(HarnessColors.surface.ignoresSafeArea())
+        }
+    }
+
     private var composerInputRow: some View {
         let running = state.submitting || state.composerTextMode == "steer"
         let enabled = state.composerTextMode != "disabled" && state.mode != "hitl" && composerBlock == .none
@@ -487,15 +674,39 @@ struct ComposerStackView: View {
             }
         }()
         return VStack(alignment: .leading, spacing: 6) {
-            TextField(placeholder, text: $draft, axis: .vertical)
-                .lineLimit(1...HarnessLayout.composerInputMaxLines)
-                .font(.system(size: 14))
-                .tint(HarnessColors.primary)
-                .padding(.horizontal, 4)
-                .padding(.top, 4)
-                .padding(.bottom, 2)
-                .fixedSize(horizontal: false, vertical: true)
-                .disabled(!enabled)
+            ZStack(alignment: .topTrailing) {
+                ComposerTextEditorView(
+                    text: $draft,
+                    placeholder: placeholder,
+                    isEnabled: enabled,
+                    maxHeight: HarnessLayout.composerMaxInputHeight,
+                    placeholderColor: UIColor(HarnessColors.muted),
+                    textColor: UIColor(HarnessColors.primary),
+                    tintColor: UIColor(HarnessColors.primary),
+                    onLineCountChange: { lines in
+                        measuredLineCount = lines
+                    },
+                    onLongPasteText: { pasted in
+                        handleLongPastedText(pasted)
+                    }
+                )
+                .padding(.trailing, measuredLineCount >= 3 && enabled ? 32 : 0)
+
+                if measuredLineCount >= 3 && enabled {
+                    Button {
+                        expandedEditorOpen = true
+                    } label: {
+                        HarnessSymbol.image("arrow.up.left.and.arrow.down.right", size: 13)
+                            .foregroundStyle(HarnessColors.secondary)
+                            .frame(width: 28, height: 28)
+                            .background(HarnessColors.subtle.opacity(0.9))
+                            .clipShape(Circle())
+                    }
+                    .accessibilityLabel("展开输入框")
+                    .buttonStyle(HarnessPressScaleButtonStyle())
+                    .padding(.top, 2)
+                }
+            }
             HStack(alignment: .center, spacing: 8) {
                 Button {
                     attachOpen = true
@@ -533,29 +744,7 @@ struct ComposerStackView: View {
                     if running {
                         onPreviewAction(.stopRun)
                     } else if canSend {
-                        if state.attachmentItems.contains(where: { $0.status == "uploading" }) {
-                            appToast.show("附件上传中，请稍候再发送")
-                            return
-                        }
-                        if let onSendComposerText {
-                            onSendComposerText(draft, selectedModelId, reasoningEffort, state.selectedSkills) { accepted in
-                                if accepted {
-                                    draft = ""
-                                    if !sessionKey.isEmpty { draftsBySession.removeValue(forKey: sessionKey) }
-                                }
-                            }
-                        } else {
-                            onPreviewAction(
-                                .sendComposerText(
-                                    text: draft,
-                                    modelId: selectedModelId,
-                                    reasoningEffort: reasoningEffort,
-                                    skillNames: state.selectedSkills
-                                )
-                            )
-                            draft = ""
-                            if !sessionKey.isEmpty { draftsBySession.removeValue(forKey: sessionKey) }
-                        }
+                        submitCurrentDraft()
                     }
                 } label: {
                     Group {

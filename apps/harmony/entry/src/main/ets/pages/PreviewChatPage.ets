@@ -1,7 +1,9 @@
 import { KeyboardAvoidMode, LengthMetrics, ListScroller, router, ScrollAlign } from '@kit.ArkUI';
+import { util } from '@kit.ArkTS';
 import { inputMethod } from '@kit.IMEKit';
 import { connection } from '@kit.NetworkKit';
 import { HarnessColors } from '../coreui/HarnessColors';
+import { exceedsLongPasteThreshold, nextPastedTextFileName } from '../preview/ComposerPasteHelper';
 import { ChatTopBar } from '../preview/ChatTopBar';
 import { PreviewSessionState } from '../preview/PreviewFixtureLoader';
 import { PreviewAgentSessionPort } from '../preview/PreviewAgentSessionPort';
@@ -58,6 +60,8 @@ struct PreviewChatPage {
   @State drawerSessions: SessionDrawerRow[] = [];
   @State composerChromeHeight: number = 0;
   @State showScrollToBottom: boolean = false;
+  @State composerDraft: string = '';
+  @State composerExpanded: boolean = false;
   private conversationScroller: ListScroller = new ListScroller();
   private replayController: PreviewReplayController = new PreviewReplayController();
   private corePort: CoreAgentSessionPort | null = null;
@@ -67,6 +71,42 @@ struct PreviewChatPage {
   private static readonly DEMO_FIXTURE: string = 'rich-session-showcase.json';
   private static readonly MAX_IMAGE_ATTACHMENTS: number = 9;
   private static readonly MAX_FILE_ATTACHMENTS: number = 4;
+  private static readonly MAX_ATTACHMENT_BYTES: number = 20 * 1024 * 1024;
+
+  private handleLongPasteText(text: string): void {
+    if (this.session === null) {
+      return;
+    }
+    const items = this.session.composer.attachmentItems ?? [];
+    const currentImages = items.filter((item) => item.mediaType.startsWith('image/')).length;
+    const currentFiles = (items.length > 0 ? items.length : this.session.composer.attachmentNames.length) - currentImages;
+    if (currentFiles >= PreviewChatPage.MAX_FILE_ATTACHMENTS) {
+      AppToast.show(`超出数量限制，文件最多 ${PreviewChatPage.MAX_FILE_ATTACHMENTS} 个`);
+      return;
+    }
+    const encoded = new util.TextEncoder().encodeInto(text);
+    if (encoded.byteLength > PreviewChatPage.MAX_ATTACHMENT_BYTES) {
+      AppToast.show('粘贴文本超过 20MB 限制，无法转为文件');
+      return;
+    }
+    const existingNames = items.length > 0
+      ? items.map((item) => item.fileName)
+      : this.session.composer.attachmentNames;
+    const fileName = nextPastedTextFileName(existingNames);
+    if (this.corePort !== null) {
+      const buffer = encoded.buffer.slice(encoded.byteOffset, encoded.byteOffset + encoded.byteLength);
+      void this.corePort.uploadComposerAttachment(fileName, buffer, 'text/plain')
+        .then(() => {
+          AppToast.show(`已将超长文本转为 ${fileName}`);
+        })
+        .catch((error: Object) => {
+          AppToast.show(error instanceof Error ? error.message : '粘贴文本上传失败');
+        });
+    } else {
+      this.applyPreviewAction({ kind: 'addAttachment', text: fileName });
+      AppToast.show(`已将超长文本转为 ${fileName}`);
+    }
+  }
 
   private dismissKeyboard(): void {
     try {
@@ -706,6 +746,7 @@ struct PreviewChatPage {
 
         PreviewComposerStack({
           composer: s.composer,
+          draft: this.$composerDraft,
           modelLabelOverride: formatComposerModelChip(
             this.selectedModelId,
             this.reasoningEffort,
@@ -752,6 +793,12 @@ struct PreviewChatPage {
           },
           onClearComposerRevisionSeed: () => {
             this.corePort?.clearComposerRevisionSeed?.();
+          },
+          onLongPasteText: (text: string) => {
+            this.handleLongPasteText(text);
+          },
+          onExpandClick: () => {
+            this.composerExpanded = true;
           },
         })
           .onAreaChange((_old, area) => {
@@ -918,6 +965,109 @@ struct PreviewChatPage {
           this.skillSheetOpen = false;
         },
       })
+
+      if (this.composerExpanded) {
+        Column() {
+          Row() {
+            Text('编辑内容')
+              .fontSize(16)
+              .fontWeight(FontWeight.SemiBold)
+              .fontColor(HarnessColors.primaryText(this.themeDark))
+            Blank().layoutWeight(1)
+            Row() {
+              Text('收起')
+                .fontSize(12)
+                .fontColor(HarnessColors.secondaryText(this.themeDark))
+            }
+            .height(30)
+            .padding({ left: 10, right: 10 })
+            .borderRadius(15)
+            .backgroundColor(HarnessColors.subtleBg(this.themeDark))
+            .onClick(() => {
+              this.composerExpanded = false;
+            })
+          }
+          .width('100%')
+          .padding({ left: 16, right: 16, top: 12, bottom: 10 })
+
+          Divider().color(HarnessColors.borderColor(this.themeDark)).strokeWidth(1)
+
+          TextArea({
+            placeholder: s.composer.placeholder,
+            text: $$this.composerDraft,
+          })
+            .width('100%')
+            .layoutWeight(1)
+            .fontSize(15)
+            .lineHeight(23)
+            .padding({ left: 16, right: 16, top: 12, bottom: 12 })
+            .backgroundColor(Color.Transparent)
+            .fontColor(HarnessColors.primaryText(this.themeDark))
+            .onPaste((value: string, event?: PasteEvent) => {
+              if (exceedsLongPasteThreshold(value)) {
+                event?.preventDefault();
+                this.handleLongPasteText(value);
+              }
+            })
+
+          Divider().color(HarnessColors.borderColor(this.themeDark)).strokeWidth(1)
+
+          Row() {
+            Blank().layoutWeight(1)
+            Row() {
+              Text('发送')
+                .fontSize(13)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(HarnessColors.primaryForeground(this.themeDark))
+            }
+            .height(34)
+            .padding({ left: 16, right: 16 })
+            .borderRadius(17)
+            .backgroundColor(
+              this.composerDraft.trim().length > 0
+                ? HarnessColors.primaryText(this.themeDark)
+                : HarnessColors.subtleBg(this.themeDark),
+            )
+            .enabled(this.composerDraft.trim().length > 0)
+            .onClick(() => {
+              const text = this.composerDraft;
+              if (text.trim().length === 0) {
+                return;
+              }
+              if (this.corePort !== null) {
+                void this.corePort.submitComposerText(
+                  text,
+                  this.selectedModelId,
+                  this.reasoningEffort,
+                  s.composer.selectedSkills,
+                ).then((accepted: boolean) => {
+                  if (accepted) {
+                    this.composerDraft = '';
+                    this.composerExpanded = false;
+                  }
+                }).catch((error: Object) => {
+                  AppToast.show(error instanceof Error ? error.message : '发送失败，请重试');
+                });
+              } else {
+                this.applyPreviewAction({
+                  kind: 'sendText',
+                  text,
+                  modelId: this.selectedModelId,
+                  reasoningEffort: this.reasoningEffort,
+                });
+                this.composerDraft = '';
+                this.composerExpanded = false;
+              }
+            })
+          }
+          .width('100%')
+          .padding({ left: 16, right: 16, top: 10, bottom: 16 })
+        }
+        .width('100%')
+        .height('100%')
+        .backgroundColor(HarnessColors.surface(this.themeDark))
+        .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
+      }
     }
     .width('100%')
     .height('100%')

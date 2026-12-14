@@ -1,5 +1,6 @@
 import MarkdownUI
 import SwiftUI
+import UIKit
 
 extension Theme {
     /// 对话 Markdown 主题：对齐 Android Markwon + `HarnessColors` / 用户字号。
@@ -43,20 +44,12 @@ extension Theme {
                 BackgroundColor(subtle)
             }
             .codeBlock { configuration in
-                ScrollView(.horizontal, showsIndicators: false) {
-                    configuration.label
-                        .markdownTextStyle {
-                            FontFamilyVariant(.monospaced)
-                            FontSize(.em(0.88))
-                            ForegroundColor(primary)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .padding(10)
-                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(subtle))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .stroke(border, lineWidth: 1)
+                HarnessCodeBlockView(
+                    configuration: configuration,
+                    primary: primary,
+                    secondary: secondary,
+                    subtle: subtle,
+                    border: border
                 )
                 .markdownMargin(top: .em(0.6), bottom: .em(0.85))
             }
@@ -276,6 +269,74 @@ private struct MaxWidthCellLayout: Layout {
             at: CGPoint(x: bounds.minX, y: bounds.midY),
             anchor: .leading,
             proposal: ProposedViewSize(width: bounds.width, height: bounds.height)
+        )
+    }
+}
+
+private struct HarnessCodeBlockView: View {
+    let configuration: CodeBlockConfiguration
+    let primary: Color
+    let secondary: Color
+    let subtle: Color
+    let border: Color
+    @State private var copied = false
+    @Environment(\.appToast) private var appToast
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                if let lang = configuration.language?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !lang.isEmpty {
+                    Text(lang)
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                Button {
+                    UIPasteboard.general.string = configuration.content
+                    copied = true
+                    appToast.show("已复制代码")
+                    Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: 1_400_000_000)
+                        copied = false
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: copied ? "checkmark" : "square.on.square")
+                            .font(.system(size: 11, weight: .medium))
+                        Text(copied ? "已复制" : "复制")
+                            .font(.system(size: 11))
+                    }
+                    .foregroundStyle(copied ? primary : secondary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("复制代码块")
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+
+            Divider()
+                .overlay(border.opacity(0.6))
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                configuration.label
+                    .markdownTextStyle {
+                        FontFamilyVariant(.monospaced)
+                        FontSize(.em(0.88))
+                        ForegroundColor(primary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(10)
+        }
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(subtle))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .stroke(border, lineWidth: 1)
         )
     }
 }

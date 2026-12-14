@@ -1,4 +1,5 @@
 import { ComposerAttachmentRow, ComposerPreviewState, FollowUpRow, ToolApprovalItemPreview } from './PreviewModels';
+import { exceedsLongPasteThreshold } from './ComposerPasteHelper';
 import { HarnessColors } from '../coreui/HarnessColors';
 import { PreviewUiAction } from './PreviewSessionReducer';
 import { PreviewComposerBlockKind } from './PreviewAuth';
@@ -51,8 +52,14 @@ export struct PreviewComposerBar {
   };
   onClearComposerRevisionSeed: () => void = () => {
   };
+  onLongPasteText: (text: string) => void = () => {
+  };
+  onExpandClick: () => void = () => {
+  };
   @State expandedApprovalId: string = '';
-  @State draft: string = '';
+  @Link draft: string;
+  @State measuredLineCount: number = 1;
+  private inputController: TextAreaController = new TextAreaController();
   @State clarificationAnswer: string = '';
   @State attachPressed: boolean = false;
   @State modelPressed: boolean = false;
@@ -218,24 +225,54 @@ export struct PreviewComposerBar {
 
   @Builder
   defaultComposerBlock() {
-    TextArea({
-      placeholder: this.composer.placeholder,
-      text: this.draft,
-    })
-      .width('100%')
-      .fontSize(14)
-      .lineHeight(22)
-      .maxLines(COMPOSER_INPUT_MAX_LINES)
-      .constraintSize({
-        minHeight: COMPOSER_INPUT_MIN_HEIGHT,
-        maxHeight: COMPOSER_INPUT_MAX_HEIGHT,
+    Stack({ alignContent: Alignment.TopEnd }) {
+      TextArea({
+        placeholder: this.composer.placeholder,
+        text: $$this.draft,
+        controller: this.inputController,
       })
-      .backgroundColor(Color.Transparent)
-      .fontColor(HarnessColors.primaryText(this.useDark))
-      .enabled(this.inputEnabled())
-      .onChange((v: string) => {
-        this.draft = v;
-      })
+        .width('100%')
+        .fontSize(14)
+        .lineHeight(22)
+        .maxLines(COMPOSER_INPUT_MAX_LINES)
+        .constraintSize({
+          minHeight: COMPOSER_INPUT_MIN_HEIGHT,
+          maxHeight: COMPOSER_INPUT_MAX_HEIGHT,
+        })
+        .padding({ right: this.measuredLineCount >= 3 && this.inputEnabled() ? 32 : 0 })
+        .backgroundColor(Color.Transparent)
+        .fontColor(HarnessColors.primaryText(this.useDark))
+        .enabled(this.inputEnabled())
+        .onPaste((value: string, event?: PasteEvent) => {
+          if (this.inputEnabled() && exceedsLongPasteThreshold(value)) {
+            event?.preventDefault();
+            this.onLongPasteText(value);
+          }
+        })
+        .onChange((_v: string) => {
+          this.measuredLineCount = Math.max(1, this.inputController.getTextContentLineCount());
+        })
+        .onAreaChange((_oldArea: Area, _newArea: Area) => {
+          this.measuredLineCount = Math.max(1, this.inputController.getTextContentLineCount());
+        })
+
+      if (this.measuredLineCount >= 3 && this.inputEnabled()) {
+        Row() {
+          Text('展开')
+            .fontSize(11)
+            .fontColor(HarnessColors.secondaryText(this.useDark))
+        }
+        .height(24)
+        .padding({ left: 8, right: 8 })
+        .margin({ top: 4 })
+        .borderRadius(12)
+        .backgroundColor(HarnessColors.subtleBg(this.useDark))
+        .onClick(() => {
+          this.onExpandClick();
+        })
+      }
+    }
+    .width('100%')
     Row({ space: 8 }) {
       Row() {
         HarnessPlusIcon({ color: HarnessColors.primaryText(this.useDark), size: 20 })

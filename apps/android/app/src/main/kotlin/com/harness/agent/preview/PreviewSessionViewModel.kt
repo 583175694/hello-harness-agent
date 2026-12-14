@@ -238,6 +238,22 @@ class PreviewSessionViewModel(
         }
     }
 
+    fun uploadPastedTextAttachment(
+        fileName: String,
+        text: String,
+        onError: (String) -> Unit = {},
+    ) {
+        if (!isCorePort || text.isEmpty()) return
+        val bytes = text.toByteArray(Charsets.UTF_8)
+        if (bytes.size > MAX_ATTACHMENT_BYTES) {
+            onError("粘贴文本超过 20MB 限制，无法转为文件")
+            return
+        }
+        viewModelScope.launch {
+            port.uploadComposerAttachment(fileName, bytes, "text/plain", null)
+        }
+    }
+
     private data class ReadAttachmentResult(
         val name: String,
         val mime: String,

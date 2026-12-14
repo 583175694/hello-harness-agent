@@ -106,6 +106,36 @@ export const envSchema = z
       (value) => (value === '' ? undefined : value),
       z.string().optional(),
     ),
+    OTEL_TRACING_ENABLED: z.preprocess(
+      (value) => (value === '' ? undefined : value),
+      z
+        .union([z.boolean(), z.enum(['true', 'false', '1', '0'])])
+        .transform((value) => value === true || value === 'true' || value === '1')
+        .default(false),
+    ),
+    OTEL_EXPORTER_OTLP_ENDPOINT: z.preprocess(
+      (value) => (value === '' ? undefined : value),
+      z.string().url().default(ENV_DEFAULTS.otelExporterOtlpEndpoint),
+    ),
+    OTEL_SERVICE_NAME: z.preprocess(
+      (value) => (value === '' ? undefined : value),
+      z.string().min(1).default(ENV_DEFAULTS.otelServiceName),
+    ),
+    OTEL_TRACE_PROJECT_NAME: z.preprocess(
+      (value) => (value === '' ? undefined : value),
+      z.string().min(1).default(ENV_DEFAULTS.otelTraceProjectName),
+    ),
+    OTEL_TRACE_CAPTURE_CONTENT: z.preprocess(
+      (value) => (value === '' ? undefined : value),
+      z
+        .union([z.boolean(), z.enum(['true', 'false', '1', '0'])])
+        .transform((value) => value === true || value === 'true' || value === '1')
+        .default(true),
+    ),
+    OTEL_TRACE_MAX_ATTR_CHARS: z.preprocess(
+      (value) => (value === '' ? undefined : value),
+      z.coerce.number().int().min(256).max(262144).default(ENV_DEFAULTS.otelTraceMaxAttrChars),
+    ),
   })
   .superRefine((value, context) => {
     if (value.NODE_ENV !== 'production') return;

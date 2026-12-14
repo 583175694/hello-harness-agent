@@ -1,0 +1,15 @@
+services:
+  phoenix:
+    image: arizephoenix/phoenix:latest
+    container_name: harness-phoenix-local
+    ports:
+      - '127.0.0.1:6006:6006'
+    environment:
+      - PHOENIX_WORKING_DIR=/phoenix
+      - PHOENIX_ENABLE_AUTH=false
+    volumes:
+      - phoenix_data:/phoenix
+    restart: unless-stopped
+
+volumes:
+  phoenix_data:

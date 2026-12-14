@@ -1297,7 +1297,27 @@ Host 在 `skills.read` 侧校验存在性、版本与 `modelCallable`；Skill �
 
 > 为了让聊天 Markdown、报告和 HTML 交付物都能稳定配图，我把 `image_search` 做成了和 `web_search` 同级的通用工具：内部用 `ImageSearchProviderAdapter` 屏蔽 Pexels/Pixabay 的参数与限流差异并支持优先级降级；服务端落盘缓存后通过 `/api/media/images/:fileName` 同源分发，既绕开 HTML 预览的 `img-src 'self'` CSP 限制和海外 CDN 抖动，也为后续 PPTX 导出内联图片复用同一份本地资产。
 
-## 28. 追加规则
+## 28. Agent 轨迹可观测性：OpenTelemetry + OpenInference 与 Arize Phoenix 落地（2026-12）
+
+**一、实际使用的技术和边界**
+- 在 `apps/api` 中基于 `@opentelemetry/api`、`@opentelemetry/sdk-trace-node`、`@opentelemetry/exporter-trace-otlp-proto` 和 `AsyncLocalStorageContextManager` 实现 `@Global()` `TracingModule`，按 **OpenInference 语义约定** 埋点 `agent.run`（`AGENT`）→ `context.compaction`（`CHAIN`）/ `llm.round`（`LLM`）→ `tool.execute`（`TOOL`），对接单容器部署的 **Arize Phoenix**。
+- 与 DSH（`ui-trajectory`）将轨迹内嵌在产品前端不同，本方案定位为**研发内部排查与跨会话分析工具**（看瀑布图、TTFT/解码速度拆分、单轮与整次 Run 缓存命中率 `harness.cache_hit_pct`、上下文预算占用、暴露工具列表、Session 串联与 Playground 单轮复现），不向终端用户暴露。Phoenix 仅监听 `127.0.0.1:6006`，线上通过 SSH 本地端口转发访问。
+
+**二、真实遇到的 bug 或设计难点**
+1. **异步生成器跨 `yield` 上下文污染**：`AgentRuntimeService.run` 是 `async *` 生成器，如果在内层 `llm.round` 上直接用 `startActiveSpan`，跨 `yield` 后 `AsyncLocalStorage` 上下文可能错乱或泄漏到外层。
+2. **Phoenix v22 默认鉴权与 OTLP 协议格式差异**：`arizephoenix/phoenix:latest`（v22）默认开启 Authentication 导致 `/v1/traces` 返回 `401`；解决鉴权后，`@opentelemetry/exporter-trace-otlp-http` 默认发送 `application/json` 触发 Phoenix 返回 `415 Unsupported Media Type`（Phoenix `/v1/traces` 仅接收 Protobuf）；此外 Phoenix compose 默认映射的 `4317`（OTLP gRPC）会与本项目前端 `apps/web` 的 `4317` 端口冲突。
+3. **摘要回退路径单测回归**：在 `ContextEngineeringService.runCompactionModelCall` 的 `generateText` 回退分支里无条件提前调用 `this.estimate(messages)` 计算上报 token，导致原有单测 `batches compaction units in O(N)` 断言 `summaryEstimateCalls === 1` 失败（实际变成 2 次）。
+
+**三、采取的解决方案和取舍**
+- **生命周期拆分**：`RunExecutor.execute`、`runReadyToolCall` 和 `compact` 均为普通 `async` 方法，使用 `TracingService.withSpan` 自动管理父子上下文与异常捕获；`async *` 生成器内的 `llm.round` 改用显式 `startSpan()` + `finally { end() }`，避免跨 `yield` 绑定活跃上下文。
+- **OTLP Protobuf 与端口隔离**：切换为 `@opentelemetry/exporter-trace-otlp-proto`，在 `docker-compose.yml` 中移除 `4317` 映射、仅绑定 `127.0.0.1:6006:6006` 并设置本地环境 `PHOENIX_ENABLE_AUTH=false`；线上不开放公网安全组，通过 `ssh -N -L 6006:127.0.0.1:6006` 访问。
+- **按需估算与安全边界**：`runCompactionModelCall` 只在 `input.userId || this.tracing?.isEnabled()` 时才触发 fallback token 估算；所有 Trace 正文经过 `redactSecrets` 脱敏与 `OTEL_TRACE_MAX_ATTR_CHARS`（16KB）截断，超长工具原文不进 Trace 库，而是通过 `harness.tool_call_id` 回查 `agent_run_tool_outputs`；同时将每轮 `firstTokenAtMs`/`firstTokenKind` 同步写入 `agent_run_steps.metadata`。
+
+**四、面试表述（可由代码与测试直接验证）**
+
+> 为了做研发内部跨会话排查和性能剖析，我没有直接照搬 DSH 在前端重做一套 Event Ledger，而是在 NestJS 后端基于标准 OpenTelemetry + OpenInference 语义约定做了轻量 `TracingModule`，异步批量导出到单容器部署的 Arize Phoenix。针对 `async *` 生成器跨 `yield` 容易破坏 `AsyncLocalStorage` 的问题，我对 `llm.round` 采用显式 `startSpan/end`，并记录了 TTFT、解码吞吐、单轮/整次缓存命中率、上下文占用率和暴露工具集；线上把 Phoenix 锁在 `127.0.0.1:6006` 靠 SSH 隧道访问，既保证公网零暴露面，也不锁定具体观测厂商。
+
+## 29. 追加规则
 
 每个阶段只追加四类内容：
 

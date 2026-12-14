@@ -2,9 +2,18 @@
 
 > 文档类型：研发状态快照。它记录当前代码、验证结果和已知限制，不替代产品契约、架构文档或实施计划。
 >
-> 最后更新：2026-11-30（新增 §14 后端工程化与生产稳定性改造规划（待实施）；2026-10-19：**K5-B 已落地**（MCP deferred + Host `tool_search`，§10 MVP）；Agent **当前研发**：**K5-C** 多来源预算/trace；**C5/C6/C7** 状态见下；**C8 Browser**、**C9/C10 市场** 后置）
+> 最后更新：2026-12-14（新增 **OTel + Arize Phoenix 研发轨迹可观测性**；2026-11-30 新增 §14 后端工程化与生产稳定性改造规划（待实施）；2026-10-19：**K5-B 已落地**（MCP deferred + Host `tool_search`，§10 MVP）；Agent **当前研发**：**K5-C** 多来源预算/trace；**C5/C6/C7** 状态见下；**C8 Browser**、**C9/C10 市场** 后置）
 
 **用户反馈 / Bug 台账**：[38-user-feedback-bugs.md](./38-user-feedback-bugs.md)（解决后在该文档更新状态为「已解决」）。
+
+### OTel + Arize Phoenix 研发轨迹可观测性（2026-12-14）
+
+已落地面向研发内部排查的 **OpenTelemetry（OpenInference 语义约定）+ Arize Phoenix** 全链路轨迹追踪（契约与配置见 [50-otel-phoenix-trajectory.md](./50-otel-phoenix-trajectory.md)）：
+
+- **追踪模块**：`apps/api/src/tracing/`（`@Global()` `TracingModule`、`TracingService`、`tracing.sanitize.ts`），使用 `@opentelemetry/exporter-trace-otlp-proto` + `BatchSpanProcessor` 异步导出；`OTEL_TRACING_ENABLED=false` 时零开销 no-op，开启时支持密钥脱敏与 `OTEL_TRACE_MAX_ATTR_CHARS`（默认 `16384`）截断。
+- **埋点链路**：`agent.run`（`RunExecutor.execute`）→ `context.compaction` / `compaction.llm`（`ContextEngineeringService`）→ `llm.round` / `tool.execute`（`AgentRuntimeService`），覆盖 TTFT（`harness.ttft_ms`）、解码耗时与吞吐（`harness.decode_ms`、`harness.tokens_per_sec`）、缓存命中率（`harness.cache_hit_pct`）、上下文预算占用（`harness.context_utilization_pct`）、实际暴露工具列表（`harness.exposed_tool_names`）及完整 OpenInference 对话消息。
+- **数据库侧留痕**：扩展 `modelRoundObservationSchema`（`firstTokenAtMs`、`firstTokenKind`）与 `RunRepository.finishStep`，将每轮 TTFT 同步持久化到 `agent_run_steps.metadata`（零 Prisma migration）。
+- **部署与安全**：`dev/phoenix-local/docker-compose.yml` 单容器仅绑定 `127.0.0.1:6006`，生产通过 SSH 本地端口转发访问，不暴露公网。验证：`tracing.sanitize.spec.ts`、`tracing.service.spec.ts` 及 `apps/api` 全量单测、typecheck 通过，并完成本地 Phoenix 真实链路入库验证。
 
 ### C6 Skills 第一阶段（2026-10-01，2026-10-14 暂停雕琢）
 

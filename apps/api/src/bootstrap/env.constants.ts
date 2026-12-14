@@ -45,6 +45,13 @@ export const ENV_KEYS = {
   aliyunSmsAuthAccessKeySecret: 'ALIYUN_SMS_AUTH_ACCESS_KEY_SECRET',
   aliyunSmsAuthSignName: 'ALIYUN_SMS_AUTH_SIGN_NAME',
   aliyunSmsAuthTemplateCode: 'ALIYUN_SMS_AUTH_TEMPLATE_CODE',
+  // OpenTelemetry / Arize Phoenix 追踪配置。
+  otelTracingEnabled: 'OTEL_TRACING_ENABLED',
+  otelExporterOtlpEndpoint: 'OTEL_EXPORTER_OTLP_ENDPOINT',
+  otelServiceName: 'OTEL_SERVICE_NAME',
+  otelTraceProjectName: 'OTEL_TRACE_PROJECT_NAME',
+  otelTraceCaptureContent: 'OTEL_TRACE_CAPTURE_CONTENT',
+  otelTraceMaxAttrChars: 'OTEL_TRACE_MAX_ATTR_CHARS',
 } as const;
 
 // 集中维护本地开发和外部 Provider 的默认配置。
@@ -67,4 +74,9 @@ export const ENV_DEFAULTS = {
   pexelsApiUrl: 'https://api.pexels.com/v1/search',
   // Pixabay 图片搜索默认 endpoint。
   pixabayApiUrl: 'https://pixabay.com/api/',
+  // OpenTelemetry / Arize Phoenix 默认配置。
+  otelExporterOtlpEndpoint: 'http://127.0.0.1:6006/v1/traces',
+  otelServiceName: 'hello-harness-agent-api',
+  otelTraceProjectName: 'hello-harness-agent',
+  otelTraceMaxAttrChars: 16384,
 } as const;

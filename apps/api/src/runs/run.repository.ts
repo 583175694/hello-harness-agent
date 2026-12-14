@@ -779,6 +779,7 @@ export class RunRepository implements OnModuleInit, OnModuleDestroy {
     status: 'completed' | 'failed' | 'cancelled',
     output?: unknown,
     error?: { code: string; detail: string },
+    metadata?: Record<string, unknown>,
   ): Promise<void> {
     await this.prisma.$transaction([
       this.prisma.agentRunStep.update({
@@ -789,6 +790,7 @@ export class RunRepository implements OnModuleInit, OnModuleDestroy {
           output: output === undefined ? undefined : (output as Prisma.InputJsonValue),
           errorCode: error?.code,
           errorDetail: error?.detail,
+          ...(metadata === undefined ? {} : { metadata: metadata as Prisma.InputJsonValue }),
         },
       }),
       this.prisma.agentRun.update({

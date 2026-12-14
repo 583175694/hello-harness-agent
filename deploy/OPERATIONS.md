@@ -15,6 +15,7 @@
 | 招聘页（独立） | `https://pipishrimp.cn/recruitment/index.html` |
 | API 内部地址 | `127.0.0.1:4318` |
 | OpenSandbox | `127.0.0.1:28473` |
+| Phoenix 轨迹服务 | `127.0.0.1:6006`（仅本机回环，禁止公网开放） |
 | 数据库 | PostgreSQL `hello_harness_agent` |
 | API 服务 | `hello-harness-agent.service` |
 | 沙箱服务 | `opensandbox.service` |
@@ -253,6 +254,13 @@ chmod 600 /www/hello-harness-agent/.env
 - `SANDBOX_API_KEY`
 - 带 digest 的 `SANDBOX_IMAGE`
 - `HARNESS_SECRETS_MASTER_KEY`：MCP 凭据加密主密钥；必须保留并随数据库一起备份，不要随意重新生成，否则已有密文可能无法解密。
+- OpenTelemetry / Phoenix 追踪（研发排查，按需开启）：
+  - `OTEL_TRACING_ENABLED=true`（关闭设 `false`）
+  - `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:6006/v1/traces`
+  - `OTEL_SERVICE_NAME=hello-harness-agent-api`
+  - `OTEL_TRACE_PROJECT_NAME=hello-harness-agent`
+  - `OTEL_TRACE_CAPTURE_CONTENT=true`（若生产不记录正文，可改为 `false` 仅留耗时与 Token）
+  - `OTEL_TRACE_MAX_ATTR_CHARS=16384`
 
 修改 `.env` 后必须重启 API：
 
@@ -448,10 +456,45 @@ console.log("pptx bytes", buf.length);
 
 当前入口是公网 HTTP，且应用使用本地用户模型；不要把该部署当作具备多用户身份隔离的生产系统。需要限制访问时，在本项目入口配置身份验证或收窄安全组来源；使用域名和 HTTPS 后同步调整 `WEB_ORIGIN`。
 
-## 12. 相关文件
+## 12. Arize Phoenix 研发轨迹服务与 SSH 端口转发
+
+用于研发内部查看线上 `agent.run` / `llm.round` / `tool.execute` 瀑布图、TTFT 与缓存命中率。**Phoenix 仅绑定 `127.0.0.1:6006`，严禁在腾讯云安全组或 UFW 开放 `6006` 公网端口。**
+
+### 12.1 服务端启动、更新与检查
+
+```bash
+cd /www/hello-harness-agent
+docker compose -f dev/phoenix-local/docker-compose.yml up -d
+
+# 确认仅监听 127.0.0.1:6006（不能是 0.0.0.0:6006）
+ss -ltn | grep 6006
+curl -fsS http://127.0.0.1:6006/v1/projects
+```
+
+停止或查看容器日志：
+
+```bash
+docker compose -f /www/hello-harness-agent/dev/phoenix-local/docker-compose.yml down
+docker logs harness-phoenix-local --tail 50
+```
+
+### 12.2 本地通过 SSH 端口转发安全访问
+
+需要排查线上轨迹时，在自己电脑终端执行（保持终端运行即可）：
+
+```bash
+ssh -N -L 6006:127.0.0.1:6006 -p 22 ubuntu@175.178.23.83
+```
+
+然后在本地浏览器访问 `http://127.0.0.1:6006`，进入 `Projects -> hello-harness-agent` 即可查看线上 Trace 与 Session。全部流量走 SSH 加密隧道，公网零暴露面。
+
+> 磁盘维护：建议在 Phoenix Web UI 的 `Projects -> hello-harness-agent -> Config` 中配置 Trace 保留天数（如 7~14 天自动清理），避免长期运行后 SQLite 体积持续增长。
+
+## 13. 相关文件
 
 - systemd：`deploy/hello-harness-agent.service`、`deploy/opensandbox.service`
-- Nginx：`deploy/hello-harness-agent.nginx.conf`
+- Nginx：`deploy/hello-harness-agent.nginx.conf`、`deploy/pipishrimp.cn.nginx.conf`
+- Phoenix 轨迹：`dev/phoenix-local/docker-compose.yml`、`docs/50-otel-phoenix-trajectory.md`
 - 沙箱验证：`deploy/smoke-sandbox.cjs`
 - 对话验证：`deploy/smoke-chat.cjs`
 - 环境模板：`.env.example`

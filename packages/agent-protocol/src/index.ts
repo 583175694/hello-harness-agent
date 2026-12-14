@@ -113,6 +113,8 @@ export const modelRoundObservationSchema = z.object({
   cachedTokens: z.number().int().nonnegative().nullable(),
   estimatedPromptTokens: z.number().int().nonnegative(),
   durationMs: z.number().int().nonnegative(),
+  firstTokenAtMs: z.number().int().nonnegative().optional(),
+  firstTokenKind: z.enum(['reasoning', 'text', 'tool_call']).optional(),
   finishReason: z.string().nullable(),
   incompleteReason: z.string().min(1).optional(),
 });

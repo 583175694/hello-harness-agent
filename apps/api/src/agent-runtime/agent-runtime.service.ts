@@ -6,7 +6,10 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { createHash } from 'node:crypto';
+import { SpanStatusCode, type Span } from '@opentelemetry/api';
 import { Logger } from 'nestjs-pino';
+import { TracingService } from '../tracing/tracing.service';
+import { flattenOpenInferenceMessages } from '../tracing/tracing.sanitize';
 
 import {
   AGENT_ERROR_CODES,
@@ -168,6 +171,7 @@ export class AgentRuntimeService {
     @Inject(MemoryRetrieverService)
     private readonly memoryRetriever?: MemoryRetrieverService,
     @Optional() @Inject(MemoryConfigService) private readonly memoryConfig?: MemoryConfigService,
+    @Optional() @Inject(TracingService) private readonly tracing?: TracingService,
   ) {}
 
   private readonly planHandler = new PlanHandler();
@@ -530,9 +534,32 @@ export class AgentRuntimeService {
           firstToken.atMs = roundTrace.elapsedMs();
           runTrace.mark(`首${kind}`, Date.now());
         };
+        const llmSpan = this.tracing?.startSpan('llm.round', {
+          'openinference.span.kind': 'LLM',
+          'session.id': input.sessionId,
+          'harness.run_id': input.runId,
+          'llm.model_name': input.model,
+          'harness.round': modelRounds,
+          'harness.attempt': attempt,
+          'harness.reasoning_effort': finalResponseOnly ? 'off' : (input.reasoningEffort ?? 'off'),
+          'harness.final_response_only': finalResponseOnly,
+          'harness.tool_count': definitions?.length ?? 0,
+          'harness.exposed_tool_names': definitions?.map((d) => d.name).join(',') || undefined,
+          ...(this.tracing.shouldCaptureContent()
+            ? {
+                ...flattenOpenInferenceMessages(
+                  'llm.input_messages',
+                  roundMessages,
+                  this.tracing.maxAttrChars(),
+                ),
+                'input.value': this.tracing.sanitize(roundMessages.at(-1)?.content ?? ''),
+              }
+            : {}),
+        });
 
         try {
-          // Adapter 持续产出文本和聚合后的工具调用，Runtime 不依赖供应商 chunk 结构。
+          try {
+            // Adapter 持续产出文本和聚合后的工具调用，Runtime 不依赖供应商 chunk 结构。
           for await (const event of this.model.streamRound({
             model: input.model,
             messages: roundMessages,
@@ -662,6 +689,20 @@ export class AgentRuntimeService {
           };
         }
         const roundDurationMs = roundTrace.elapsedMs();
+        const cacheHitPct =
+          usage.promptTokens && usage.promptTokens > 0 && usage.cachedTokens !== null
+            ? Math.round((usage.cachedTokens / usage.promptTokens) * 1000) / 10
+            : undefined;
+        const decodeMs =
+          firstToken.kind !== 'none' ? Math.max(0, roundDurationMs - firstToken.atMs) : undefined;
+        const tokensPerSec =
+          decodeMs && decodeMs > 0 && usage.completionTokens && usage.completionTokens > 0
+            ? Math.round((usage.completionTokens / (decodeMs / 1000)) * 10) / 10
+            : undefined;
+        const contextUtilizationPct =
+          compiled.promptBudget !== null && compiled.promptBudget > 0
+            ? Math.round((compiled.estimatedInputTokens / compiled.promptBudget) * 1000) / 10
+            : undefined;
         const roundResponse: ModelMessage = {
           role: 'assistant',
           content: roundContent || null,
@@ -671,6 +712,37 @@ export class AgentRuntimeService {
           ...(reasoningDeltas.length ? { reasoning: reasoningDeltas.join('') } : {}),
           ...(calls.length ? { toolCalls: structuredClone(calls) } : {}),
         };
+        this.tracing?.setAttributes(llmSpan, {
+          'harness.ttft_ms': firstToken.kind === 'none' ? undefined : firstToken.atMs,
+          'harness.decode_ms': decodeMs,
+          'harness.tokens_per_sec': tokensPerSec,
+          'harness.first_token_kind': firstToken.kind,
+          'harness.finish_reason': finishReason ?? undefined,
+          'llm.token_count.prompt': usage.promptTokens ?? undefined,
+          'llm.token_count.completion': usage.completionTokens ?? undefined,
+          'llm.token_count.total':
+            usage.promptTokens !== null && usage.completionTokens !== null
+              ? usage.promptTokens + usage.completionTokens
+              : undefined,
+          'llm.token_count.prompt_details.cache_read': usage.cachedTokens ?? undefined,
+          'harness.cache_hit_pct': cacheHitPct,
+          'harness.estimated_input_tokens': compiled.estimatedInputTokens,
+          'harness.prompt_budget': compiled.promptBudget ?? undefined,
+          'harness.context_utilization_pct': contextUtilizationPct,
+          'harness.compaction_triggered': compiled.compactionTriggered,
+          'harness.reasoning_chars': reasoningDeltas.join('').length,
+          'harness.tool_call_count': calls.length,
+          ...(this.tracing.shouldCaptureContent()
+            ? {
+                'output.value': this.tracing.sanitize(roundContent || roundResponse),
+                ...flattenOpenInferenceMessages(
+                  'llm.output_messages',
+                  [roundResponse],
+                  this.tracing.maxAttrChars(),
+                ),
+              }
+            : {}),
+        });
         yield {
           type: 'model.round.completed',
           observation: {
@@ -678,6 +750,9 @@ export class AgentRuntimeService {
             attempt,
             ...usage,
             durationMs: roundDurationMs,
+            ...(firstToken.kind !== 'none'
+              ? { firstTokenAtMs: firstToken.atMs, firstTokenKind: firstToken.kind }
+              : {}),
             finishReason,
             ...(incompleteReason ? { incompleteReason } : {}),
           },
@@ -821,6 +896,18 @@ export class AgentRuntimeService {
         }
         // 当前尝试已经成功完成，退出重试循环并进入本轮结果处理。
         break;
+        } catch (spanError) {
+          llmSpan?.recordException(
+            spanError instanceof Error ? spanError : new Error(String(spanError)),
+          );
+          llmSpan?.setStatus({
+            code: SpanStatusCode.ERROR,
+            message: spanError instanceof Error ? spanError.message : String(spanError),
+          });
+          throw spanError;
+        } finally {
+          llmSpan?.end();
+        }
       }
 
       // 某些兼容供应商可能缺失 Tool Call ID，为每个调用补齐稳定关联标识。
@@ -1935,6 +2022,8 @@ export class AgentRuntimeService {
     };
 
     let result: ToolExecutionResult<unknown>;
+    let dedupHit = false;
+    const executeBody = async (toolSpan?: Span): Promise<PendingToolResult> => {
     try {
       const bashEgressBoost = this.shouldBoostBashEgress(
         call.name,
@@ -1951,6 +2040,7 @@ export class AgentRuntimeService {
           : undefined;
       const existingDedup = dedupKey ? runReadOnlyDedupCache?.get(dedupKey) : undefined;
       if (existingDedup) {
+        dedupHit = true;
         result = await existingDedup;
       } else {
         const execPromise = this.executeTool(
@@ -1987,6 +2077,11 @@ export class AgentRuntimeService {
       if (input.signal?.aborted) {
         const completedAt = new Date();
         const durationMs = completedAt.getTime() - startedAt.getTime();
+        this.tracing?.setAttributes(toolSpan, {
+          'harness.tool_status': 'cancelled',
+          'harness.dedup_hit': dedupHit,
+          'harness.error_code': AGENT_ERROR_CODES.toolCancelled,
+        });
         return {
           candidate: {
             toolCallId: call.id,
@@ -2112,14 +2207,24 @@ export class AgentRuntimeService {
     }
     this.assertRunActive(input.signal, runDeadlineSignal);
 
+    const candidateContent =
+      result.status === 'succeeded'
+        ? this.serializeToolSuccess(call.name, result.output)
+        : this.serializeToolError(result.error);
+    this.tracing?.setAttributes(toolSpan, {
+      'harness.tool_status': result.status,
+      'harness.dedup_hit': dedupHit,
+      ...(result.status !== 'succeeded' ? { 'harness.error_code': result.error.code } : {}),
+      ...(this.tracing.shouldCaptureContent()
+        ? { 'output.value': this.tracing.sanitize(candidateContent) }
+        : {}),
+    });
+
     return {
       candidate: {
         toolCallId: call.id,
         toolName: call.name,
-        content:
-          result.status === 'succeeded'
-            ? this.serializeToolSuccess(call.name, result.output)
-            : this.serializeToolError(result.error),
+        content: candidateContent,
         ...(this.isFileTool(call.name) ? { truncatable: false } : {}),
       },
       startedEvent,
@@ -2134,6 +2239,26 @@ export class AgentRuntimeService {
         status: this.toolResultStatus(result.status),
       },
     };
+    };
+
+    if (this.tracing) {
+      return this.tracing.withSpan(
+        'tool.execute',
+        {
+          'openinference.span.kind': 'TOOL',
+          'session.id': input.sessionId,
+          'harness.run_id': input.runId,
+          'tool.name': call.name,
+          'harness.tool_call_id': call.id,
+          'harness.round': modelRounds,
+          ...(this.tracing.shouldCaptureContent()
+            ? { 'input.value': this.tracing.sanitize(toolInput) }
+            : {}),
+        },
+        executeBody,
+      );
+    }
+    return executeBody();
   }
 
   private extractRecentUserTexts(messages: ModelMessage[]): { last?: string; prev?: string } {

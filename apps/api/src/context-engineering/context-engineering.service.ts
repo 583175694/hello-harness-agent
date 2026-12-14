@@ -8,8 +8,10 @@ import { getConfiguredModel } from '../model/model-catalog';
 import { ModelAdapter } from '../model/model-adapter';
 import type { ModelMessage, ModelToolCall } from '../model/model-adapter';
 import type { AgentToolDefinition } from '../tools/agent-tool.types';
+import type { Span } from '@opentelemetry/api';
 import { FilesService } from '../files/files.service';
 import { UsageService } from '../usage/usage.service';
+import { TracingService } from '../tracing/tracing.service';
 import {
   compactionStateFromDb,
   type CompactedContext,
@@ -111,6 +113,7 @@ export class ContextEngineeringService {
     @Optional() @Inject(FilesService) private readonly files?: FilesService,
     @Optional() @Inject(Logger) private readonly logger?: Logger,
     @Optional() @Inject(UsageService) private readonly usage?: UsageService,
+    @Optional() @Inject(TracingService) private readonly tracing?: TracingService,
   ) {}
 
   // 清理指定会话的后台预压缩任务（Run 结束、取消或异常退出时调用）。
@@ -602,36 +605,56 @@ export class ContextEngineeringService {
     } | null,
     promptBudget: number,
   ): Promise<CompactedContext | null> {
-    // 摘要输入同样不应包含历史写入正文，否则摘要请求会先撑爆预算。
-    const foldedHistory = this.collapseHistoricalWriteArguments(fullHistory);
-    const units = buildTranscriptUnits(foldedHistory);
-    const protectedUnitStart = this.findProtectedUnitStart(units);
-    if (protectedUnitStart <= 0) return null;
-    // 仅截取“上次已覆盖终点 -> 当前保护区起点”的增量区间做摘要，避免重复摘要旧前缀。
-    const previousCoveredUnits = Math.min(
-      state?.coveredUnitCount ??
-        this.coveredUnitCountFromMessageCount(units, state?.coveredMessageCount ?? 0),
-      protectedUnitStart,
-    );
-    const prefix = flattenUnits(units.slice(previousCoveredUnits, protectedUnitStart));
-    if (prefix.length === 0) return null;
-    let summary = await this.summarizePrefix(input, prefix, state?.summary ?? '', promptBudget);
-    if (!summary) return null;
-    const tokenCount = await this.estimator.countText(summary);
-    if (tokenCount > SUMMARY_MAX_TOKENS)
-      summary = await this.trimText(summary, SUMMARY_MAX_TOKENS, tokenCount, 'Compaction Summary');
-    const coveredMessageCount = unitBoundaryMessageCount(units, protectedUnitStart);
-    const nextState: CompactionState = {
-      summary,
-      coveredMessageCount,
-      coveredUnitCount: protectedUnitStart,
-      coveredThroughItemId: null,
-      version: (state?.version ?? 0) + 1,
-      tokenCount: await this.estimator.countText(summary),
+    const runCompact = async (span?: Span): Promise<CompactedContext | null> => {
+      // 摘要输入同样不应包含历史写入正文，否则摘要请求会先撑爆预算。
+      const foldedHistory = this.collapseHistoricalWriteArguments(fullHistory);
+      const units = buildTranscriptUnits(foldedHistory);
+      const protectedUnitStart = this.findProtectedUnitStart(units);
+      if (protectedUnitStart <= 0) return null;
+      // 仅截取“上次已覆盖终点 -> 当前保护区起点”的增量区间做摘要，避免重复摘要旧前缀。
+      const previousCoveredUnits = Math.min(
+        state?.coveredUnitCount ??
+          this.coveredUnitCountFromMessageCount(units, state?.coveredMessageCount ?? 0),
+        protectedUnitStart,
+      );
+      const prefix = flattenUnits(units.slice(previousCoveredUnits, protectedUnitStart));
+      if (prefix.length === 0) return null;
+      let summary = await this.summarizePrefix(input, prefix, state?.summary ?? '', promptBudget);
+      if (!summary) return null;
+      const tokenCount = await this.estimator.countText(summary);
+      if (tokenCount > SUMMARY_MAX_TOKENS)
+        summary = await this.trimText(summary, SUMMARY_MAX_TOKENS, tokenCount, 'Compaction Summary');
+      const coveredMessageCount = unitBoundaryMessageCount(units, protectedUnitStart);
+      const nextState: CompactionState = {
+        summary,
+        coveredMessageCount,
+        coveredUnitCount: protectedUnitStart,
+        coveredThroughItemId: null,
+        version: (state?.version ?? 0) + 1,
+        tokenCount: await this.estimator.countText(summary),
+      };
+      const assembled = this.assembleMessages(systemPrefix, foldedHistory, nextState);
+      const estimatedInputTokens = await this.estimate(assembled.messages, input.tools);
+      this.tracing?.setAttributes(span, {
+        'harness.covered_message_count': nextState.coveredMessageCount,
+        'harness.compaction_token_count': nextState.tokenCount,
+        'harness.compaction_version': nextState.version,
+        'harness.estimated_input_tokens': estimatedInputTokens,
+      });
+      return { messages: assembled.messages, estimatedInputTokens, compactionState: nextState };
     };
-    const assembled = this.assembleMessages(systemPrefix, foldedHistory, nextState);
-    const estimatedInputTokens = await this.estimate(assembled.messages, input.tools);
-    return { messages: assembled.messages, estimatedInputTokens, compactionState: nextState };
+    if (this.tracing) {
+      return this.tracing.withSpan(
+        'context.compaction',
+        {
+          'openinference.span.kind': 'CHAIN',
+          'session.id': input.sessionId,
+          'harness.run_id': input.runId,
+        },
+        runCompact,
+      );
+    }
+    return runCompact();
   }
 
   // 按 TranscriptUnit 粒度分批滚动生成摘要，避免拆开 assistant Tool Call 与其结果。
@@ -826,11 +849,11 @@ export class ContextEngineeringService {
     input: ContextCompileInput,
     messages: ModelMessage[],
   ): Promise<string> {
-    const signal = this.compactionSignal(input.signal);
-    if (typeof this.model.generateTextWithUsage === 'function') {
-      const result = await this.model.generateTextWithUsage(input.model, messages, signal);
-      const trimmed = result.text.trim();
-      if (input.userId) {
+    const runCall = async (span?: Span): Promise<string> => {
+      const signal = this.compactionSignal(input.signal);
+      if (typeof this.model.generateTextWithUsage === 'function') {
+        const result = await this.model.generateTextWithUsage(input.model, messages, signal);
+        const trimmed = result.text.trim();
         const hasUsage =
           result.usage.promptTokens !== null || result.usage.completionTokens !== null;
         const promptTokens = hasUsage
@@ -839,37 +862,75 @@ export class ContextEngineeringService {
         const completionTokens = hasUsage
           ? (result.usage.completionTokens ?? 0)
           : await this.estimator.countText(trimmed);
-        void this.usage?.record({
-          userId: input.userId,
-          sessionId: input.sessionId,
-          runId: input.runId,
-          source: 'compaction',
-          provider: result.provider,
-          model: result.model,
-          promptTokens,
-          completionTokens,
-          cachedTokens: hasUsage ? (result.usage.cachedTokens ?? 0) : 0,
-          isEstimated: !hasUsage,
+        const cachedTokens = hasUsage ? (result.usage.cachedTokens ?? 0) : 0;
+        this.tracing?.setAttributes(span, {
+          'llm.token_count.prompt': promptTokens,
+          'llm.token_count.completion': completionTokens,
+          'llm.token_count.total': promptTokens + completionTokens,
+          'llm.token_count.prompt_details.cache_read': cachedTokens,
+          ...(this.tracing.shouldCaptureContent()
+            ? { 'output.value': this.tracing.sanitize(trimmed) }
+            : {}),
         });
+        if (input.userId) {
+          void this.usage?.record({
+            userId: input.userId,
+            sessionId: input.sessionId,
+            runId: input.runId,
+            source: 'compaction',
+            provider: result.provider,
+            model: result.model,
+            promptTokens,
+            completionTokens,
+            cachedTokens,
+            isEstimated: !hasUsage,
+          });
+        }
+        return trimmed;
       }
-      return trimmed;
+      const text = (await this.model.generateText(input.model, messages, signal)).trim();
+      if (input.userId || this.tracing?.isEnabled()) {
+        const promptTokens = await this.estimate(messages);
+        const completionTokens = await this.estimator.countText(text);
+        this.tracing?.setAttributes(span, {
+          'llm.token_count.prompt': promptTokens,
+          'llm.token_count.completion': completionTokens,
+          'llm.token_count.total': promptTokens + completionTokens,
+          'llm.token_count.prompt_details.cache_read': 0,
+          ...(this.tracing.shouldCaptureContent()
+            ? { 'output.value': this.tracing.sanitize(text) }
+            : {}),
+        });
+        if (input.userId) {
+          void this.usage?.record({
+            userId: input.userId,
+            sessionId: input.sessionId,
+            runId: input.runId,
+            source: 'compaction',
+            provider: this.model.profile?.(input.model).provider ?? 'unknown',
+            model: input.model,
+            promptTokens,
+            completionTokens,
+            cachedTokens: 0,
+            isEstimated: true,
+          });
+        }
+      }
+      return text;
+    };
+    if (this.tracing) {
+      return this.tracing.withSpan(
+        'compaction.llm',
+        {
+          'openinference.span.kind': 'LLM',
+          'session.id': input.sessionId,
+          'harness.run_id': input.runId,
+          'llm.model_name': input.model,
+        },
+        runCall,
+      );
     }
-    const text = (await this.model.generateText(input.model, messages, signal)).trim();
-    if (input.userId) {
-      void this.usage?.record({
-        userId: input.userId,
-        sessionId: input.sessionId,
-        runId: input.runId,
-        source: 'compaction',
-        provider: this.model.profile?.(input.model).provider ?? 'unknown',
-        model: input.model,
-        promptTokens: await this.estimate(messages),
-        completionTokens: await this.estimator.countText(text),
-        cachedTokens: 0,
-        isEstimated: true,
-      });
-    }
-    return text;
+    return runCall();
   }
 
   // 合并调用方取消信号和摘要任务自身的超时信号。

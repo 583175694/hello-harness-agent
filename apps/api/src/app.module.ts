@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 
 import { BootstrapConfigModule } from './bootstrap/config.module';
 import { LoggingModule } from './bootstrap/logging.module';
+import { TracingModule } from './tracing/tracing.module';
 import { ChatModule } from './chat/chat.module';
 import { DatabaseModule } from './database/database.module';
 import { HealthController } from './health/health.controller';
@@ -23,6 +24,7 @@ import { ImageSearchModule } from './image-search/image-search.module';
   imports: [
     BootstrapConfigModule,
     LoggingModule,
+    TracingModule,
     DatabaseModule,
     UsageModule,
     AuthModule,

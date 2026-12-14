@@ -25,7 +25,9 @@ import type { ToolApprovalDecision } from '@harness/agent-protocol';
 import { PendingUserInputService } from './pending-user-input.service';
 import { McpRunLatchService } from '../mcp/mcp-run-latch.service';
 import { ToolExposureService } from '../tools/tool-exposure/tool-exposure.service';
+import type { Span } from '@opentelemetry/api';
 import { UsageService } from '../usage/usage.service';
+import { TracingService } from '../tracing/tracing.service';
 
 @Injectable()
 export class RunExecutor implements OnModuleDestroy {
@@ -47,6 +49,7 @@ export class RunExecutor implements OnModuleDestroy {
     @Inject(McpRunLatchService) private readonly mcpLatch: McpRunLatchService,
     @Inject(ToolExposureService) private readonly toolExposure: ToolExposureService,
     @Optional() @Inject(UsageService) private readonly usage?: UsageService,
+    @Optional() @Inject(TracingService) private readonly tracing?: TracingService,
   ) {}
 
   // 启动一个 Run 的后台执行，并防止同一进程重复启动。
@@ -233,7 +236,8 @@ export class RunExecutor implements OnModuleDestroy {
     const toolSteps = new Map<string, string>();
     const modelStepId = crypto.randomUUID();
     const heartbeat = setInterval(() => void this.repository.heartbeat(runId), 5_000);
-    try {
+    const executeBody = async (runSpan?: Span): Promise<void> => {
+      try {
       const mcpToolCount = active.mcpSnapshot?.entries.length ?? 0;
       this.logger.log(
         `Run 执行开始 | Run=${shortLogId(runId)} | 会话=${shortLogId(stored.sessionId)} | 模型=${stored.model} | 推理=${stored.reasoningEffort} | MCP工具=${mcpToolCount} | CatalogGen=${active.mcpSnapshot?.catalogGeneration ?? 'none'}`,
@@ -266,6 +270,20 @@ export class RunExecutor implements OnModuleDestroy {
           lastEventSequence: startedEvent.seq,
         };
       const messages = await this.repository.loadTranscript(runId);
+      this.tracing?.setAttributes(runSpan, {
+        'harness.startup_queued_ms': Math.round(queuedUntilMs),
+        'harness.startup_to_loop_ms': Math.round(startupTrace.elapsedMs()),
+        ...(this.tracing.shouldCaptureContent()
+          ? (() => {
+              const lastUserMessage = [...messages]
+                .reverse()
+                .find((item) => item.role === 'user');
+              return lastUserMessage
+                ? { 'input.value': this.tracing.sanitize(lastUserMessage.content) }
+                : {};
+            })()
+          : {}),
+      });
       // 首字前的时间全部在此汇总：排队、MCP latch、步骤/事件/transcript 落库。
       this.logger.log(
         `Run 启动耗时 | Run=${shortLogId(runId)} | 排队=${formatLogDuration(queuedUntilMs)} | 到 transcript=${formatLogDuration(startupTrace.elapsedMs())} | ${startupTrace.formatSegments()}`,
@@ -404,7 +422,30 @@ export class RunExecutor implements OnModuleDestroy {
           lastFlushLength = length;
         }
       }
-      await this.repository.finishStep(runId, modelStepId, 'completed');
+      await this.repository.finishStep(
+        runId,
+        modelStepId,
+        'completed',
+        undefined,
+        undefined,
+        {
+          modelRounds: projection.observability?.modelRounds ?? [],
+        },
+      );
+      this.tracing?.setAttributes(runSpan, {
+        'harness.run_status': 'completed',
+        ...this.runTraceSummary(projection),
+        ...(this.tracing.shouldCaptureContent()
+          ? {
+              'output.value': this.tracing.sanitize(
+                projection.blocks
+                  .filter((block) => block.type === 'text')
+                  .map((block) => block.content)
+                  .join(''),
+              ),
+            }
+          : {}),
+      });
       // Terminal Event 特殊处理：先在内存分配精确 seq，但在数据库 CAS 成功前绝不广播成功。
       const previousSnapshot = structuredClone(active.liveSnapshot);
       const terminal = this.events.commit(runId, 'run.completed', { status: 'completed' });
@@ -465,8 +506,15 @@ export class RunExecutor implements OnModuleDestroy {
         );
       }
       await this.repository
-        .finishStep(runId, modelStepId, status, undefined, failure)
+        .finishStep(runId, modelStepId, status, undefined, failure, {
+          modelRounds: projection.observability?.modelRounds ?? [],
+        })
         .catch(() => undefined);
+      this.tracing?.setAttributes(runSpan, {
+        'harness.run_status': status,
+        'harness.error_code': failure.code,
+        ...this.runTraceSummary(projection),
+      });
       const previousSnapshot = structuredClone(active.liveSnapshot);
       const terminal = this.events.commit(
         runId,
@@ -519,6 +567,51 @@ export class RunExecutor implements OnModuleDestroy {
       this.events.close(runId);
       setTimeout(() => this.registry.remove(runId), 60_000).unref();
     }
+    };
+    if (this.tracing) {
+      await this.tracing.withSpan(
+        'agent.run',
+        {
+          'openinference.span.kind': 'AGENT',
+          'session.id': stored.sessionId,
+          'user.id': ownerUserId,
+          'harness.run_id': runId,
+          'llm.model_name': stored.model,
+          'harness.provider': stored.provider,
+          'harness.reasoning_effort': stored.reasoningEffort,
+        },
+        executeBody,
+      );
+      return;
+    }
+    await executeBody();
+  }
+
+  private runTraceSummary(projection: ChatProjectionSnapshot) {
+    const totals = projection.observability?.totals;
+    const promptTokens = totals?.promptTokens ?? undefined;
+    const completionTokens = totals?.completionTokens ?? undefined;
+    const cachedTokens = totals?.cachedTokens ?? undefined;
+    const cacheHitPct =
+      promptTokens !== undefined &&
+      promptTokens > 0 &&
+      cachedTokens !== undefined &&
+      cachedTokens !== null
+        ? Math.round((cachedTokens / promptTokens) * 1000) / 10
+        : undefined;
+    const failedToolCount = projection.executions.filter(
+      (execution) => execution.status === 'failed',
+    ).length;
+
+    return {
+      'harness.model_rounds': projection.observability?.modelRounds.length ?? 0,
+      'harness.tool_call_count': projection.toolCallCount,
+      'harness.failed_tool_count': failedToolCount,
+      'harness.prompt_tokens_total': promptTokens ?? undefined,
+      'harness.completion_tokens_total': completionTokens ?? undefined,
+      'harness.cached_tokens_total': cachedTokens ?? undefined,
+      'harness.cache_hit_pct': cacheHitPct,
+    };
   }
 
   private async acquireSandboxLease(sessionId: string, runId: string): Promise<void> {

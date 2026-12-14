@@ -1170,6 +1170,8 @@ function mergePendingSteerState(
   });
 }
 
+const EMPTY_PENDING_INPUTS: PendingUserInputView[] = [];
+
 function uniquePendingInputs(items: PendingUserInputView[]): PendingUserInputView[] {
   // 合并重复的 Pending Input，并按服务端序号恢复稳定顺序。
   const merged = new Map<string, PendingUserInputView>();
@@ -1379,7 +1381,9 @@ function PersistentAgentApp() {
   // 暂存失败或取消前的本地 File，供重新上传使用。
   const attachmentFilesRef = useRef<Record<string, File>>({});
   const [error, setError] = useState<string | null>(null);
-  const [pendingInputs, setPendingInputs] = useState<PendingUserInputView[]>([]);
+  const [pendingInputsBySession, setPendingInputsBySessionState] = useState<
+    Record<string, PendingUserInputView[]>
+  >({});
   const [deleteTarget, setDeleteTarget] = useState<SessionSummary | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [searchDialogOpen, setSearchDialogOpen] = useState(false);
@@ -1415,7 +1419,7 @@ function PersistentAgentApp() {
   // 每个 Run 最后成功归约的 SSE cursor。
   const runSequencesRef = useRef<Record<string, number>>({});
   const sessionStatesRef = useRef<Record<string, AgentUiState>>({});
-  const pendingInputsRef = useRef<PendingUserInputView[]>([]);
+  const pendingInputsBySessionRef = useRef<Record<string, PendingUserInputView[]>>({});
   const sessionPaginationRef = useRef<Record<string, string | undefined>>({});
   const loadingOlderSessionRef = useRef<Set<string>>(new Set());
   const [sessionNextBefore, setSessionNextBefore] = useState<Record<string, string | undefined>>(
@@ -1453,10 +1457,6 @@ function PersistentAgentApp() {
   useEffect(() => {
     sessionStatesRef.current = sessionStates;
   }, [sessionStates]);
-
-  useEffect(() => {
-    pendingInputsRef.current = pendingInputs;
-  }, [pendingInputs]);
 
   function applyPublicAgentConfig(config: Awaited<ReturnType<typeof getPublicAgentConfig>>): void {
     const selected =
@@ -1525,21 +1525,51 @@ function PersistentAgentApp() {
     setPendingSessions(next);
   }
 
+  function setSessionPendingInputs(
+    sessionId: string,
+    update:
+      | PendingUserInputView[]
+      | ((current: PendingUserInputView[]) => PendingUserInputView[]),
+  ): void {
+    const currentList = pendingInputsBySessionRef.current[sessionId] ?? EMPTY_PENDING_INPUTS;
+    const nextList = typeof update === 'function' ? update(currentList) : update;
+    if (nextList === currentList) return;
+    const next = { ...pendingInputsBySessionRef.current, [sessionId]: nextList };
+    pendingInputsBySessionRef.current = next;
+    setPendingInputsBySessionState(next);
+  }
+
+  function clearSessionPendingInputs(sessionId: string): void {
+    if (!(sessionId in pendingInputsBySessionRef.current)) return;
+    const next = { ...pendingInputsBySessionRef.current };
+    delete next[sessionId];
+    pendingInputsBySessionRef.current = next;
+    setPendingInputsBySessionState(next);
+  }
+
+  function clearAllPendingInputs(): void {
+    pendingInputsBySessionRef.current = {};
+    setPendingInputsBySessionState({});
+  }
+
   function applyRunSnapshot(sessionId: string, snapshot: RunSnapshot): void {
     const target = sessionStatesRef.current[sessionId];
     if (!target) return;
     const cursor = runSequencesRef.current[snapshot.runId] ?? 0;
+    const currentPending = pendingInputsBySessionRef.current[sessionId] ?? EMPTY_PENDING_INPUTS;
     const result = applyRunSnapshotToSession(
       sessionId,
       target,
       snapshot,
-      pendingInputsRef.current,
+      currentPending,
       cursor,
       runReducerDeps,
     );
     if (result.skipped) return;
     runSequencesRef.current[snapshot.runId] = result.nextCursor;
-    setPendingInputs(result.pendingInputs);
+    if (result.pendingInputs !== currentPending) {
+      setSessionPendingInputs(sessionId, result.pendingInputs);
+    }
     setSessionPending(sessionId, result.sessionPending);
     setSessionStates((current) =>
       current[sessionId] ? { ...current, [sessionId]: result.sessionState } : current,
@@ -1557,10 +1587,11 @@ function PersistentAgentApp() {
     }
     const target = sessionStatesRef.current[sessionId];
     if (!target) throw new Error('RUN_EVENT_TARGET_MISSING');
+    const currentPending = pendingInputsBySessionRef.current[sessionId] ?? EMPTY_PENDING_INPUTS;
     const result = applyRunEventToSession(
       sessionId,
       target,
-      pendingInputsRef.current,
+      currentPending,
       pendingSessionsRef.current[sessionId] ?? false,
       event,
       cursor,
@@ -1570,7 +1601,9 @@ function PersistentAgentApp() {
     if (result.duplicate) return;
     if (result.gap) throw new Error('RUN_EVENT_SEQUENCE_GAP');
     runSequencesRef.current[event.runId] = result.nextCursor;
-    setPendingInputs(result.pendingInputs);
+    if (result.pendingInputs !== currentPending) {
+      setSessionPendingInputs(sessionId, result.pendingInputs);
+    }
     setSessionPending(sessionId, result.sessionPending);
     setSessionStates((current) =>
       current[sessionId] ? { ...current, [sessionId]: result.sessionState } : current,
@@ -1805,7 +1838,7 @@ function PersistentAgentApp() {
         [sessionId]: session.pagination?.nextBefore,
       }));
       if (pendingSessionsRef.current[sessionId]) return;
-      setPendingInputs(uniquePendingInputs(session.pendingUserInputs));
+      setSessionPendingInputs(sessionId, uniquePendingInputs(session.pendingUserInputs));
       setSessionStates((current) => {
         const conversation = mergePendingSteerState(
           session.messages.map(toConversationItem),
@@ -1884,6 +1917,7 @@ function PersistentAgentApp() {
             label: session.title,
             subtitle: '',
             conversation: restoredConversation,
+            ...(session.activeRun ? { activeRunId: session.activeRun.runId } : { activeRunId: undefined }),
             ...(workbenchBase
               ? {
                   workbench: mergeWorkbenchDeliverables(
@@ -2013,7 +2047,6 @@ function PersistentAgentApp() {
       setFindTargetMessageId(null);
     }
     setError(null);
-    setPendingInputs([]);
     updateSessionUrl(sessionId);
     setMobileNavOpen(false);
     if (
@@ -2035,7 +2068,6 @@ function PersistentAgentApp() {
     setFindQuery('');
     setFindTargetMessageId(null);
     setError(null);
-    setPendingInputs([]);
     updateSessionUrl(null);
     setMobileNavOpen(false);
   }
@@ -2146,6 +2178,7 @@ function PersistentAgentApp() {
         delete next[sessionId];
         return next;
       });
+      clearSessionPendingInputs(sessionId);
       const remaining = await refreshSessions();
       if (selectedSessionIdRef.current !== sessionId) return;
       const next = remaining[0];
@@ -2351,16 +2384,29 @@ function PersistentAgentApp() {
       setError(null);
       try {
         const result = (await submitPendingInput(currentId, task)) as {
+          kind?: 'pending' | 'run';
           input?: PendingUserInputView;
         };
-        if (result.input)
-          setPendingInputs((current) => uniquePendingInputs([...current, result.input!]));
+        if (result.input) {
+          setSessionPendingInputs(currentId, (current) =>
+            uniquePendingInputs([...current, result.input!]),
+          );
+          return;
+        }
+        if (result.kind !== 'run') return;
+        setSessionPending(currentId, false);
+        setSessionStates((current) =>
+          current[currentId]
+            ? { ...current, [currentId]: { ...current[currentId], activeRunId: undefined } }
+            : current,
+        );
       } catch (requestError) {
         setError(getErrorMessage(requestError));
+        return;
       }
+    } else if (currentId ? runtimeActive : draftPending) {
       return;
     }
-    if (currentId ? runtimeActive : draftPending) return;
     clearSessionDraft(draftScopeKey(currentId));
     setPromptState('');
     setError(null);
@@ -2374,6 +2420,7 @@ function PersistentAgentApp() {
     const localUserId = `local-user-${createClientId()}`;
     const localAssistantId = `local-assistant-${createClientId()}`;
     let assistantMessageId = localAssistantId;
+    let createdRunId: string | undefined;
     let sessionId = currentId;
     const draftSubmissionToken = currentId ? undefined : ++draftSubmissionTokenRef.current;
     const optimisticAttachments = optimisticRevisionAttachments(
@@ -2460,6 +2507,7 @@ function PersistentAgentApp() {
           [targetId]: { ...current[targetId]!, revisionContext: undefined },
         }));
       assistantMessageId = run.assistantMessageId;
+      createdRunId = run.runId;
       setSessionStates((current) => {
         const target = current[targetId];
         if (!target) return current;
@@ -2526,7 +2574,10 @@ function PersistentAgentApp() {
     } finally {
       if (sessionId) {
         const targetId = sessionId;
-        setSessionPending(targetId, false);
+        const currentActiveRunId = sessionStatesRef.current[targetId]?.activeRunId;
+        if (!currentActiveRunId || currentActiveRunId === createdRunId) {
+          setSessionPending(targetId, false);
+        }
       }
       if (
         draftSubmissionToken === undefined ||
@@ -2795,6 +2846,9 @@ function PersistentAgentApp() {
   const submitting = selectedSessionId
     ? Boolean(pendingSessions[selectedSessionId] || sessionStates[selectedSessionId]?.activeRunId)
     : draftPending;
+  const pendingInputs = selectedSessionId
+    ? (pendingInputsBySession[selectedSessionId] ?? EMPTY_PENDING_INPUTS)
+    : EMPTY_PENDING_INPUTS;
   const workbenchPresent = Boolean(uiState.workbench);
   const workbenchOpen = Boolean(uiState.workbench?.open);
   const hasRunningTask =
@@ -2920,6 +2974,7 @@ function PersistentAgentApp() {
     setSessions([]);
     setSelectedSession(null);
     setSessionStatesState({});
+    clearAllPendingInputs();
     updateSessionUrl(null, true);
     toast.success('已退出登录');
   }
@@ -3001,6 +3056,7 @@ function PersistentAgentApp() {
           setSessions([]);
           setSelectedSession(null);
           setSessionStatesState({});
+          clearAllPendingInputs();
           updateSessionUrl(null, true);
           toast.success('已退出登录');
         }}
@@ -3146,12 +3202,12 @@ function PersistentAgentApp() {
                         const updated = (await promotePendingInput(
                           inputId,
                         )) as PendingUserInputView;
-                        setPendingInputs((current) =>
+                        if (!sessionId) return;
+                        setSessionPendingInputs(sessionId, (current) =>
                           uniquePendingInputs(
                             current.map((item) => (item.id === inputId ? updated : item)),
                           ),
                         );
-                        if (!sessionId) return;
                         setSessionStates((current) => {
                           const target = current[sessionId];
                           if (
@@ -3183,13 +3239,16 @@ function PersistentAgentApp() {
                     : undefined
                 }
                 onCancelPending={async (inputId) => {
+                  const sessionId = selectedSessionIdRef.current;
                   try {
                     const updated = (await cancelPendingInput(inputId)) as PendingUserInputView;
-                    setPendingInputs((current) =>
-                      uniquePendingInputs(
-                        current.map((item) => (item.id === inputId ? updated : item)),
-                      ),
-                    );
+                    if (sessionId) {
+                      setSessionPendingInputs(sessionId, (current) =>
+                        uniquePendingInputs(
+                          current.map((item) => (item.id === inputId ? updated : item)),
+                        ),
+                      );
+                    }
                     return true;
                   } catch (requestError) {
                     setError(getErrorMessage(requestError));
@@ -3198,11 +3257,16 @@ function PersistentAgentApp() {
                 }}
                 onSendPending={async (inputId) => {
                   const sessionId = selectedSessionIdRef.current;
-                  const input = pendingInputs.find((item) => item.id === inputId);
-                  if (!sessionId || !input) return;
+                  if (!sessionId) return;
+                  const input = (
+                    pendingInputsBySessionRef.current[sessionId] ?? EMPTY_PENDING_INPUTS
+                  ).find((item) => item.id === inputId);
+                  if (!input) return;
                   try {
                     const run = await sendPendingInput(inputId);
-                    setPendingInputs((current) => current.filter((item) => item.id !== inputId));
+                    setSessionPendingInputs(sessionId, (current) =>
+                      current.filter((item) => item.id !== inputId),
+                    );
                     setSessionStates((current) => {
                       const target = current[sessionId];
                       if (!target) return current;

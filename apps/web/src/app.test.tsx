@@ -2521,4 +2521,638 @@ describe('R1 workbench shell', () => {
     await waitFor(() => expect(screen.getByText('A股复盘来源')).toBeInTheDocument());
     expect(screen.queryByText('执行中，结果尚未生成')).not.toBeInTheDocument();
   });
+
+  it('keeps follow-up queued when SSE deltas arrive in the same chunk or before re-render', async () => {
+    const encoder = new TextEncoder();
+    const baseTime = '2026-08-05T04:00:00.000Z';
+    const sessionA = {
+      id: 'session-a',
+      title: '会话 A',
+      status: 'active',
+      isPinned: false,
+      createdAt: baseTime,
+      updatedAt: baseTime,
+    };
+    const pendingItem = {
+      id: 'pending-1',
+      kind: 'follow_up' as const,
+      status: 'pending' as const,
+      content: '顺便补充一下单元测试',
+      sequence: 1,
+    };
+    let streamController: ReadableStreamDefaultController<Uint8Array> | undefined;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const auth = authMeFetch(url);
+        if (auth) return Promise.resolve(auth);
+        if (url.endsWith('/api/agent/config/public')) {
+          return Promise.resolve(new Response(JSON.stringify(publicModelConfig)));
+        }
+        if (url.endsWith('/readyz')) {
+          return Promise.resolve(
+            new Response(JSON.stringify({ status: 'ok', service: 'api', version: '0.1.0' })),
+          );
+        }
+        if (url.endsWith('/api/agent/sessions')) {
+          return Promise.resolve(new Response(JSON.stringify({ sessions: [sessionA] })));
+        }
+        if (url.endsWith('/session-a/runs') && init?.method === 'POST') {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                sessionId: 'session-a',
+                runId: 'run-a',
+                userMessageId: 'user-a',
+                assistantMessageId: 'assistant-a',
+                status: 'queued',
+                eventsUrl: '/api/agent/runs/run-a/events',
+              }),
+              { status: 201 },
+            ),
+          );
+        }
+        if (url.endsWith('/session-a/pending-inputs') && init?.method === 'POST') {
+          return Promise.resolve(
+            new Response(JSON.stringify({ kind: 'pending', input: pendingItem }), { status: 201 }),
+          );
+        }
+        if (url.endsWith('/runs/run-a/events')) {
+          return Promise.resolve(
+            new Response(
+              new ReadableStream<Uint8Array>({
+                start(controller) {
+                  streamController = controller;
+                },
+              }),
+              { status: 200, headers: { 'content-type': 'text/event-stream' } },
+            ),
+          );
+        }
+        if (sessionIdFromFetchUrl(url) === 'session-a') {
+          return Promise.resolve(
+            new Response(JSON.stringify({ session: { ...sessionA, messages: [] } }), { status: 200 }),
+          );
+        }
+        return Promise.resolve(new Response('{}', { status: 404 }));
+      }),
+    );
+
+    renderWithProviders(<App />);
+    await waitForProductionShell();
+    await fillComposerAndWait('第一轮任务');
+    fireEvent.click(screen.getByRole('button', { name: '发送任务' }));
+    await waitFor(() => expect(streamController).toBeDefined());
+
+    streamController?.enqueue(
+      encoder.encode(
+        runFrame(
+          'message.delta',
+          {
+            type: 'message.delta',
+            messageId: 'assistant-a',
+            blockId: 'assistant-a-text-1',
+            delta: '正在处理',
+          },
+          1,
+          'run-a',
+          'session-a',
+        ),
+      ),
+    );
+    await waitFor(() => expect(screen.getByText('正在处理')).toBeInTheDocument());
+
+    fillComposerInput(
+      screen.getByRole('textbox', { name: '任务输入' }),
+      '顺便补充一下单元测试',
+    );
+    fireEvent.click(await waitFor(() => screen.getByRole('button', { name: '提交后续消息' })));
+    await waitFor(() => expect(screen.getByText('顺便补充一下单元测试')).toBeInTheDocument());
+
+    // Emit user_input.updated and message.delta in the same chunk, followed by another delta.
+    streamController?.enqueue(
+      encoder.encode(
+        runFrame(
+          'user_input.updated',
+          { type: 'user_input.updated', pendingUserInputs: [pendingItem] },
+          2,
+          'run-a',
+          'session-a',
+        ) +
+          runFrame(
+            'message.delta',
+            {
+              type: 'message.delta',
+              messageId: 'assistant-a',
+              blockId: 'assistant-a-text-1',
+              delta: '中',
+            },
+            3,
+            'run-a',
+            'session-a',
+          ),
+      ),
+    );
+    streamController?.enqueue(
+      encoder.encode(
+        runFrame(
+          'message.delta',
+          {
+            type: 'message.delta',
+            messageId: 'assistant-a',
+            blockId: 'assistant-a-text-1',
+            delta: '…',
+          },
+          4,
+          'run-a',
+          'session-a',
+        ),
+      ),
+    );
+
+    await waitFor(() => expect(screen.getByText('正在处理中…')).toBeInTheDocument());
+    expect(screen.getByText('待发消息')).toBeInTheDocument();
+    expect(screen.getByText('顺便补充一下单元测试')).toBeInTheDocument();
+  });
+
+  it('falls back to createRun when submitPendingInput returns kind=run', async () => {
+    const encoder = new TextEncoder();
+    const baseTime = '2026-08-05T04:00:00.000Z';
+    const sessionA = {
+      id: 'session-a',
+      title: '会话 A',
+      status: 'active',
+      isPinned: false,
+      createdAt: baseTime,
+      updatedAt: baseTime,
+    };
+    let streamController: ReadableStreamDefaultController<Uint8Array> | undefined;
+    const createdRuns: Array<{ content: string }> = [];
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const auth = authMeFetch(url);
+        if (auth) return Promise.resolve(auth);
+        if (url.endsWith('/api/agent/config/public')) {
+          return Promise.resolve(new Response(JSON.stringify(publicModelConfig)));
+        }
+        if (url.endsWith('/readyz')) {
+          return Promise.resolve(
+            new Response(JSON.stringify({ status: 'ok', service: 'api', version: '0.1.0' })),
+          );
+        }
+        if (url.endsWith('/api/agent/sessions')) {
+          return Promise.resolve(new Response(JSON.stringify({ sessions: [sessionA] })));
+        }
+        if (url.endsWith('/session-a/runs') && init?.method === 'POST') {
+          const parsed = JSON.parse(String(init.body ?? '{}')) as { content: string };
+          createdRuns.push(parsed);
+          const idx = createdRuns.length;
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                sessionId: 'session-a',
+                runId: `run-${idx}`,
+                userMessageId: `user-${idx}`,
+                assistantMessageId: `assistant-${idx}`,
+                status: 'queued',
+                eventsUrl: `/api/agent/runs/run-${idx}/events`,
+              }),
+              { status: 201 },
+            ),
+          );
+        }
+        if (url.endsWith('/session-a/pending-inputs') && init?.method === 'POST') {
+          return Promise.resolve(new Response(JSON.stringify({ kind: 'run' }), { status: 201 }));
+        }
+        if (url.endsWith('/runs/run-1/events')) {
+          return Promise.resolve(
+            new Response(
+              new ReadableStream<Uint8Array>({
+                start(controller) {
+                  streamController = controller;
+                },
+              }),
+              { status: 200, headers: { 'content-type': 'text/event-stream' } },
+            ),
+          );
+        }
+        if (url.endsWith('/runs/run-2')) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                runId: 'run-2',
+                sessionId: 'session-a',
+                status: 'running',
+                profile: {
+                  provider: 'deepseek',
+                  model: 'deepseek-chat',
+                  reasoningEffort: 'high',
+                },
+                assistantMessageId: 'assistant-2',
+                assistantContent: '',
+                blocks: [],
+                executions: [],
+                sources: [],
+                toolCallCount: 0,
+                lastEventSequence: 0,
+                createdAt: baseTime,
+              }),
+              { status: 200 },
+            ),
+          );
+        }
+        if (url.endsWith('/runs/run-2/events')) {
+          return Promise.resolve(
+            new Response(
+              runFrame('run.completed', { status: 'completed' }, 1, 'run-2', 'session-a'),
+              { status: 200, headers: { 'content-type': 'text/event-stream' } },
+            ),
+          );
+        }
+        if (sessionIdFromFetchUrl(url) === 'session-a') {
+          return Promise.resolve(
+            new Response(JSON.stringify({ session: { ...sessionA, messages: [] } }), { status: 200 }),
+          );
+        }
+        return Promise.resolve(new Response('{}', { status: 404 }));
+      }),
+    );
+
+    renderWithProviders(<App />);
+    await waitForProductionShell();
+    await fillComposerAndWait('第一轮');
+    fireEvent.click(screen.getByRole('button', { name: '发送任务' }));
+    await waitFor(() => expect(streamController).toBeDefined());
+
+    streamController?.enqueue(
+      encoder.encode(
+        runFrame(
+          'message.delta',
+          {
+            type: 'message.delta',
+            messageId: 'assistant-1',
+            blockId: 'assistant-1-text-1',
+            delta: '快结束了',
+          },
+          1,
+          'run-1',
+          'session-a',
+        ),
+      ),
+    );
+    await waitFor(() => expect(screen.getByText('快结束了')).toBeInTheDocument());
+
+    fillComposerInput(screen.getByRole('textbox', { name: '任务输入' }), '紧接着下一轮');
+    fireEvent.click(await waitFor(() => screen.getByRole('button', { name: '提交后续消息' })));
+
+    await waitFor(() => expect(createdRuns).toHaveLength(2));
+    expect(createdRuns[1]?.content).toBe('紧接着下一轮');
+  });
+
+  it('isolates pendingInputs per session and retains queue across session switches', async () => {
+    const encoder = new TextEncoder();
+    const baseTime = '2026-08-05T04:00:00.000Z';
+    const sessionA = {
+      id: 'session-a',
+      title: '会话 A',
+      status: 'active',
+      isPinned: false,
+      createdAt: baseTime,
+      updatedAt: baseTime,
+    };
+    const sessionB = {
+      id: 'session-b',
+      title: '会话 B',
+      status: 'active',
+      isPinned: false,
+      createdAt: baseTime,
+      updatedAt: baseTime,
+    };
+    const pendingA = {
+      id: 'pending-a1',
+      kind: 'follow_up' as const,
+      status: 'pending' as const,
+      content: '会话 A 的待发消息',
+      sequence: 1,
+    };
+    let streamController: ReadableStreamDefaultController<Uint8Array> | undefined;
+    let sessionADetailCalls = 0;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const auth = authMeFetch(url);
+        if (auth) return Promise.resolve(auth);
+        if (url.endsWith('/api/agent/config/public')) {
+          return Promise.resolve(new Response(JSON.stringify(publicModelConfig)));
+        }
+        if (url.endsWith('/readyz')) {
+          return Promise.resolve(
+            new Response(JSON.stringify({ status: 'ok', service: 'api', version: '0.1.0' })),
+          );
+        }
+        if (url.endsWith('/api/agent/sessions')) {
+          return Promise.resolve(new Response(JSON.stringify({ sessions: [sessionA, sessionB] })));
+        }
+        if (url.endsWith('/session-a/runs') && init?.method === 'POST') {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                sessionId: 'session-a',
+                runId: 'run-a',
+                userMessageId: 'user-a',
+                assistantMessageId: 'assistant-a',
+                status: 'queued',
+                eventsUrl: '/api/agent/runs/run-a/events',
+              }),
+              { status: 201 },
+            ),
+          );
+        }
+        if (url.endsWith('/session-a/pending-inputs') && init?.method === 'POST') {
+          return Promise.resolve(
+            new Response(JSON.stringify({ kind: 'pending', input: pendingA }), { status: 201 }),
+          );
+        }
+        if (url.endsWith('/runs/run-a/events')) {
+          return Promise.resolve(
+            new Response(
+              new ReadableStream<Uint8Array>({
+                start(controller) {
+                  streamController = controller;
+                },
+              }),
+              { status: 200, headers: { 'content-type': 'text/event-stream' } },
+            ),
+          );
+        }
+        const sid = sessionIdFromFetchUrl(url);
+        if (sid === 'session-a') {
+          sessionADetailCalls += 1;
+          return Promise.resolve(
+            new Response(JSON.stringify({ session: { ...sessionA, messages: [] } }), { status: 200 }),
+          );
+        }
+        if (sid === 'session-b') {
+          return Promise.resolve(
+            new Response(JSON.stringify({ session: { ...sessionB, messages: [] } }), { status: 200 }),
+          );
+        }
+        return Promise.resolve(new Response('{}', { status: 404 }));
+      }),
+    );
+
+    renderWithProviders(<App />);
+    await waitForProductionShell();
+    await waitFor(() => expect(sessionADetailCalls).toBe(1));
+
+    await fillComposerAndWait('任务 A');
+    fireEvent.click(screen.getByRole('button', { name: '发送任务' }));
+    await waitFor(() => expect(streamController).toBeDefined());
+
+    fillComposerInput(screen.getByRole('textbox', { name: '任务输入' }), '会话 A 的待发消息');
+    fireEvent.click(await waitFor(() => screen.getByRole('button', { name: '提交后续消息' })));
+    await waitFor(() => expect(screen.getByText('会话 A 的待发消息')).toBeInTheDocument());
+
+    // Switch to session B: session A's queue must not appear on session B.
+    fireEvent.click(screen.getByRole('button', { name: /^会话 B/ }));
+    await waitFor(() => expect(screen.queryByText('会话 A 的待发消息')).not.toBeInTheDocument());
+
+    // Background SSE event on session A must not leak into session B.
+    streamController?.enqueue(
+      encoder.encode(
+        runFrame(
+          'user_input.updated',
+          { type: 'user_input.updated', pendingUserInputs: [pendingA] },
+          1,
+          'run-a',
+          'session-a',
+        ),
+      ),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(screen.queryByText('会话 A 的待发消息')).not.toBeInTheDocument();
+
+    // Switch back to session A: queue is still preserved without re-fetching detail.
+    fireEvent.click(screen.getByRole('button', { name: /^会话 A/ }));
+    await waitFor(() => expect(screen.getByText('会话 A 的待发消息')).toBeInTheDocument());
+    expect(sessionADetailCalls).toBe(1);
+  });
+
+  it('keeps submitting active when Run 1 completes and syncFollowUpAfterTerminal attaches to Run 2', async () => {
+    const encoder = new TextEncoder();
+    const baseTime = '2026-08-05T04:00:00.000Z';
+    const sessionA = {
+      id: 'session-a',
+      title: '会话 A',
+      status: 'active',
+      isPinned: false,
+      createdAt: baseTime,
+      updatedAt: baseTime,
+    };
+    let run1Controller: ReadableStreamDefaultController<Uint8Array> | undefined;
+    let run2Controller: ReadableStreamDefaultController<Uint8Array> | undefined;
+    let run1Completed = false;
+    let pendingSubmitCount = 0;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const auth = authMeFetch(url);
+        if (auth) return Promise.resolve(auth);
+        if (url.endsWith('/api/agent/config/public')) {
+          return Promise.resolve(new Response(JSON.stringify(publicModelConfig)));
+        }
+        if (url.endsWith('/readyz')) {
+          return Promise.resolve(
+            new Response(JSON.stringify({ status: 'ok', service: 'api', version: '0.1.0' })),
+          );
+        }
+        if (url.endsWith('/api/agent/sessions')) {
+          return Promise.resolve(new Response(JSON.stringify({ sessions: [sessionA] })));
+        }
+        if (url.endsWith('/session-a/runs') && init?.method === 'POST') {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                sessionId: 'session-a',
+                runId: 'run-1',
+                userMessageId: 'user-1',
+                assistantMessageId: 'assistant-1',
+                status: 'queued',
+                eventsUrl: '/api/agent/runs/run-1/events',
+              }),
+              { status: 201 },
+            ),
+          );
+        }
+        if (url.endsWith('/session-a/pending-inputs') && init?.method === 'POST') {
+          pendingSubmitCount += 1;
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                kind: 'pending',
+                input: {
+                  id: `pending-${pendingSubmitCount}`,
+                  kind: 'follow_up',
+                  status: 'pending',
+                  content: 'Run 2 运行中的补充',
+                  sequence: pendingSubmitCount,
+                },
+              }),
+              { status: 201 },
+            ),
+          );
+        }
+        if (url.endsWith('/runs/run-1/events')) {
+          return Promise.resolve(
+            new Response(
+              new ReadableStream<Uint8Array>({
+                start(controller) {
+                  run1Controller = controller;
+                },
+              }),
+              { status: 200, headers: { 'content-type': 'text/event-stream' } },
+            ),
+          );
+        }
+        if (url.endsWith('/runs/run-2')) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                runId: 'run-2',
+                sessionId: 'session-a',
+                status: 'running',
+                profile: {
+                  provider: 'deepseek',
+                  model: 'deepseek-chat',
+                  reasoningEffort: 'high',
+                },
+                assistantMessageId: 'assistant-2',
+                assistantContent: '',
+                blocks: [],
+                executions: [],
+                sources: [],
+                toolCallCount: 0,
+                lastEventSequence: 0,
+                createdAt: baseTime,
+              }),
+              { status: 200 },
+            ),
+          );
+        }
+        if (url.endsWith('/runs/run-2/events')) {
+          return Promise.resolve(
+            new Response(
+              new ReadableStream<Uint8Array>({
+                start(controller) {
+                  run2Controller = controller;
+                },
+              }),
+              { status: 200, headers: { 'content-type': 'text/event-stream' } },
+            ),
+          );
+        }
+        if (url.endsWith('/title/generate')) {
+          return Promise.resolve(
+            new Response(JSON.stringify({ session: sessionA, generated: false }), { status: 200 }),
+          );
+        }
+        if (sessionIdFromFetchUrl(url) === 'session-a') {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                session: {
+                  ...sessionA,
+                  activeRun: run1Completed
+                    ? {
+                        runId: 'run-2',
+                        status: 'running',
+                        assistantMessageId: 'assistant-2',
+                        lastEventSequence: 0,
+                      }
+                    : undefined,
+                  messages: run1Completed
+                    ? [
+                        {
+                          id: 'user-1',
+                          sessionId: 'session-a',
+                          role: 'user',
+                          kind: 'user_message',
+                          content: '第一轮',
+                          createdAt: baseTime,
+                          metadata: {},
+                        },
+                        {
+                          id: 'assistant-1',
+                          sessionId: 'session-a',
+                          role: 'assistant',
+                          kind: 'assistant_delivery',
+                          content: '第一轮完成',
+                          createdAt: baseTime,
+                          metadata: {},
+                        },
+                        {
+                          id: 'user-2',
+                          sessionId: 'session-a',
+                          role: 'user',
+                          kind: 'user_message',
+                          content: '自动接力的第二轮',
+                          createdAt: baseTime,
+                          metadata: {},
+                        },
+                        {
+                          id: 'assistant-2',
+                          sessionId: 'session-a',
+                          role: 'assistant',
+                          kind: 'assistant_delivery',
+                          content: '',
+                          createdAt: baseTime,
+                          metadata: {},
+                        },
+                      ]
+                    : [],
+                },
+              }),
+              { status: 200 },
+            ),
+          );
+        }
+        return Promise.resolve(new Response('{}', { status: 404 }));
+      }),
+    );
+
+    renderWithProviders(<App />);
+    await waitForProductionShell();
+    await fillComposerAndWait('第一轮');
+    fireEvent.click(screen.getByRole('button', { name: '发送任务' }));
+    await waitFor(() => expect(run1Controller).toBeDefined());
+
+    run1Completed = true;
+    run1Controller?.enqueue(
+      encoder.encode(runFrame('run.completed', { status: 'completed' }, 1, 'run-1', 'session-a')),
+    );
+    run1Controller?.close();
+
+    await waitFor(() => expect(run2Controller).toBeDefined());
+    await waitFor(() => expect(screen.getByText('自动接力的第二轮')).toBeInTheDocument());
+
+    // Even after handleSubmit's finally finishes, Run 2 must still be active (submitting = true).
+    fillComposerInput(
+      screen.getByRole('textbox', { name: '任务输入' }),
+      'Run 2 运行中的补充',
+    );
+    const submitFollowUpBtn = await waitFor(() =>
+      screen.getByRole('button', { name: '提交后续消息' }),
+    );
+    fireEvent.click(submitFollowUpBtn);
+    await waitFor(() => expect(pendingSubmitCount).toBe(1));
+  });
 });

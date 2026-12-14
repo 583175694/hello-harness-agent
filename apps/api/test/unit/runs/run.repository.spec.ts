@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { PrismaService } from '../../../src/database/prisma.service';
+import { ActiveRunRegistry } from '../../../src/runs/active-run.registry';
 import { RunRepository } from '../../../src/runs/run.repository';
 import type { RunProjectionArchiver } from '../../../src/run-storage/run-projection.archiver';
 
@@ -480,6 +481,83 @@ describe('RunRepository run detail access', () => {
     expect(findFirst).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { id: 'run-belongs-to-someone-else', session: { userId: 'user-1' } },
+      }),
+    );
+  });
+
+  it('skips interrupting a run still active in the local ActiveRunRegistry', async () => {
+    const activeRuns = new ActiveRunRegistry();
+    const $transaction = vi.fn();
+    const prisma = {
+      agentRun: {
+        findMany: vi.fn(),
+      },
+      $transaction,
+    };
+    const repository = new RunRepository(
+      prisma as unknown as PrismaService,
+      passThroughArchiver(),
+      activeRuns,
+    );
+    activeRuns.register({
+      runId: 'run-live',
+      sessionId: 'session-1',
+      status: 'running',
+      profile: { provider: 'deepseek', model: 'deepseek-flash', reasoningEffort: 'high' },
+      assistantMessageId: 'assistant-1',
+      assistantContent: '',
+      blocks: [],
+      executions: [],
+      sources: [],
+      toolCallCount: 0,
+      lastEventSequence: 0,
+      createdAt: new Date().toISOString(),
+    });
+    prisma.agentRun.findMany.mockResolvedValue([
+      {
+        id: 'run-live',
+        assistantMessageId: 'assistant-1',
+        ownerInstanceId: repository.instanceId,
+        messages: [],
+      },
+    ]);
+
+    await repository.interruptStaleForSession('session-1');
+    expect($transaction).not.toHaveBeenCalled();
+  });
+
+  it('re-checks stale heartbeat threshold inside updateMany during reconciliation', async () => {
+    const updateMany = vi.fn().mockResolvedValue({ count: 0 });
+    const tx = {
+      agentRun: { updateMany },
+      message: { update: vi.fn() },
+      modelTranscriptItem: { deleteMany: vi.fn() },
+    };
+    const prisma = {
+      agentRun: {
+        findMany: vi.fn().mockResolvedValue([
+          {
+            id: 'run-raced',
+            assistantMessageId: 'assistant-1',
+            ownerInstanceId: 'other-instance',
+            messages: [],
+          },
+        ]),
+      },
+      $transaction: vi.fn(async (callback) => callback(tx)),
+    };
+    const repository = new RunRepository(prisma as unknown as PrismaService, passThroughArchiver());
+
+    await repository.interruptStaleForSession('session-1');
+    expect(updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          id: 'run-raced',
+          OR: expect.arrayContaining([
+            { heartbeatAt: { lt: expect.any(Date) } },
+            { heartbeatAt: null, createdAt: { lt: expect.any(Date) } },
+          ]),
+        }),
       }),
     );
   });

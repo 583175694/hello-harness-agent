@@ -284,6 +284,43 @@ describe('CrawleeWebContentFetcher', () => {
       code: AGENT_ERROR_CODES.fetchUnsupportedContentType,
     });
   });
+
+  it('aborts promptly with FETCH_CANCELLED when AbortSignal fires on a hung socket', async () => {
+    const openResponses: Array<{ end: () => void }> = [];
+    const baseUrl = await fixtureServer((_request, response) => {
+      openResponses.push(response);
+      // Intentionally leave response hanging without headers or body.
+    });
+    const guard = {
+      validate: vi.fn(async (url: string) => ({
+        requestedUrl: url,
+        normalizedUrl: url,
+        url: new URL(url),
+      })),
+    } as unknown as WebFetchUrlGuard;
+    const fetcher = new CrawleeWebContentFetcher(guard);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 80);
+    const startedAt = Date.now();
+    try {
+      await expect(
+        fetcher.fetchAll(
+          [
+            {
+              requestedUrl: `${baseUrl}/hang`,
+              normalizedUrl: `${baseUrl}/hang`,
+              url: new URL(`${baseUrl}/hang`),
+            },
+          ],
+          controller.signal,
+        ),
+      ).rejects.toMatchObject({ code: AGENT_ERROR_CODES.fetchCancelled });
+      expect(Date.now() - startedAt).toBeLessThan(3_000);
+    } finally {
+      clearTimeout(timer);
+      for (const response of openResponses) response.end();
+    }
+  });
 });
 
 describe('content extraction and passage selection', () => {

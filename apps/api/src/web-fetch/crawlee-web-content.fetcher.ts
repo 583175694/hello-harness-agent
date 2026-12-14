@@ -125,8 +125,20 @@ export class CrawleeWebContentFetcher {
         ],
         preNavigationHooks: [
           async ({ request }, gotOptions) => {
+            if (signal?.aborted) {
+              request.noRetry = true;
+              throw this.cancelledError();
+            }
             networkAttemptCount += 1;
             gotOptions.maxRedirects = WEB_FETCH_POLICY.maxRedirects;
+            gotOptions.timeout = {
+              lookup: WEB_FETCH_POLICY.transportTimeoutMs,
+              connect: WEB_FETCH_POLICY.transportTimeoutMs,
+              secureConnect: WEB_FETCH_POLICY.transportTimeoutMs,
+              socket: WEB_FETCH_POLICY.transportTimeoutMs,
+              response: WEB_FETCH_POLICY.transportTimeoutMs,
+              request: WEB_FETCH_POLICY.transportTimeoutMs,
+            };
             gotOptions.headers = {
               accept:
                 'text/html,application/xhtml+xml,application/pdf;q=0.9,application/json;q=0.8,text/plain;q=0.7',
@@ -236,6 +248,7 @@ export class CrawleeWebContentFetcher {
           });
         },
         errorHandler: async ({ request }, error) => {
+          if (signal?.aborted) request.noRetry = true;
           const normalized = this.classifyError(error, signal);
           errors.set(request.id, normalized);
           if (!normalized.retryable) request.noRetry = true;
@@ -269,12 +282,14 @@ export class CrawleeWebContentFetcher {
       });
       return teardownPromise;
     };
+    let rejectOnAbort: ((error: Error) => void) | undefined;
     const cancel = (): void => {
       void teardown();
+      rejectOnAbort?.(this.cancelledError());
     };
     signal?.addEventListener('abort', cancel, { once: true });
     try {
-      await crawler.run(
+      const runPromise = crawler.run(
         targets.map((target, index) => ({
           url: target.normalizedUrl,
           uniqueKey: `${REQUEST_LABEL}-${index}`,
@@ -283,15 +298,34 @@ export class CrawleeWebContentFetcher {
           headers: {},
         })),
       );
+      if (signal) {
+        // 避免底层 socket 阻塞时 crawler.run 迟迟不返回，确保取消信号能立即生效。
+        runPromise.catch(() => undefined);
+        const abortPromise = new Promise<never>((_resolve, reject) => {
+          rejectOnAbort = reject;
+          if (signal.aborted) {
+            void teardown();
+            reject(this.cancelledError());
+          }
+        });
+        await Promise.race([runPromise, abortPromise]);
+      } else {
+        await runPromise;
+      }
       if (signal?.aborted) throw this.cancelledError();
     } finally {
       signal?.removeEventListener('abort', cancel);
       // 正常完成也显式等待 Crawlee 收尾；取消路径则等待 abort handler
       // 已经启动的同一个 teardown，避免把后台 crawler 留在进程里。
       if (teardownPromise) {
+        let graceTimer: ReturnType<typeof setTimeout> | undefined;
         await Promise.race([
-          teardownPromise,
-          new Promise<void>((resolve) => setTimeout(resolve, 2_000)),
+          teardownPromise.finally(() => {
+            if (graceTimer) clearTimeout(graceTimer);
+          }),
+          new Promise<void>((resolve) => {
+            graceTimer = setTimeout(resolve, 2_000);
+          }),
         ]);
       }
     }

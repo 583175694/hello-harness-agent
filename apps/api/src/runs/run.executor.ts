@@ -235,7 +235,10 @@ export class RunExecutor implements OnModuleDestroy {
     let compactionState: CompactionState | undefined;
     const toolSteps = new Map<string, string>();
     const modelStepId = crypto.randomUUID();
-    const heartbeat = setInterval(() => void this.repository.heartbeat(runId), 5_000);
+    const heartbeat = setInterval(
+      () => void this.repository.heartbeat(runId).catch(() => undefined),
+      5_000,
+    );
     const executeBody = async (runSpan?: Span): Promise<void> => {
       try {
       const mcpToolCount = active.mcpSnapshot?.entries.length ?? 0;

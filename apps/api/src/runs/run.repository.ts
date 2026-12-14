@@ -1,4 +1,4 @@
-import { Inject, Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { Inject, Injectable, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import {
   assistantResearchProjectionSchema,
@@ -19,8 +19,11 @@ import type { ChatProjectionSnapshot } from '../chat/chat.service';
 import type { ModelMessage, ModelToolCall } from '../model/model-adapter';
 import type { CompactionState } from '../context-engineering/context-engineering.types';
 import type { AgentRuntimeEvent } from '../agent-runtime/agent-runtime.types';
+import { ActiveRunRegistry } from './active-run.registry';
 
 const ACTIVE_STATUSES = ['queued', 'running', 'cancel_requested'] as const;
+const STALE_HEARTBEAT_MS = 120_000;
+const RECONCILIATION_INTERVAL_MS = 30_000;
 
 /** flush/terminal 仅写 DB 行，对象存储已在事务外完成。 */
 const RUN_CHECKPOINT_TRANSACTION_OPTIONS = {
@@ -37,14 +40,15 @@ export class RunRepository implements OnModuleInit, OnModuleDestroy {
   constructor(
     @Inject(PrismaService) private readonly prisma: PrismaService,
     @Inject(RunProjectionArchiver) private readonly projectionArchiver: RunProjectionArchiver,
+    @Optional() @Inject(ActiveRunRegistry) private readonly activeRuns?: ActiveRunRegistry,
   ) {}
 
   // 启动时收敛遗留 Active Run，并启动过期 heartbeat 检查。
   async onModuleInit(): Promise<void> {
     // 当前范围不恢复 Runtime：启动时把其他实例遗留的 Active Run 明确收敛为 failed。
-    await this.interruptRuns({ status: { in: [...ACTIVE_STATUSES] } });
+    await this.interruptRuns({ status: { in: [...ACTIVE_STATUSES] } }, { excludeCurrentOwner: true });
     this.reconciliationTimer = setInterval(() => {
-      const staleBefore = new Date(Date.now() - 30_000);
+      const staleBefore = new Date(Date.now() - STALE_HEARTBEAT_MS);
       void this.interruptRuns(
         {
           status: { in: [...ACTIVE_STATUSES] },
@@ -53,9 +57,9 @@ export class RunRepository implements OnModuleInit, OnModuleDestroy {
             { heartbeatAt: null, createdAt: { lt: staleBefore } },
           ],
         },
-        false,
+        { excludeCurrentOwner: false, staleBefore },
       );
-    }, 30_000);
+    }, RECONCILIATION_INTERVAL_MS);
     this.reconciliationTimer.unref();
   }
 
@@ -67,8 +71,10 @@ export class RunRepository implements OnModuleInit, OnModuleDestroy {
   // 将不属于当前实例或已失联的 Active Run 标记为中断失败。
   private async interruptRuns(
     where: Prisma.AgentRunWhereInput,
-    excludeCurrentOwner = true,
+    options?: { excludeCurrentOwner?: boolean; staleBefore?: Date },
   ): Promise<void> {
+    const excludeCurrentOwner = options?.excludeCurrentOwner ?? true;
+    const staleBefore = options?.staleBefore;
     // 排除当前实例仍持有并持续 heartbeat 的 Run，避免 reconciliation 杀死本地正常执行。
     const interrupted = await this.prisma.agentRun.findMany({
       where: {
@@ -80,11 +86,30 @@ export class RunRepository implements OnModuleInit, OnModuleDestroy {
       include: { messages: { where: { role: 'assistant' } } },
     });
     for (const run of interrupted) {
+      const live =
+        run.ownerInstanceId === this.instanceId ? this.activeRuns?.get(run.id) : undefined;
+      if (
+        live &&
+        ACTIVE_STATUSES.includes(live.liveSnapshot.status as (typeof ACTIVE_STATUSES)[number])
+      ) {
+        continue;
+      }
       const message = run.messages.find((item) => item.id === run.assistantMessageId);
       const metadata = this.metadata(message?.metadata);
       await this.prisma.$transaction(async (tx) => {
         const updated = await tx.agentRun.updateMany({
-          where: { id: run.id, status: { in: [...ACTIVE_STATUSES] } },
+          where: {
+            id: run.id,
+            status: { in: [...ACTIVE_STATUSES] },
+            ...(staleBefore
+              ? {
+                  OR: [
+                    { heartbeatAt: { lt: staleBefore } },
+                    { heartbeatAt: null, createdAt: { lt: staleBefore } },
+                  ],
+                }
+              : {}),
+          },
           data: {
             status: 'failed',
             errorCode: 'RUN_INTERRUPTED',
@@ -119,7 +144,7 @@ export class RunRepository implements OnModuleInit, OnModuleDestroy {
 
   // 立即收敛指定会话中已经失联的 Run，供删除等管理操作复用。
   async interruptStaleForSession(sessionId: string): Promise<void> {
-    const staleBefore = new Date(Date.now() - 30_000);
+    const staleBefore = new Date(Date.now() - STALE_HEARTBEAT_MS);
     await this.interruptRuns(
       {
         sessionId,
@@ -129,7 +154,7 @@ export class RunRepository implements OnModuleInit, OnModuleDestroy {
           { heartbeatAt: null, createdAt: { lt: staleBefore } },
         ],
       },
-      false,
+      { excludeCurrentOwner: false, staleBefore },
     );
   }
 

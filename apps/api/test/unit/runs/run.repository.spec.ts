@@ -219,13 +219,18 @@ describe('RunRepository reasoning transcript boundaries', () => {
     );
   });
 
-  it('deletes active transcript items when reconciliation interrupts a run', async () => {
-    const deleteMany = vi.fn().mockResolvedValue({ count: 2 });
+  it('deletes active transcript items when reconciliation interrupts a zero-progress run', async () => {
+    const deleteMany = vi.fn().mockResolvedValue({ count: 1 });
     const prisma = {
       agentRun: {
         findMany: vi.fn().mockResolvedValue([
           {
             id: 'run-1',
+            sessionId: 'session-1',
+            provider: 'deepseek',
+            model: 'deepseek-flash',
+            reasoningEffort: 'high',
+            reasoningFormat: null,
             assistantMessageId: 'assistant-1',
             messages: [{ id: 'assistant-1', metadata: {} }],
           },
@@ -233,7 +238,12 @@ describe('RunRepository reasoning transcript boundaries', () => {
         updateMany: vi.fn().mockResolvedValue({ count: 1 }),
       },
       message: { update: vi.fn().mockResolvedValue({}) },
-      modelTranscriptItem: { deleteMany },
+      modelTranscriptItem: {
+        findMany: vi.fn().mockResolvedValue([
+          { id: 'item-1', kind: 'user', runSequence: 1, toolCalls: null, toolCallId: null },
+        ]),
+        deleteMany,
+      },
       $transaction: vi.fn(async (callback) => callback(prisma)),
     };
     const repository = new RunRepository(prisma as unknown as PrismaService, passThroughArchiver());
@@ -390,13 +400,25 @@ describe('RunRepository reasoning transcript boundaries', () => {
     async (status) => {
       const tx = {
         agentRun: {
-          findUnique: vi.fn().mockResolvedValue({ metadata: {}, sessionId: 'session-1' }),
+          findUnique: vi.fn().mockResolvedValue({
+            metadata: {},
+            sessionId: 'session-1',
+            provider: 'deepseek',
+            model: 'deepseek-flash',
+            reasoningEffort: 'high',
+            reasoningFormat: null,
+          }),
           updateMany: vi.fn().mockResolvedValue({ count: 1 }),
         },
         contextCompactionState: { upsert: vi.fn() },
         modelTranscriptItem: {
-          updateMany: vi.fn(),
-          deleteMany: vi.fn().mockResolvedValue({ count: 2 }),
+          findMany: vi.fn().mockResolvedValue([
+            { id: 'item-1', kind: 'user', runSequence: 1, toolCalls: null, toolCallId: null },
+          ]),
+          findFirst: vi.fn().mockResolvedValue({ sequence: 1 }),
+          create: vi.fn().mockResolvedValue({}),
+          updateMany: vi.fn().mockResolvedValue({ count: 2 }),
+          deleteMany: vi.fn().mockResolvedValue({ count: 1 }),
         },
         message: { update: vi.fn().mockResolvedValue({}) },
         agentRunDetail: { upsert: vi.fn().mockResolvedValue({}) },
@@ -421,9 +443,439 @@ describe('RunRepository reasoning transcript boundaries', () => {
       });
 
       expect(tx.contextCompactionState.upsert).not.toHaveBeenCalled();
-      expect(tx.modelTranscriptItem.deleteMany).toHaveBeenCalled();
+      if (status === 'failed') {
+        expect(tx.modelTranscriptItem.deleteMany).toHaveBeenCalled();
+      } else {
+        expect(tx.modelTranscriptItem.updateMany).toHaveBeenCalledWith({
+          where: { runId: 'run-1', state: 'active' },
+          data: { state: 'committed' },
+        });
+      }
     },
   );
+
+  it('closes and commits zero-progress cancelled run with synthetic assistant placeholder', async () => {
+    const create = vi.fn().mockResolvedValue({});
+    const updateMany = vi.fn().mockResolvedValue({ count: 2 });
+    const tx = {
+      agentRun: {
+        findUnique: vi.fn().mockResolvedValue({
+          metadata: {},
+          sessionId: 'session-1',
+          provider: 'deepseek',
+          model: 'deepseek-flash',
+          reasoningEffort: 'high',
+          reasoningFormat: null,
+        }),
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+      },
+      contextCompactionState: { upsert: vi.fn() },
+      modelTranscriptItem: {
+        findMany: vi.fn().mockResolvedValue([
+          { id: 'item-1', kind: 'user', runSequence: 1, toolCalls: null, toolCallId: null },
+        ]),
+        findFirst: vi.fn().mockResolvedValue({ sequence: 5 }),
+        create,
+        updateMany,
+        deleteMany: vi.fn(),
+      },
+      message: { update: vi.fn().mockResolvedValue({}) },
+      agentRunDetail: { upsert: vi.fn().mockResolvedValue({}) },
+    };
+    const prisma = { ...tx, $transaction: vi.fn(async (callback) => callback(tx)) };
+    const repository = new RunRepository(prisma as unknown as PrismaService, passThroughArchiver());
+
+    await repository.terminal({
+      runId: 'run-1',
+      assistantMessageId: 'assistant-1',
+      status: 'cancelled',
+      projection: {
+        model: 'deepseek-v4-flash',
+        blocks: [],
+        toolCallCount: 0,
+        executions: [],
+        sources: [],
+        observability: { modelRounds: [] },
+      } as never,
+      lastEventSequence: 1,
+      draftVersion: 1,
+    });
+
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          kind: 'assistant',
+          content: '[本轮回答已被用户取消]',
+          reasoning: null,
+          sequence: 6,
+          runSequence: 2,
+          metadata: { synthetic: true, reason: 'run_cancelled' },
+        }),
+      }),
+    );
+    expect(updateMany).toHaveBeenCalledWith({
+      where: { runId: 'run-1', state: 'active' },
+      data: { state: 'committed' },
+    });
+  });
+
+  it('closes and commits transcript when a queued run is cancelled', async () => {
+    const create = vi.fn().mockResolvedValue({});
+    const updateMany = vi.fn().mockResolvedValue({ count: 2 });
+    const tx = {
+      agentRun: {
+        findFirst: vi.fn().mockResolvedValue({
+          id: 'run-queued',
+          sessionId: 'session-1',
+          assistantMessageId: 'assistant-1',
+          provider: 'deepseek',
+          model: 'deepseek-flash',
+          reasoningEffort: 'high',
+          reasoningFormat: null,
+        }),
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+      },
+      message: {
+        findUnique: vi.fn().mockResolvedValue({ id: 'assistant-1', metadata: {} }),
+        update: vi.fn().mockResolvedValue({}),
+      },
+      modelTranscriptItem: {
+        findMany: vi.fn().mockResolvedValue([
+          { id: 'item-1', kind: 'user', runSequence: 1, toolCalls: null, toolCallId: null },
+        ]),
+        findFirst: vi.fn().mockResolvedValue({ sequence: 1 }),
+        create,
+        updateMany,
+      },
+    };
+    const prisma = { ...tx, $transaction: vi.fn(async (callback) => callback(tx)) };
+    const repository = new RunRepository(prisma as unknown as PrismaService, passThroughArchiver());
+
+    await expect(repository.requestCancel('run-queued')).resolves.toBe('cancelled');
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          kind: 'assistant',
+          content: '[本轮回答已被用户取消]',
+          state: 'active',
+        }),
+      }),
+    );
+    expect(updateMany).toHaveBeenCalledWith({
+      where: { runId: 'run-queued', state: 'active' },
+      data: { state: 'committed' },
+    });
+  });
+
+  it('commits partialAssistantText without reasoning when cancelled mid-stream', async () => {
+    const create = vi.fn().mockResolvedValue({});
+    const updateMany = vi.fn().mockResolvedValue({ count: 2 });
+    const tx = {
+      agentRun: {
+        findUnique: vi.fn().mockResolvedValue({
+          metadata: {},
+          sessionId: 'session-1',
+          provider: 'deepseek',
+          model: 'deepseek-flash',
+          reasoningEffort: 'high',
+          reasoningFormat: null,
+        }),
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+      },
+      contextCompactionState: { upsert: vi.fn() },
+      modelTranscriptItem: {
+        findMany: vi.fn().mockResolvedValue([
+          { id: 'item-1', kind: 'user', runSequence: 1, toolCalls: null, toolCallId: null },
+        ]),
+        findFirst: vi.fn().mockResolvedValue({ sequence: 1 }),
+        create,
+        updateMany,
+        deleteMany: vi.fn(),
+      },
+      message: { update: vi.fn().mockResolvedValue({}) },
+      agentRunDetail: { upsert: vi.fn().mockResolvedValue({}) },
+    };
+    const prisma = { ...tx, $transaction: vi.fn(async (callback) => callback(tx)) };
+    const repository = new RunRepository(prisma as unknown as PrismaService, passThroughArchiver());
+
+    await repository.terminal({
+      runId: 'run-1',
+      assistantMessageId: 'assistant-1',
+      status: 'cancelled',
+      projection: {
+        model: 'deepseek-v4-flash',
+        blocks: [],
+        toolCallCount: 0,
+        executions: [],
+        sources: [],
+        observability: { modelRounds: [] },
+      } as never,
+      lastEventSequence: 2,
+      draftVersion: 1,
+      partialAssistantText: '我已经查到第一步结果',
+    });
+
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          kind: 'assistant',
+          content: '我已经查到第一步结果\n\n[以上回答已被用户中断]',
+          reasoning: null,
+          metadata: { synthetic: true, partial: true, reason: 'run_cancelled' },
+        }),
+      }),
+    );
+    expect(updateMany).toHaveBeenCalledWith({
+      where: { runId: 'run-1', state: 'active' },
+      data: { state: 'committed' },
+    });
+  });
+
+  it('synthesizes only missing tool_result and closing assistant when cancelled mid-tool-batch', async () => {
+    const create = vi.fn().mockResolvedValue({});
+    const updateMany = vi.fn().mockResolvedValue({ count: 5 });
+    const tx = {
+      agentRun: {
+        findUnique: vi.fn().mockResolvedValue({
+          metadata: {},
+          sessionId: 'session-1',
+          provider: 'deepseek',
+          model: 'deepseek-flash',
+          reasoningEffort: 'high',
+          reasoningFormat: null,
+        }),
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+      },
+      contextCompactionState: { upsert: vi.fn() },
+      modelTranscriptItem: {
+        findMany: vi.fn().mockResolvedValue([
+          { id: 'item-1', kind: 'user', runSequence: 1, toolCalls: null, toolCallId: null },
+          {
+            id: 'item-2',
+            kind: 'assistant',
+            runSequence: 2,
+            toolCalls: [
+              { id: 'call-1', name: 'web_search', arguments: '{}' },
+              { id: 'call-2', name: 'web_fetch', arguments: '{}' },
+            ],
+            toolCallId: null,
+          },
+          {
+            id: 'item-3',
+            kind: 'tool_result',
+            runSequence: 3,
+            toolCalls: null,
+            toolCallId: 'call-1',
+          },
+        ]),
+        findFirst: vi.fn().mockResolvedValue({ sequence: 10 }),
+        create,
+        updateMany,
+        deleteMany: vi.fn(),
+      },
+      message: { update: vi.fn().mockResolvedValue({}) },
+      agentRunDetail: { upsert: vi.fn().mockResolvedValue({}) },
+    };
+    const prisma = { ...tx, $transaction: vi.fn(async (callback) => callback(tx)) };
+    const repository = new RunRepository(prisma as unknown as PrismaService, passThroughArchiver());
+
+    await repository.terminal({
+      runId: 'run-1',
+      assistantMessageId: 'assistant-1',
+      status: 'cancelled',
+      projection: {
+        model: 'deepseek-v4-flash',
+        blocks: [],
+        toolCallCount: 2,
+        executions: [],
+        sources: [],
+        observability: { modelRounds: [] },
+      } as never,
+      lastEventSequence: 4,
+      draftVersion: 1,
+    });
+
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(create).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        data: expect.objectContaining({
+          kind: 'tool_result',
+          toolCallId: 'call-2',
+          sequence: 11,
+          runSequence: 4,
+          metadata: { synthetic: true, reason: 'run_cancelled' },
+        }),
+      }),
+    );
+    expect(create).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        data: expect.objectContaining({
+          kind: 'assistant',
+          content: '[本轮运行已被用户中断]',
+          sequence: 12,
+          runSequence: 5,
+          metadata: { synthetic: true, reason: 'run_cancelled' },
+        }),
+      }),
+    );
+    expect(updateMany).toHaveBeenCalledWith({
+      where: { runId: 'run-1', state: 'active' },
+      data: { state: 'committed' },
+    });
+  });
+
+  it('closes and commits a failed run that already has tool or text progress', async () => {
+    const create = vi.fn().mockResolvedValue({});
+    const updateMany = vi.fn().mockResolvedValue({ count: 4 });
+    const tx = {
+      agentRun: {
+        findUnique: vi.fn().mockResolvedValue({
+          metadata: {},
+          sessionId: 'session-1',
+          provider: 'deepseek',
+          model: 'deepseek-flash',
+          reasoningEffort: 'high',
+          reasoningFormat: null,
+        }),
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+      },
+      contextCompactionState: { upsert: vi.fn() },
+      modelTranscriptItem: {
+        findMany: vi.fn().mockResolvedValue([
+          { id: 'item-1', kind: 'user', runSequence: 1, toolCalls: null, toolCallId: null },
+          {
+            id: 'item-2',
+            kind: 'assistant',
+            runSequence: 2,
+            toolCalls: [{ id: 'call-1', name: 'web_search', arguments: '{}' }],
+            toolCallId: null,
+          },
+          {
+            id: 'item-3',
+            kind: 'tool_result',
+            runSequence: 3,
+            toolCalls: null,
+            toolCallId: 'call-1',
+          },
+        ]),
+        findFirst: vi.fn().mockResolvedValue({ sequence: 3 }),
+        create,
+        updateMany,
+        deleteMany: vi.fn(),
+      },
+      message: { update: vi.fn().mockResolvedValue({}) },
+      agentRunDetail: { upsert: vi.fn().mockResolvedValue({}) },
+    };
+    const prisma = { ...tx, $transaction: vi.fn(async (callback) => callback(tx)) };
+    const repository = new RunRepository(prisma as unknown as PrismaService, passThroughArchiver());
+
+    await repository.terminal({
+      runId: 'run-1',
+      assistantMessageId: 'assistant-1',
+      status: 'failed',
+      projection: {
+        model: 'deepseek-v4-flash',
+        blocks: [],
+        toolCallCount: 1,
+        executions: [],
+        sources: [],
+        observability: { modelRounds: [] },
+      } as never,
+      lastEventSequence: 4,
+      draftVersion: 1,
+      error: { code: 'UPSTREAM_TIMEOUT', detail: '上游超时' },
+    });
+
+    expect(tx.modelTranscriptItem.deleteMany).not.toHaveBeenCalled();
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          kind: 'assistant',
+          content: '[本轮运行因错误中断（UPSTREAM_TIMEOUT）]',
+          metadata: { synthetic: true, reason: 'run_failed' },
+        }),
+      }),
+    );
+    expect(updateMany).toHaveBeenCalledWith({
+      where: { runId: 'run-1', state: 'active' },
+      data: { state: 'committed' },
+    });
+  });
+
+  it('closes and commits progressed transcript when reconciliation interrupts a run', async () => {
+    const create = vi.fn().mockResolvedValue({});
+    const updateMany = vi.fn().mockResolvedValue({ count: 3 });
+    const deleteMany = vi.fn();
+    const prisma = {
+      agentRun: {
+        findMany: vi.fn().mockResolvedValue([
+          {
+            id: 'run-1',
+            sessionId: 'session-1',
+            provider: 'deepseek',
+            model: 'deepseek-flash',
+            reasoningEffort: 'high',
+            reasoningFormat: null,
+            assistantMessageId: 'assistant-1',
+            messages: [{ id: 'assistant-1', metadata: {} }],
+          },
+        ]),
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+      },
+      message: { update: vi.fn().mockResolvedValue({}) },
+      modelTranscriptItem: {
+        findMany: vi.fn().mockResolvedValue([
+          { id: 'item-1', kind: 'user', runSequence: 1, toolCalls: null, toolCallId: null },
+          {
+            id: 'item-2',
+            kind: 'assistant',
+            runSequence: 2,
+            toolCalls: [{ id: 'call-1', name: 'web_search', arguments: '{}' }],
+            toolCallId: null,
+          },
+        ]),
+        findFirst: vi.fn().mockResolvedValue({ sequence: 2 }),
+        create,
+        updateMany,
+        deleteMany,
+      },
+      $transaction: vi.fn(async (callback) => callback(prisma)),
+    };
+    const repository = new RunRepository(prisma as unknown as PrismaService, passThroughArchiver());
+
+    await (
+      repository as unknown as {
+        interruptRuns(where: Record<string, unknown>): Promise<void>;
+      }
+    ).interruptRuns({ status: 'running' });
+
+    expect(deleteMany).not.toHaveBeenCalled();
+    expect(create).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        data: expect.objectContaining({
+          kind: 'tool_result',
+          toolCallId: 'call-1',
+          metadata: { synthetic: true, reason: 'run_failed' },
+        }),
+      }),
+    );
+    expect(create).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        data: expect.objectContaining({
+          kind: 'assistant',
+          content: '[本轮运行因错误中断（RUN_INTERRUPTED）]',
+        }),
+      }),
+    );
+    expect(updateMany).toHaveBeenCalledWith({
+      where: { runId: 'run-1', state: 'active' },
+      data: { state: 'committed' },
+    });
+  });
 });
 
 describe('RunRepository run detail access', () => {

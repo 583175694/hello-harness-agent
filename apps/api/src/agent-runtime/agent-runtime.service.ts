@@ -1174,11 +1174,49 @@ export class AgentRuntimeService {
         sortPendingToolResultsByCallOrder(ordered, normalizedCalls);
         for (const item of ordered) yield* yieldPendingToolEvents(item);
       };
-      const flushToolEventsAndAbortIfCancelled = function* (
+      const runtimeContext = this.context;
+      const flushToolEventsAndAbortIfCancelled = async function* (
         items: PendingToolResult[],
-      ): Generator<AgentRuntimeEvent, void, unknown> {
+      ): AsyncGenerator<AgentRuntimeEvent, void, unknown> {
         if (!input.signal?.aborted) return;
         yield* emitPendingToolEventsInCallOrder(items);
+        const completedItems = items.filter((item) => item.summary.status !== 'cancelled');
+        if (completedItems.length > 0) {
+          const completedCopy = [...completedItems];
+          sortPendingToolResultsByCallOrder(completedCopy, normalizedCalls);
+          const toolResultBudgetMessages =
+            roundMessages === messages
+              ? messages
+              : [...roundMessages, structuredClone(assistantToolCallMessage)];
+          let trimmedCompleted: Array<{ toolCallId: string; content: string }>;
+          if (runtimeContext) {
+            try {
+              trimmedCompleted = await runtimeContext.trimToolResults(
+                toolResultBudgetMessages,
+                definitions,
+                completedCopy.map(({ candidate }) => candidate),
+                input.model,
+                input.sessionId,
+              );
+            } catch {
+              trimmedCompleted = completedCopy.map(({ candidate }) => candidate);
+            }
+          } else {
+            trimmedCompleted = completedCopy.map(({ candidate }) => candidate);
+          }
+          for (const [index, trimmed] of trimmedCompleted.entries()) {
+            const pending = completedCopy[index]!;
+            yield {
+              type: 'transcript.item',
+              message: {
+                role: 'tool',
+                toolCallId: trimmed.toolCallId,
+                content: trimmed.content,
+                ...(pending.controlOutcome ? { controlOutcome: pending.controlOutcome } : {}),
+              },
+            };
+          }
+        }
         throw input.signal.reason ?? abortRunError();
       };
       const syncToolRegistryContext = () => {

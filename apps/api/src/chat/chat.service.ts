@@ -127,6 +127,7 @@ export class ChatService {
     signal?: AbortSignal,
     options: {
       onProjection?: (snapshot: ChatProjectionSnapshot) => void | Promise<void>;
+      onPendingPartialText?: (text: string) => void;
       lifecycle?: RuntimeLifecycleController;
       onBeforeModelRequest?: (
         roundSequence: number,
@@ -154,6 +155,7 @@ export class ChatService {
     // 当前 assistant Run 的最新计划投影；每次 plan.updated 都整体替换。
     let plan: PlanSnapshot | undefined;
     let content = '';
+    let pendingPartialText = '';
     let toolCallCount = 0;
     const modelRounds: ModelRoundObservation[] = [];
     let firstDeltaAt: number | undefined;
@@ -198,6 +200,10 @@ export class ChatService {
         continue;
       }
       if (event.type === 'transcript.item') {
+        if (event.message.role === 'assistant') {
+          pendingPartialText = '';
+          options.onPendingPartialText?.('');
+        }
         if (event.message.role === 'assistant' && !event.message.toolCalls?.length)
           finalTranscriptMessage = event.message;
         else await prepared.onTranscriptItem?.(event.message);
@@ -235,6 +241,8 @@ export class ChatService {
           );
         }
         const blockId = conversation.appendText(event);
+        pendingPartialText += event.delta;
+        options.onPendingPartialText?.(pendingPartialText);
         await notifyProjection();
         yield {
           type: 'message.delta',
@@ -268,6 +276,10 @@ export class ChatService {
             ? conversation.completeTextPhase(event)
             : conversation.discardText(event);
         if (!blockId) continue;
+        if (event.type === 'text.discarded') {
+          pendingPartialText = '';
+          options.onPendingPartialText?.('');
+        }
         await notifyProjection();
         yield {
           type:

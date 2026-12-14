@@ -252,12 +252,16 @@ running
 completed
   完整且协议闭合的 transcript -> Session Long-term Transcript
 
-failed/cancelled
-  保留用户可见 Message/失败 Projection
-  清理 active transcript，不把半截 reasoning、孤立 Tool Call 或未配对 Tool Result 提交到长期 transcript
+cancelled（含首字前/排队中取消）
+  保留用户消息、已闭合前置轮次、同一批次内已完成的真实 tool_result 与已流出的部分正文（不携带半截 reasoning）
+  为未闭合 tool_call 补齐合成 tool_result，必要时追加合成 assistant 中断占位，协议闭合校验后提交到长期 transcript
+
+failed
+  若已有进展（存在后续工具/消息或部分正文）：同上按协议闭合后提交到长期 transcript，并标记错误原因
+  若零进展失败（如首轮上游报错、上下文超限）：清理 active transcript，避免失败噪音污染后续上下文
 ```
 
-失败或取消的 active checkpoint 不进入用户可见 Projection，并应在 terminal/reconciliation 事务中清理。若未来支持从失败步骤继续执行，需要单独定义有期限的诊断保留与 resume 协议，不能把半成品历史当作已完成上下文。
+以上策略保证任意提交到长期 transcript 的历史都满足工具调用配对与轮次闭合约束，同时让用户中断或中途失败后接着对话时能够延续上下文。异常终态不更新 `contextCompactionState`。
 
 高推理强度耗尽输出 token、只产生 reasoning 而没有最终 answer 时，Run 应以明确的模型长度错误失败；reasoning 不得自动提升为最终回答。
 

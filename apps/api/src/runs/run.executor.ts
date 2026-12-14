@@ -233,6 +233,7 @@ export class RunExecutor implements OnModuleDestroy {
     let lastFlushLength = 0;
     let stepSequence = 1;
     let compactionState: CompactionState | undefined;
+    let pendingPartialText = '';
     const toolSteps = new Map<string, string>();
     const modelStepId = crypto.randomUUID();
     const heartbeat = setInterval(
@@ -320,6 +321,9 @@ export class RunExecutor implements OnModuleDestroy {
           // ChatService 在 yield Event 前交付对应完整 Projection，保证下方 commit 后能写入同版本状态。
           onProjection: async (next) => {
             projection = next;
+          },
+          onPendingPartialText: (text) => {
+            pendingPartialText = text;
           },
           lifecycle,
           onBeforeModelRequest: async (_round, finalResponseOnly) => {
@@ -536,6 +540,7 @@ export class RunExecutor implements OnModuleDestroy {
           lastEventSequence: terminal.seq,
           draftVersion,
           context: active.liveSnapshot.context,
+          partialAssistantText: pendingPartialText,
           error: failure,
         });
         if (terminalCommitted) {

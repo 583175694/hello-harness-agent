@@ -1256,6 +1256,77 @@ describe('AgentRuntimeService model-led tool boundary', () => {
     expect(model.streamRound).toHaveBeenCalledOnce();
   });
 
+  it('yields transcript.item for completed tools in an aborted multi-tool batch', async () => {
+    const model = modelFromRounds([
+      [
+        {
+          type: 'tool_calls.completed',
+          calls: [
+            { id: 'call-done', name: AGENT_TOOL_NAMES.webSearch, arguments: '{"query":"done"}' },
+            { id: 'call-cancel', name: AGENT_TOOL_NAMES.webSearch, arguments: '{"query":"cancel"}' },
+          ],
+        },
+        { type: 'round.completed', finishReason: 'tool_calls' },
+      ],
+    ]);
+    const controller = new AbortController();
+    const tools = registry({
+      execute: vi.fn((_name, input, context) => {
+        const query = (input as { query?: string }).query;
+        if (query === 'done') {
+          return Promise.resolve({
+            status: 'succeeded',
+            output: { query: 'done', results: [] },
+          });
+        }
+        return new Promise((_resolve, reject) => {
+          setTimeout(() => controller.abort(), 5);
+          context.signal?.addEventListener('abort', () => reject(new Error('cancelled')), {
+            once: true,
+          });
+        });
+      }) as ToolRegistryService['execute'],
+    });
+    const events: unknown[] = [];
+    await expect(
+      (async () => {
+        for await (const event of agentRuntime(model, tools).run({
+          userId: 'local-user',
+          sessionId: 'session-1',
+          messageId: 'message-1',
+          model: 'test-model',
+          systemPrompt: 'test',
+          messages: [{ role: 'user', content: 'hello' }],
+          signal: controller.signal,
+        }))
+          events.push(event);
+      })(),
+    ).rejects.toMatchObject({ name: 'AbortError' });
+
+    expect(events).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: 'transcript.item',
+          message: expect.objectContaining({
+            role: 'tool',
+            toolCallId: 'call-done',
+          }),
+        }),
+      ]),
+    );
+    expect(events).not.toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: 'transcript.item',
+          message: expect.objectContaining({
+            role: 'tool',
+            toolCallId: 'call-cancel',
+          }),
+        }),
+      ]),
+    );
+  });
+
   it('executes multiple calls from one assistant response in model order', async () => {
     const calls = [
       { id: 'call-1', name: AGENT_TOOL_NAMES.webSearch, arguments: '{"query":"x"}' },

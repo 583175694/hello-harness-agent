@@ -135,8 +135,21 @@ export class RunRepository implements OnModuleInit, OnModuleDestroy {
             },
           });
         }
-        await tx.modelTranscriptItem.deleteMany({
-          where: { runId: run.id, state: 'active' },
+        await this.closeOrRollbackActiveTranscript(tx, {
+          runId: run.id,
+          sessionId: run.sessionId,
+          assistantMessageId: run.assistantMessageId,
+          status: 'failed',
+          error: {
+            code: 'RUN_INTERRUPTED',
+            detail: '服务已重启，本次运行未自动恢复。',
+          },
+          runProfile: {
+            provider: run.provider,
+            model: run.model,
+            reasoningEffort: run.reasoningEffort,
+            reasoningFormat: run.reasoningFormat,
+          },
         });
       });
     }
@@ -209,7 +222,33 @@ export class RunRepository implements OnModuleInit, OnModuleDestroy {
           },
         });
       }
-      await tx.modelTranscriptItem.deleteMany({ where: { runId, state: 'active' } });
+      const run = await tx.agentRun.findUnique({
+        where: { id: runId },
+        select: {
+          sessionId: true,
+          provider: true,
+          model: true,
+          reasoningEffort: true,
+          reasoningFormat: true,
+        },
+      });
+      if (run) {
+        await this.closeOrRollbackActiveTranscript(tx, {
+          runId,
+          sessionId: run.sessionId,
+          assistantMessageId,
+          status: 'failed',
+          error: failure,
+          runProfile: {
+            provider: run.provider,
+            model: run.model,
+            reasoningEffort: run.reasoningEffort,
+            reasoningFormat: run.reasoningFormat,
+          },
+        });
+      } else {
+        await tx.modelTranscriptItem.deleteMany({ where: { runId, state: 'active' } });
+      }
       return true;
     });
   }
@@ -948,6 +987,19 @@ export class RunRepository implements OnModuleInit, OnModuleDestroy {
           },
         });
       }
+      await this.closeOrRollbackActiveTranscript(tx, {
+        runId,
+        sessionId: run.sessionId,
+        assistantMessageId: run.assistantMessageId,
+        status: 'cancelled',
+        error: { code: 'RUN_CANCELLED', detail: '用户已取消本次运行。' },
+        runProfile: {
+          provider: run.provider,
+          model: run.model,
+          reasoningEffort: run.reasoningEffort,
+          reasoningFormat: run.reasoningFormat,
+        },
+      });
       return true;
     });
     if (queued) return 'cancelled';
@@ -970,6 +1022,7 @@ export class RunRepository implements OnModuleInit, OnModuleDestroy {
     draftVersion: number;
     context?: RunContextDebug;
     compactionState?: CompactionState;
+    partialAssistantText?: string;
     error?: { code: string; detail: string };
   }): Promise<boolean> {
     const content = input.projection.blocks
@@ -980,7 +1033,14 @@ export class RunRepository implements OnModuleInit, OnModuleDestroy {
     const allowedFrom = this.allowedFromStatuses(input.status);
     const runMetadata = await this.prisma.agentRun.findUnique({
       where: { id: input.runId },
-      select: { metadata: true, sessionId: true },
+      select: {
+        metadata: true,
+        sessionId: true,
+        provider: true,
+        model: true,
+        reasoningEffort: true,
+        reasoningFormat: true,
+      },
     });
     const trimmed = await this.projectionArchiver.trimAndPersist({
       runId: input.runId,
@@ -1053,9 +1113,38 @@ export class RunRepository implements OnModuleInit, OnModuleDestroy {
           data: { state: 'committed' },
         });
       } else {
-        await tx.modelTranscriptItem.deleteMany({
-          where: { runId: input.runId, state: 'active' },
-        });
+        const profile =
+          runMetadata ??
+          (await tx.agentRun.findUnique({
+            where: { id: input.runId },
+            select: {
+              sessionId: true,
+              provider: true,
+              model: true,
+              reasoningEffort: true,
+              reasoningFormat: true,
+            },
+          }));
+        if (profile) {
+          await this.closeOrRollbackActiveTranscript(tx, {
+            runId: input.runId,
+            sessionId: profile.sessionId,
+            assistantMessageId: input.assistantMessageId,
+            status: input.status,
+            partialAssistantText: input.partialAssistantText,
+            error: input.error,
+            runProfile: {
+              provider: profile.provider,
+              model: profile.model,
+              reasoningEffort: profile.reasoningEffort,
+              reasoningFormat: profile.reasoningFormat,
+            },
+          });
+        } else {
+          await tx.modelTranscriptItem.deleteMany({
+            where: { runId: input.runId, state: 'active' },
+          });
+        }
       }
       await tx.message.update({
         where: { id: input.assistantMessageId },
@@ -1077,6 +1166,188 @@ export class RunRepository implements OnModuleInit, OnModuleDestroy {
       });
       return true;
     }, RUN_CHECKPOINT_TRANSACTION_OPTIONS);
+  }
+
+  /**
+   * 异常终态（cancelled / failed）时的 transcript 收敛：
+   * - 零进展失败：直接回滚删除 active transcript，避免上下文超限/上游报错污染后续轮次。
+   * - 所有 cancelled（含首字前/queued 取消）与有进展的 failed：补齐未闭合 tool_result 与尾部 assistant 占位后提交为 committed。
+   */
+  private async closeOrRollbackActiveTranscript(
+    tx: Prisma.TransactionClient,
+    input: {
+      runId: string;
+      sessionId: string;
+      assistantMessageId: string;
+      status: 'cancelled' | 'failed';
+      partialAssistantText?: string;
+      error?: { code: string; detail: string };
+      runProfile: {
+        provider: string;
+        model: string;
+        reasoningEffort: string;
+        reasoningFormat: string | null;
+      };
+    },
+  ): Promise<void> {
+    const activeItems = await tx.modelTranscriptItem.findMany({
+      where: { runId: input.runId, state: 'active' },
+      orderBy: { runSequence: 'asc' },
+    });
+    if (!activeItems.length) return;
+
+    const trimmedPartial = (input.partialAssistantText ?? '').trim();
+    const hasProgress = activeItems.length > 1 || trimmedPartial.length > 0;
+
+    if (input.status === 'failed' && !hasProgress) {
+      await tx.modelTranscriptItem.deleteMany({
+        where: { runId: input.runId, state: 'active' },
+      });
+      return;
+    }
+
+    const latestSessionItem = await tx.modelTranscriptItem.findFirst({
+      where: { sessionId: input.sessionId },
+      orderBy: { sequence: 'desc' },
+      select: { sequence: true },
+    });
+    let nextSequence = (latestSessionItem?.sequence ?? 0) + 1;
+    let nextRunSequence = (activeItems.at(-1)?.runSequence ?? 0) + 1;
+
+    const finalItems: Array<{
+      kind: string;
+      toolCalls: Prisma.JsonValue | null;
+      toolCallId: string | null;
+    }> = activeItems.map((item) => ({
+      kind: item.kind,
+      toolCalls: item.toolCalls,
+      toolCallId: item.toolCallId,
+    }));
+
+    const declaredCallIds: string[] = [];
+    for (const item of activeItems) {
+      if (item.kind === 'assistant' && Array.isArray(item.toolCalls)) {
+        for (const call of item.toolCalls) {
+          if (
+            typeof call === 'object' &&
+            call !== null &&
+            'id' in call &&
+            typeof call.id === 'string'
+          ) {
+            declaredCallIds.push(call.id);
+          }
+        }
+      }
+    }
+    const existingResultIds = new Set(
+      activeItems
+        .filter((item) => item.kind === 'tool_result' && item.toolCallId)
+        .map((item) => item.toolCallId!),
+    );
+    const reason = input.status === 'cancelled' ? 'run_cancelled' : 'run_failed';
+
+    for (const callId of declaredCallIds) {
+      if (existingResultIds.has(callId)) continue;
+      await tx.modelTranscriptItem.create({
+        data: {
+          id: crypto.randomUUID(),
+          sessionId: input.sessionId,
+          runId: input.runId,
+          messageId: null,
+          sequence: nextSequence++,
+          runSequence: nextRunSequence++,
+          kind: 'tool_result',
+          state: 'active',
+          toolCallId: callId,
+          content: JSON.stringify({
+            ok: false,
+            status: input.status,
+            message:
+              input.status === 'cancelled'
+                ? '该工具调用在完成前已被用户中断，结果未提交。'
+                : `该工具调用在完成前因运行失败中断（${input.error?.code ?? 'RUN_FAILED'}），结果未提交。`,
+          }),
+          metadata: {
+            synthetic: true,
+            reason,
+          } as Prisma.InputJsonValue,
+          provider: input.runProfile.provider,
+          model: input.runProfile.model,
+          reasoningEffort: input.runProfile.reasoningEffort,
+          reasoningFormat: input.runProfile.reasoningFormat,
+        },
+      });
+      finalItems.push({ kind: 'tool_result', toolCalls: null, toolCallId: callId });
+    }
+
+    const errorSuffix = input.error?.code ? `（${input.error.code}）` : '';
+    const lastKind = finalItems.at(-1)?.kind;
+    if (trimmedPartial) {
+      const closingContent =
+        input.status === 'cancelled'
+          ? `${trimmedPartial}\n\n[以上回答已被用户中断]`
+          : `${trimmedPartial}\n\n[以上回答因运行错误中断${errorSuffix}]`;
+      await tx.modelTranscriptItem.create({
+        data: {
+          id: crypto.randomUUID(),
+          sessionId: input.sessionId,
+          runId: input.runId,
+          messageId: input.assistantMessageId,
+          sequence: nextSequence++,
+          runSequence: nextRunSequence++,
+          kind: 'assistant',
+          state: 'active',
+          content: closingContent,
+          reasoning: null,
+          metadata: {
+            synthetic: true,
+            partial: true,
+            reason,
+          } as Prisma.InputJsonValue,
+          provider: input.runProfile.provider,
+          model: input.runProfile.model,
+          reasoningEffort: input.runProfile.reasoningEffort,
+          reasoningFormat: input.runProfile.reasoningFormat,
+        },
+      });
+      finalItems.push({ kind: 'assistant', toolCalls: null, toolCallId: null });
+    } else if (lastKind !== 'assistant' && lastKind !== 'clarification_request') {
+      const closingContent =
+        input.status === 'cancelled'
+          ? hasProgress
+            ? '[本轮运行已被用户中断]'
+            : '[本轮回答已被用户取消]'
+          : `[本轮运行因错误中断${errorSuffix}]`;
+      await tx.modelTranscriptItem.create({
+        data: {
+          id: crypto.randomUUID(),
+          sessionId: input.sessionId,
+          runId: input.runId,
+          messageId: input.assistantMessageId,
+          sequence: nextSequence++,
+          runSequence: nextRunSequence++,
+          kind: 'assistant',
+          state: 'active',
+          content: closingContent,
+          reasoning: null,
+          metadata: {
+            synthetic: true,
+            reason,
+          } as Prisma.InputJsonValue,
+          provider: input.runProfile.provider,
+          model: input.runProfile.model,
+          reasoningEffort: input.runProfile.reasoningEffort,
+          reasoningFormat: input.runProfile.reasoningFormat,
+        },
+      });
+      finalItems.push({ kind: 'assistant', toolCalls: null, toolCallId: null });
+    }
+
+    this.assertCommittedTranscriptClosed(finalItems);
+    await tx.modelTranscriptItem.updateMany({
+      where: { runId: input.runId, state: 'active' },
+      data: { state: 'committed' },
+    });
   }
 
   private transcriptKind(role: ModelMessage['role']): 'assistant' | 'user' | 'tool_result' {

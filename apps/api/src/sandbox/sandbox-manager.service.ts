@@ -1,7 +1,7 @@
 import { Inject, Injectable, OnModuleDestroy, Optional } from '@nestjs/common';
 import { readSandboxRuntimeConfig, isSandboxConfigured, type SandboxRuntimeConfig } from './sandbox-config';
 import { sandboxLimits } from './sandbox-config';
-import { SandboxError, sandboxUnavailable } from './sandbox-error';
+import { SandboxError, isSandboxNotFoundError, sandboxUnavailable } from './sandbox-error';
 import type { SandboxCommandInput, SandboxCommandResult, SandboxProvider, SandboxSession } from './sandbox.types';
 import { SANDBOX_PROVIDER } from './sandbox.types';
 import { FakeSandboxProvider } from './fake-sandbox.provider';
@@ -24,8 +24,8 @@ export class SandboxManagerService implements OnModuleDestroy {
   private ttlTimer: ReturnType<typeof setInterval> | undefined;
 
   constructor(
-    @Optional() @Inject(SANDBOX_PROVIDER) private readonly provider: SandboxProvider | undefined,
-    @Optional() private readonly instances: SandboxInstanceRepository | undefined,
+    @Optional() @Inject(SANDBOX_PROVIDER) private readonly provider?: SandboxProvider,
+    @Optional() private readonly instances?: SandboxInstanceRepository,
   ) {
     this.ttlTimer = setInterval(() => {
       void this.scanIdleDestroy();
@@ -66,10 +66,8 @@ export class SandboxManagerService implements OnModuleDestroy {
 
   async execute(sessionId: string, input: SandboxCommandInput): Promise<SandboxCommandResult> {
     return this.enqueue(sessionId, async () => {
-      await this.touchActivity(sessionId);
-      const session = await this.ensureSession(sessionId);
       try {
-        return await session.execute(input);
+        return await this.runWithAutoRecreate(sessionId, (session) => session.execute(input));
       } catch (error) {
         if (error instanceof SandboxError) throw error;
         throw sandboxUnavailable('Sandbox 执行失败。');
@@ -78,10 +76,25 @@ export class SandboxManagerService implements OnModuleDestroy {
   }
 
   async withSession<T>(sessionId: string, work: (session: SandboxSession) => Promise<T>): Promise<T> {
-    return this.enqueue(sessionId, async () => {
-      await this.touchActivity(sessionId);
-      return work(await this.ensureSession(sessionId));
-    });
+    return this.enqueue(sessionId, async () => this.runWithAutoRecreate(sessionId, work));
+  }
+
+  private async runWithAutoRecreate<T>(
+    sessionId: string,
+    work: (session: SandboxSession) => Promise<T>,
+  ): Promise<T> {
+    await this.touchActivity(sessionId);
+    const session = await this.ensureSession(sessionId);
+    try {
+      return await work(session);
+    } catch (error) {
+      if (!isSandboxNotFoundError(error)) throw error;
+      const entry = this.sessions.get(sessionId);
+      if (entry) entry.session = undefined;
+      await this.instances?.deleteBySessionId(sessionId);
+      const fresh = await this.ensureSession(sessionId);
+      return await work(fresh);
+    }
   }
 
   async invalidate(sessionId: string): Promise<void> {

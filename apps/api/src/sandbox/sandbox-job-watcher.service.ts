@@ -20,8 +20,8 @@ export class SandboxJobWatcherService implements OnModuleInit, OnModuleDestroy {
   constructor(
     @Inject(SANDBOX_JOB_SERVICE) private readonly jobs: SandboxJobService,
     @Inject(SANDBOX_MANAGER_SERVICE) private readonly manager: SandboxManagerService,
-    @Optional() private readonly instances: SandboxInstanceRepository | undefined,
-    @Optional() private readonly prisma: PrismaService | undefined,
+    @Optional() @Inject(SandboxInstanceRepository) private readonly instances: SandboxInstanceRepository | undefined,
+    @Optional() @Inject(PrismaService) private readonly prisma: PrismaService | undefined,
     @Inject(ModuleRef) private readonly moduleRef: ModuleRef,
     @Optional() @Inject(Logger) private readonly logger?: Logger,
   ) {}

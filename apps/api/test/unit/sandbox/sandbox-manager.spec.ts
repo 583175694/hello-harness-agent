@@ -1,11 +1,30 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { FakeSandboxProvider } from '../../../src/sandbox/fake-sandbox.provider';
+import { sandboxUnavailable } from '../../../src/sandbox/sandbox-error';
+import { SandboxInstanceRepository } from '../../../src/sandbox/sandbox-instance.repository';
 import { SandboxManagerService } from '../../../src/sandbox/sandbox-manager.service';
 import { resolveWorkspacePath } from '../../../src/sandbox/sandbox-path';
 import { boundStreamTail } from '../../../src/sandbox/sandbox-output';
+import type {
+  CreateSandboxInput,
+  SandboxCommandInput,
+  SandboxCommandResult,
+  SandboxProvider,
+  SandboxSession,
+} from '../../../src/sandbox/sandbox.types';
 
 describe('sandbox manager', () => {
+  beforeEach(() => {
+    vi.stubEnv('SANDBOX_ENABLED', 'true');
+    vi.stubEnv('SANDBOX_DOMAIN', '127.0.0.1:28473');
+    vi.stubEnv('SANDBOX_API_KEY', 'test-key');
+    vi.stubEnv('SANDBOX_IMAGE', 'harness-sandbox-browser@sha256:test');
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
   it('resolves workspace-relative paths and rejects escapes', () => {
     expect(resolveWorkspacePath('.')).toBe('/workspace');
     expect(resolveWorkspacePath('out/a.txt')).toBe('/workspace/out/a.txt');
@@ -65,5 +84,122 @@ describe('sandbox manager', () => {
     });
     expect(result.exitCode).toBe(1);
     expect(result.timedOut).toBe(false);
+  });
+
+  it('auto-recreates sandbox once on not-found error and preserves active run lease', async () => {
+    let createdCount = 0;
+    const makeSession = (
+      id: string,
+      impl: (input: SandboxCommandInput) => Promise<SandboxCommandResult>,
+    ): SandboxSession => ({
+      id,
+      execute: impl,
+      upload: async () => undefined,
+      stat: async ({ path }) => ({ path, kind: 'missing', size: null }),
+      download: async () => new Uint8Array(),
+      destroy: async () => undefined,
+    });
+
+    const provider: SandboxProvider = {
+      create: vi.fn(async (_input: CreateSandboxInput) => {
+        createdCount += 1;
+        if (createdCount === 1) {
+          return makeSession('sb-dead', async () => {
+            throw sandboxUnavailable('Sandbox sb-dead not found.', true, true);
+          });
+        }
+        return makeSession('sb-fresh', async () => ({
+          exitCode: 0,
+          signal: null,
+          timedOut: false,
+          aborted: false,
+          timeoutMs: 5_000,
+          stdout: 'recovered',
+          stderr: '',
+          durationMs: 1,
+        }));
+      }),
+    };
+
+    const instances = {
+      findBySessionId: vi.fn(async () => undefined),
+      upsertActive: vi.fn(async () => undefined),
+      touchActivity: vi.fn(async () => undefined),
+      markStale: vi.fn(async () => undefined),
+      deleteBySessionId: vi.fn(async () => undefined),
+    } as unknown as SandboxInstanceRepository;
+
+    const manager = new SandboxManagerService(provider, instances);
+    manager.acquireRunLease('s-1', 'run-1');
+
+    const result = await manager.execute('s-1', {
+      command: 'echo ok',
+      cwd: '/workspace',
+      timeoutMs: 5_000,
+    });
+    expect(result.stdout).toBe('recovered');
+    expect(createdCount).toBe(2);
+    expect(instances.deleteBySessionId).toHaveBeenCalledWith('s-1');
+    expect(instances.upsertActive).toHaveBeenCalledTimes(2);
+
+    // Raw error message from withSession (e.g. upload / stat) also triggers single recreate
+    let withSessionAttempts = 0;
+    const rawResult = await manager.withSession('s-1', async (session) => {
+      withSessionAttempts += 1;
+      if (withSessionAttempts === 1) {
+        throw new Error(`Sandbox ${session.id} not found.`);
+      }
+      return session.id;
+    });
+    expect(rawResult).toBe('sb-fresh');
+    expect(createdCount).toBe(3);
+
+    // Active run lease was preserved across recreation; releasing it should not throw
+    await manager.releaseRunLease('run-1');
+  });
+
+  it('retries at most once on persistent not-found and does not recreate on non-404 errors', async () => {
+    const makeSession = (
+      id: string,
+      impl: (input: SandboxCommandInput) => Promise<SandboxCommandResult>,
+    ): SandboxSession => ({
+      id,
+      execute: impl,
+      upload: async () => undefined,
+      stat: async ({ path }) => ({ path, kind: 'missing', size: null }),
+      download: async () => new Uint8Array(),
+      destroy: async () => undefined,
+    });
+
+    let createdCount = 0;
+    const provider: SandboxProvider = {
+      create: vi.fn(async () => {
+        createdCount += 1;
+        return makeSession(`sb-${createdCount}`, async () => {
+          throw sandboxUnavailable(`Sandbox sb-${createdCount} not found.`, true, true);
+        });
+      }),
+    };
+
+    const manager = new SandboxManagerService(provider, undefined);
+    await expect(
+      manager.execute('s-loop', { command: 'echo hi', cwd: '/workspace', timeoutMs: 5_000 }),
+    ).rejects.toThrow(/not found/);
+    expect(createdCount).toBe(2);
+
+    let fileErrCreates = 0;
+    const fileErrProvider: SandboxProvider = {
+      create: vi.fn(async () => {
+        fileErrCreates += 1;
+        return makeSession('sb-live', async () => {
+          throw sandboxUnavailable('File /workspace/a.txt not found', true, false);
+        });
+      }),
+    };
+    const manager2 = new SandboxManagerService(fileErrProvider, undefined);
+    await expect(
+      manager2.execute('s-file', { command: 'cat a.txt', cwd: '/workspace', timeoutMs: 5_000 }),
+    ).rejects.toThrow(/File \/workspace\/a\.txt not found/);
+    expect(fileErrCreates).toBe(1);
   });
 });

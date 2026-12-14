@@ -12,8 +12,25 @@ export class SandboxError extends Error {
   }
 }
 
-export function sandboxUnavailable(detail: string, retryable = true): SandboxError {
-  return new SandboxError(AGENT_ERROR_CODES.sandboxUnavailable, detail, retryable);
+export function sandboxUnavailable(
+  detail: string,
+  retryable = true,
+  sessionInvalidated = false,
+): SandboxError {
+  return new SandboxError(
+    AGENT_ERROR_CODES.sandboxUnavailable,
+    detail,
+    retryable,
+    sessionInvalidated,
+  );
+}
+
+export function isSandboxNotFoundError(error: unknown): boolean {
+  if (error instanceof SandboxError && error.sessionInvalidated) {
+    return true;
+  }
+  const message = error instanceof Error ? error.message : String(error);
+  return /\bsandbox\b[^.\n]*\bnot found\b/i.test(message);
 }
 
 export function sandboxStageFailed(detail: string, retryable = false): SandboxError {

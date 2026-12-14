@@ -1,6 +1,11 @@
 import { Sandbox, type NetworkRule } from '@alibaba-group/opensandbox';
 import { buildEgressBoostRules } from './sandbox-config';
-import { sandboxUnavailable, redactProviderError } from './sandbox-error';
+import {
+  SandboxError,
+  isSandboxNotFoundError,
+  redactProviderError,
+  sandboxUnavailable,
+} from './sandbox-error';
 import { boundStreamTail } from './sandbox-output';
 import type { SandboxRuntimeConfig } from './sandbox-config';
 import type {
@@ -20,6 +25,11 @@ function joinLogs(messages: ReadonlyArray<{ text: string }> | undefined): string
 
 function secondsFromMs(ms: number): number {
   return Math.max(1, Math.ceil(ms / 1000));
+}
+
+function wrapProviderError(error: unknown): SandboxError {
+  if (error instanceof SandboxError) return error;
+  return sandboxUnavailable(redactProviderError(error), true, isSandboxNotFoundError(error));
 }
 
 function buildShellCommand(input: SandboxCommandInput): string {
@@ -78,7 +88,7 @@ export class OpenSandboxSession implements SandboxSession {
         };
       } catch (error) {
         if (input.signal?.aborted) return this.interrupted(input, started, true);
-        throw sandboxUnavailable(redactProviderError(error));
+        throw wrapProviderError(error);
       }
     };
     if (!input.egressBoost) return run();
@@ -87,7 +97,11 @@ export class OpenSandboxSession implements SandboxSession {
     }) as NetworkRule[];
     const deleteTargets = rules.map((rule) => rule.target);
     try {
-      await this.handle.patchEgressRules(rules);
+      try {
+        await this.handle.patchEgressRules(rules);
+      } catch (error) {
+        throw wrapProviderError(error);
+      }
       return await run();
     } finally {
       await this.handle.deleteEgressRules(deleteTargets).catch(() => undefined);
@@ -95,9 +109,13 @@ export class OpenSandboxSession implements SandboxSession {
   }
 
   async upload(input: { path: string; data: Uint8Array; mode?: number }): Promise<void> {
-    await this.handle.files.writeFiles([
-      { path: input.path, data: input.data, mode: input.mode },
-    ]);
+    try {
+      await this.handle.files.writeFiles([
+        { path: input.path, data: input.data, mode: input.mode },
+      ]);
+    } catch (error) {
+      throw wrapProviderError(error);
+    }
   }
 
   async stat(input: { path: string }): Promise<SandboxFileStat> {
@@ -114,13 +132,20 @@ export class OpenSandboxSession implements SandboxSession {
               ? 'symlink'
               : 'other';
       return { path: input.path, kind, size: stat.size ?? null };
-    } catch {
+    } catch (error) {
+      if (isSandboxNotFoundError(error)) {
+        throw wrapProviderError(error);
+      }
       return { path: input.path, kind: 'missing', size: null };
     }
   }
 
   async download(input: { path: string }): Promise<Uint8Array> {
-    return this.handle.files.readBytes(input.path);
+    try {
+      return await this.handle.files.readBytes(input.path);
+    } catch (error) {
+      throw wrapProviderError(error);
+    }
   }
 
   async destroy(): Promise<void> {

@@ -1,6 +1,7 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { materializePptComponents } from '../charts/materialize.js';
+import { inlineLocalMediaImages } from '../export/inline-media-images.js';
 import { lintPresentationHtml } from '../preflight/lint-html.js';
 import {
   runVisualLayoutAudit,
@@ -26,6 +27,7 @@ export type ExportHtmlFileOptions = {
   outDir: string;
   unpackScriptPath: string;
   exportPptx: (htmlPath: string) => Promise<Buffer>;
+  mediaCacheDir?: string;
   runVisualAudit?: boolean;
   visualAuditor?: (html: string, contactSheetPath?: string) => Promise<VisualLayoutAuditResult>;
   visualCritic?: (contactSheetPath: string, slideCount: number) => Promise<VisualCriticResult>;
@@ -53,15 +55,36 @@ export async function exportHtmlFileToPptx(
   // 归一化前 lint 会把本来能成功导出的稿子误杀。
   const materialized = materializePptComponents(options.html.toString('utf8'));
   const normalizedHtml = normalizeFontStack(materialized.html);
-  await writeFile(htmlPath, normalizedHtml, 'utf8');
+  const inlinedMedia = await inlineLocalMediaImages(normalizedHtml, {
+    mediaCacheDir: options.mediaCacheDir,
+  });
+  const html = inlinedMedia.html;
+  await writeFile(htmlPath, html, 'utf8');
 
-  const html = normalizedHtml;
   const report: ExportReport = {
     planVersion: 1,
     env: { fonts: [] },
     checks: [],
     degrade: 'none',
   };
+
+  if (inlinedMedia.inlinedCount > 0 || inlinedMedia.missingFiles.length > 0) {
+    const mediaOk = inlinedMedia.missingFiles.length === 0;
+    report.checks.push({
+      code: 'html_media_images',
+      level: 'error',
+      passed: mediaOk,
+      value: inlinedMedia.inlinedCount,
+      ...(mediaOk ? {} : { detail: `missing media images: ${inlinedMedia.missingFiles.join(', ')}` }),
+    });
+    if (!mediaOk) {
+      report.degrade = 'html_only';
+      report.failureCode = 'missing_media_image';
+      report.failureReason = `Missing local media cache image(s): ${inlinedMedia.missingFiles.join(', ')}`;
+      await writeFile(reportPath, `${JSON.stringify(report, null, 2)}\n`, 'utf8');
+      return { ok: false, paths: { htmlPath, reportPath }, html, report };
+    }
+  }
 
   // 生成侧门禁：模型直接写的 HTML 没有 deck plan 可比对，先把契约里可静态
   // 判定的部分挡在导出前，避免白等一轮浏览器导出才发现版式不可收敛。

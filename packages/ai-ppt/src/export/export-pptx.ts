@@ -6,6 +6,7 @@ import { materializeCompositeBorders } from './composite-borders.js';
 import { applyDomCompatFixes } from './dom-compat-fixes.js';
 import { postprocessPptxBuffer } from './postprocess-pptx.js';
 import { materializePseudoCounters } from './pseudo-counters.js';
+import { prepareImagesForPptx } from './prepare-images.js';
 import { rasterizeInlineSvgs } from './rasterize-svgs.js';
 import { applySingleLineFixes } from './text-fit-fixes.js';
 
@@ -58,6 +59,7 @@ export async function exportDeckToPptxBuffer(htmlPath: string): Promise<Buffer> 
     await applyDomCompatFixes(htmlPath, { browser });
     await materializeCompositeBorders(htmlPath, { browser });
     await applySingleLineFixes(htmlPath, { browser });
+    await prepareImagesForPptx(htmlPath, { browser });
     const rast = await rasterizeInlineSvgs(htmlPath, { browser });
     tableRowHeights = rast.tableRowHeights;
   } finally {

@@ -43,4 +43,34 @@ describe('runVisualLayoutAudit', () => {
     expect(result.passed).toBe(false);
     expect(result.issues.some((i) => i.code === 'slide_overflow' && i.slideIndex === 1)).toBe(true);
   });
+
+  it('allows full-bleed background images with data-ppt-bg="true" and flags broken images', async () => {
+    const valid1x1Png =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+
+    const okHtml = `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8" /><style>
+      * { box-sizing: border-box; margin: 0; padding: 0; }
+      .slide { width: 1280px; height: 720px; overflow: hidden; position: relative; font-family: ${FONT_FAMILY}; color: #fff; }
+    </style></head><body>
+      <section class="slide">
+        <img data-ppt-bg="true" src="${valid1x1Png}" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:0;" />
+        <div data-ppt-bg="true" style="position:absolute;inset:0;background:linear-gradient(90deg,rgba(0,0,0,0.8),rgba(0,0,0,0.2));z-index:1;"></div>
+        <div style="position:relative;z-index:2;padding:80px;"><h1 style="font-size:48px;">全屏带图封面</h1></div>
+      </section>
+    </body></html>`;
+
+    const okResult = await runVisualLayoutAudit(okHtml);
+    expect(okResult.passed).toBe(true);
+    expect(okResult.issues.filter((i) => i.level === 'error')).toEqual([]);
+
+    const brokenHtml = `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8" /><style>
+      .slide { width: 1280px; height: 720px; overflow: hidden; position: relative; font-family: ${FONT_FAMILY}; }
+    </style></head><body>
+      <section class="slide"><img src="data:image/png;base64,broken" style="width:300px;height:200px;" /><p>正文内容</p></section>
+    </body></html>`;
+
+    const brokenResult = await runVisualLayoutAudit(brokenHtml);
+    expect(brokenResult.passed).toBe(false);
+    expect(brokenResult.issues.some((i) => i.code === 'broken_image' && i.slideIndex === 1)).toBe(true);
+  });
 });

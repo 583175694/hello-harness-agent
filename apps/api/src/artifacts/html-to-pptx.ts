@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import type { BuildDeckResult } from '@harness/ai-ppt';
 import { runPptVisualCritic } from './ppt-visual-critic';
 
@@ -47,8 +47,14 @@ export async function loadDefaultHtmlFileExporter(): Promise<
     specifier: string,
   ) => Promise<typeof import('@harness/ai-ppt')>;
   const pkg = await dynamicImport('@harness/ai-ppt');
+  const defaultMediaCacheDir = join(
+    resolve(process.cwd(), process.env.ARTIFACT_ROOT || '../../artifacts'),
+    'media-cache',
+    'images',
+  );
   return (options) =>
     pkg.exportHtmlFileToPptx({
+      mediaCacheDir: defaultMediaCacheDir,
       runVisualAudit: true,
       visualCritic: (contactSheetPath, slideCount) =>
         runPptVisualCritic({ contactSheetPath, slideCount }),

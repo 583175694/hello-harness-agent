@@ -6,7 +6,12 @@ import { launchChromium } from './browser.js';
 
 export type VisualAuditIssue = {
   slideIndex: number;
-  code: 'slide_overflow' | 'canvas_clipping' | 'sibling_overlap' | 'near_empty_slide';
+  code:
+    | 'slide_overflow'
+    | 'canvas_clipping'
+    | 'sibling_overlap'
+    | 'near_empty_slide'
+    | 'broken_image';
   level: 'error' | 'warn';
   message: string;
 };
@@ -50,7 +55,12 @@ export async function runVisualLayoutAudit(
       const slides = Array.from(document.querySelectorAll('.slide'));
       const issues: Array<{
         slideIndex: number;
-        code: 'slide_overflow' | 'canvas_clipping' | 'sibling_overlap' | 'near_empty_slide';
+        code:
+          | 'slide_overflow'
+          | 'canvas_clipping'
+          | 'sibling_overlap'
+          | 'near_empty_slide'
+          | 'broken_image';
         level: 'error' | 'warn';
         message: string;
       }> = [];
@@ -111,8 +121,15 @@ export async function runVisualLayoutAudit(
         // 3. Severe sibling overlap check inside .slide-body or top-level direct children
         const body = slide.querySelector('.slide-body') ?? slide;
         const siblings = Array.from(body.children).filter((child) => {
+          if (child.getAttribute('data-ppt-bg') === 'true') return false;
           const st = getComputedStyle(child);
           if (st.display === 'none' || st.visibility === 'hidden') return false;
+          if (
+            st.position === 'absolute' &&
+            (child.tagName === 'IMG' || (child.textContent ?? '').trim().length === 0)
+          ) {
+            return false;
+          }
           const r = child.getBoundingClientRect();
           return r.width > 12 && r.height > 12;
         });
@@ -148,6 +165,23 @@ export async function runVisualLayoutAudit(
             level: 'warn',
             message: `Slide ${slideNum} appears nearly empty`,
           });
+        }
+
+        // 5. Broken image check
+        const slideImages = Array.from(slide.querySelectorAll('img'));
+        for (const img of slideImages) {
+          const st = getComputedStyle(img);
+          if (st.display === 'none' || st.visibility === 'hidden') continue;
+          if (!img.complete || img.naturalWidth === 0) {
+            const srcHint = (img.getAttribute('src') ?? 'unknown').slice(0, 60);
+            issues.push({
+              slideIndex: slideNum,
+              code: 'broken_image',
+              level: 'error',
+              message: `Slide ${slideNum} has a broken image (${srcHint})`,
+            });
+            break;
+          }
         }
       });
 

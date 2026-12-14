@@ -38,6 +38,18 @@
 11. **Native Data Table（投行级对比表）**：原生 `<table>`，配合 `data-delta`、`data-status`（竞品支持度）、`data-bar`（进度条）。
 12. **Quote / Action Closing（金句与行动页）**：核心判断收束 + 负责人/时间节点明确的下一步行动。
 
+## 配图规范与带图版式（`image_search`）
+
+在生成引导页（特别是封面与图文分栏页）前，可调用 `image_search` 获取高清实景配图并直接以 `<img src="/api/media/images/..." />` 嵌入（导出 PPTX 时会自动内联并按渲染框预裁剪）：
+- **配图节奏**：8–12 页汇报建议配 **2–4 张图**（封面 1 张 + 可选 1 个章节过渡页 + 1–2 个图文分栏内容页）；纯数据表与多指标对比页保持清爽留白。
+- **关键词与方向**：商务、科技与抽象氛围封面优先用简洁英文视觉词（命中免版权 Pexels/Pixabay）；国内地标、城市、美食或本土实景可用中文词（命中 Bocha）。全屏横幅传 `orientation: "landscape"`，半屏竖栏传 `orientation: "portrait"`。
+- **严禁事项**：严禁编造图片 URL；严禁使用 CSS `background-image`、`filter`、`backdrop-filter` 或 `clip-path`。
+
+推荐 3 种安全带图结构：
+1. **左文右图封面（`cover-split`，最稳推荐）**：左侧 55% 留白排眉标与主副标题，右侧 45% 放满高 `<img>`（`style="width:100%;height:100%;object-fit:cover;display:block;"`）。
+2. **全屏大图 + 渐变遮罩封面（`cover-fullbleed`）**：底层 `<img data-ppt-bg="true" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:0;" />` + 中层 `<div data-ppt-bg="true" style="position:absolute;inset:0;background:linear-gradient(90deg,rgba(15,23,42,0.88) 0%,rgba(15,23,42,0.58) 55%,rgba(15,23,42,0.22) 100%);z-index:1;"></div>` + 顶层文字容器 `style="position:relative;z-index:2;"`。
+3. **图文分栏内容页（`split-image`）**：固定像素宽高容器内放 `<img style="width:100%;height:100%;object-fit:cover;border-radius:8px;display:block;" />`，另一侧放核心观点与数据卡。
+
 ## 声明式可视化组件（服务端自动编译为主题配色高清 SVG）
 
 保存 HTML（`create_file`）和导出 PPTX 时会自动展开以下声明式标签，**无需手写复杂 SVG 坐标**：

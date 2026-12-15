@@ -1,4 +1,4 @@
-import { ArgumentsHost, Catch, ExceptionFilter, HttpException, HttpStatus } from '@nestjs/common';
+import { ArgumentsHost, Catch, ExceptionFilter, HttpException, HttpStatus, Logger } from '@nestjs/common';
 import type { Request, Response } from 'express';
 
 import type { ProblemDetails } from '@harness/agent-protocol';
@@ -11,6 +11,8 @@ type ExceptionBody = {
 
 @Catch()
 export class HttpExceptionFilter implements ExceptionFilter {
+  private readonly logger = new Logger(HttpExceptionFilter.name);
+
   // 将 Nest 或供应商异常转换为共享的 Problem Details 结构。
   catch(exception: unknown, host: ArgumentsHost): void {
     const context = host.switchToHttp();
@@ -34,6 +36,14 @@ export class HttpExceptionFilter implements ExceptionFilter {
       detail: this.readDetail(body, status),
       instance: request.originalUrl,
     };
+
+    if (status >= 500) {
+      const detail =
+        exception instanceof Error
+          ? exception.stack ?? exception.message
+          : String(exception);
+      this.logger.error(`${request.method} ${request.originalUrl} -> 500: ${detail}`);
+    }
 
     response.status(status).type('application/problem+json').send(problem);
   }

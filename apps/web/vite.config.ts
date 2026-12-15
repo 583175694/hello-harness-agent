@@ -16,7 +16,7 @@ export default defineConfig({
     port: 4317,
     strictPort: true,
     proxy: {
-      '/api': apiTarget,
+      '/api': { target: apiTarget, xfwd: true },
       '/healthz': apiTarget,
       '/readyz': apiTarget,
     },
@@ -26,7 +26,7 @@ export default defineConfig({
     port: 4317,
     strictPort: true,
     proxy: {
-      '/api': apiTarget,
+      '/api': { target: apiTarget, xfwd: true },
       '/healthz': apiTarget,
       '/readyz': apiTarget,
     },

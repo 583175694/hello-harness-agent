@@ -153,6 +153,7 @@ import {
   SERVICE_STATE_LABELS,
 } from './features/agent/config/ui.constants';
 import { useDocumentTheme } from './theme';
+import { PublicArtifactSharePage } from './features/agent/components/public-artifact-share-page';
 import {
   Dialog,
   DialogAction,
@@ -183,8 +184,24 @@ function getPreviewState(): PreviewState | null {
   return value && PREVIEW_STATES.some((item) => item.id === value) ? value : 'empty';
 }
 
-// 根据当前地址选择生产状态或开发预览状态。
+function getPublicShareToken(): string | null {
+  if (typeof window === 'undefined') return null;
+  const route = new URL(window.location.href, window.location.origin || 'http://127.0.0.1');
+  const match = /^\/s\/([^/]+)\/?$/.exec(route.pathname);
+  if (!match?.[1]) return null;
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return match[1];
+  }
+}
+
+// 根据当前地址选择公开分享页、开发预览状态或生产状态。
 export function App() {
+  const publicShareToken = getPublicShareToken();
+  if (publicShareToken) {
+    return <PublicArtifactSharePage token={publicShareToken} />;
+  }
   const preview = getPreviewState();
   return (
     <>

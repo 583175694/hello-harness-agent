@@ -514,3 +514,38 @@ export type FileReadLinesResult = z.infer<typeof fileReadLinesResultSchema>;
 export type FileReadInput = z.infer<typeof fileReadInputSchema>;
 export type FileReadResult = z.infer<typeof fileReadResultSchema>;
 export type FileSectionOutline = z.infer<typeof fileSectionOutlineSchema>;
+
+export const artifactShareExpiryPresetSchema = z.enum(['7d', '30d', 'never']);
+
+export const createArtifactShareRequestSchema = z
+  .object({
+    expiresIn: artifactShareExpiryPresetSchema.default('never'),
+    rotate: z.boolean().optional(),
+  })
+  .strict();
+
+export const artifactShareStateSchema = z
+  .object({
+    enabled: z.boolean(),
+    artifactId: z.string().min(1),
+    token: z.string().min(1).nullable(),
+    sharePath: z.string().min(1).nullable(),
+    expiresAt: z.string().datetime().nullable(),
+    createdAt: z.string().datetime().nullable(),
+  })
+  .strict();
+
+export const publicArtifactShareMetaSchema = z
+  .object({
+    token: z.string().min(1),
+    fileName: z.string().min(1),
+    contentUrl: z.string().min(1),
+    expiresAt: z.string().datetime().nullable(),
+    createdAt: z.string().datetime(),
+  })
+  .strict();
+
+export type ArtifactShareExpiryPreset = z.infer<typeof artifactShareExpiryPresetSchema>;
+export type CreateArtifactShareRequest = z.infer<typeof createArtifactShareRequestSchema>;
+export type ArtifactShareState = z.infer<typeof artifactShareStateSchema>;
+export type PublicArtifactShareMeta = z.infer<typeof publicArtifactShareMetaSchema>;

@@ -71,7 +71,7 @@ pnpm dev
 
 当前 Runtime 每个 assistant run 最多执行 40 次模型声明的 Tool Call；达到上限后进入一次无工具最终回答。Search 与 Fetch 外层 Tool timeout 分别为 10 秒和 45 秒，Fetch 单 URL transport timeout 为 20 秒。Fetch 仍保留单次调用的安全、响应容量和 24,000 code-point Passage 输出限制，但不再维护跨调用 URL/Passage 预算或领域早停状态。
 
-Model-led Tool Boundary 已实现：模型负责是否继续调查，Runtime 只维护通用执行边界，Tool 只返回 canonical output/error，不再通过领域运行状态或控制意图改变主循环。Tool Result 当前始终注入模型上下文；全局上下文计量、选择、压缩和淘汰留给后续 Context Engineering。设计与落地边界见 [`docs/25-model-led-tool-boundary.md`](./docs/25-model-led-tool-boundary.md)。
+Model-led Tool Boundary 已实现：模型负责是否继续调查，Runtime 只维护通用执行边界，Tool 只返回 canonical output/error，不再通过领域运行状态或控制意图改变主循环。Tool Result 当前始终注入模型上下文；全局上下文计量、选择、压缩和淘汰留给后续 Context Engineering。设计与落地边界见 [`docs/25-model-led-tool-boundary.md`](./docs/05-tooling-execution.md)。
 
 当前 Agent Loop 已完成 Connection-Durable 时序加固：客户端断线或刷新不取消 Run，前端通过 PostgreSQL Durable Checkpoint、Checkpoint 水位后的进程内 Event Tail 和 Live SSE 恢复运行视图；Ordered Model Rounds 在保留 Content 首字流式速度的同时稳定混合 Content/Tool Call 顺序。Latest Live Snapshot fallback、严格 cursor、版本单调 Checkpoint 和终态 CAS 均已实现。服务端重启后的自动续跑暂不实现，遗留 Run 明确收敛为 `RUN_INTERRUPTED`。方案与边界见 [`docs/26-connection-durable-agent-loop.md`](./docs/26-connection-durable-agent-loop.md)。
 
@@ -126,7 +126,7 @@ docs                    产品、架构与实施文档
 
 ## Native Mobile Gate A（静态 UI）
 
-Phase A 三端 Preview + contract 门禁（无 `mobile-core`、无 Harness SSE）。详见 [`docs/44-native-mobile-phase-a-static-ui.md`](./docs/44-native-mobile-phase-a-static-ui.md) 与 [`docs/native-mobile-gate-a-evidence.md`](./docs/native-mobile-gate-a-evidence.md)。
+Phase A 三端 Preview + contract 门禁（无 `mobile-core`、无 Harness SSE）。详见 [`docs/44-native-mobile-phase-a-static-ui.md`](./docs/archive/44-native-mobile-phase-a-static-ui.md) 与 [`docs/native-mobile-gate-a-evidence.md`](./docs/native-mobile-gate-a-evidence.md)。
 
 根目录 **不挂** Native Mobile 的 `pnpm` 脚本；校验与 CI 对齐见 [`packages/mobile-contract/README.md`](./packages/mobile-contract/README.md)，自动化在 [`.github/workflows/ci.yml`](./.github/workflows/ci.yml)。
 
@@ -150,14 +150,14 @@ bash scripts/gate-a-prep-commit.sh
 
 1. [当前研发状态](./docs/implementation-status.md)
 2. [阶段面试知识点](./docs/interview-knowledge.md)
-3. [阶段一、阶段二协议](./docs/21-chat-tool-protocol.md)
+3. [阶段一、阶段二协议](./docs/archive/21-chat-tool-protocol.md)
 4. [总路线图](./docs/00-agent-core-roadmap.md)
-5. [首发调研产品契约](./docs/13-research-workflow.md)
+5. [首发调研产品契约](./docs/archive/13-research-workflow.md)
 6. [顶层架构](./docs/agent-core-architecture.md)
-7. [渐进实施计划](./docs/17-implementation-plan.md)
+7. [渐进实施计划](./docs/archive/17-implementation-plan.md)
 8. [工程结构](./docs/18-project-structure.md)
 9. [API 协议](./docs/11-api-protocol.md)
-10. [存储方案](./docs/12-storage-schema.md)
+10. [存储方案](./docs/archive/12-storage-schema.md)
 
 ## 文档规则
 

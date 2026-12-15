@@ -24,9 +24,9 @@ Production Agent 正文会出现 **GFM 表格、删除线、链接、嵌套列�
 
 ## 3. 迁移阶段
 
-### M1 — Android Production（本仓库已启动）
+### M1 — Android Production（已完成）
 
-- `ChatMarkdown` → Markwon + `TextView`（`AndroidView`）
+- `ChatMarkdown` → 正文走 Markwon + `TextView`（`AndroidView`）；`2ca9f30` 起引入 `splitMarkdownFencedCodeBlocks`（`MarkdownFencedCodeSplitter.kt`），将 fenced code block 拆出交由原生 Compose `MarkdownCodeBlockCard` 渲染，支持语言标签与一键复制（iOS `HarnessCodeBlockView` 亦同步增强复制与样式）。
 - 插件：Tables、Strikethrough、Linkify
 - ~~自研 `MarkdownBody.kt`~~ **已移除**（Gate A / Reader / 对话统一 **Markwon** / **MarkdownUI**）
 
@@ -62,5 +62,5 @@ Production Agent 正文会出现 **GFM 表格、删除线、链接、嵌套列�
 
 ## 5. 文档与架构索引
 
-- 原默认选型： [43-native-mobile-clients-architecture.md §16.2](./43-native-mobile-clients-architecture.md)（Markwon / MarkdownUI — 现升级为 **强制**）
+- 原默认选型： [43-native-mobile-clients-architecture.md §16.2](../43-native-mobile-clients-architecture.md)（Markwon / MarkdownUI — 现升级为 **强制**）
 - Parity： [36-mobile-agent-frontend.md §4](./36-mobile-agent-frontend.md)、[45 §5.11](./45-native-mobile-phase-b-integration.md)

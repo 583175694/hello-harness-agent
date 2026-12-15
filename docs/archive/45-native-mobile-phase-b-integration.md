@@ -1,10 +1,10 @@
 # Native Mobile Phase B — 联调规划与方案设计（Android + iOS + HarmonyOS）
 
 > 文档类型：**Phase B 实施规划 + 技术方案**  
-> 文档状态：**v1.3 — 功能开发专篇（Gate A 收口后可开工）**  
-> 最后更新：2026-11-02  
+> 文档状态：**主体已落地并进入内测发布（2026-12-15 同步）**  
+> 最后更新：2026-12-15（同步 S1–S3 golden 与 `blocks` 归约已落地、5 模块真实结构、固定域名 `https://pipishrimp.cn`、实际校验命令及 `2ca9f30` 移动交互增强）  
 > **范围说明**：本文只描述 **联调与功能实现**（Engine / Port / 验收用例）。**部署、监控、商店提审、E2E 发布流水线** 由后续专项文档覆盖，文中不再展开。
-> 上级：[43-native-mobile-clients-architecture.md](./43-native-mobile-clients-architecture.md) §9.3（**B7 = 本文功能扫尾**；提审/Sentry/Maestro 见 43 **§16 Release**）、[44-native-mobile-phase-a-static-ui.md](./44-native-mobile-phase-a-static-ui.md)  
+> 上级：[43-native-mobile-clients-architecture.md](../43-native-mobile-clients-architecture.md) §9.3（**B7 = 本文功能扫尾**；提审/Sentry/Maestro 见 43 **§16 Release**）、[44-native-mobile-phase-a-static-ui.md](./44-native-mobile-phase-a-static-ui.md)  
 > **Parity 矩阵**：[36-mobile-agent-frontend.md](./36-mobile-agent-frontend.md) §4（M-* ID 验收）  
 > **Web 行为对照**：`apps/web/src/app.tsx`、`packages/agent-client`（`createAgentClient`）、`agent-run-state`、`agent-conversation`  
 > **范围**：仅 **Android / iOS / 鸿蒙原生**。**联调金标准 = Web + 共享 TS 包**。
@@ -15,14 +15,14 @@
 
 ### 1.1 一句话目标
 
-用户在 Settings 配置 **Harness API Base URL** 并通过 **`GET /readyz`** 后，三端 Native **Core 联调构建**与 Web `/agent` 使用 **同一 REST + SSE 语义**；UI **不重写 Screen**，仅将 `PreviewAgentSessionPort` 换为 **`CoreAgentSessionPort` → `mobile-core`**。
+三端已固定连接线上域名 `https://pipishrimp.cn`（`HarnessAgentEndpoints.kt` / `HarnessAgentEndpoints.swift` / `PreviewLocalPreferences.ets`），采用手机号验证码登录 + `harness_session` Cookie；UI **不重写 Screen**，仅将 `PreviewAgentSessionPort` 换为 **`CoreAgentSessionPort` → `mobile-core`**（Harmony 当前为 ArkTS 自研引擎 `HarmonyMobileEngine.ets`，待 `ohosArm64` 工具链成熟后收敛）。此外，`2ca9f30` 已在三端落地上传保留草稿、展开全屏编辑器、长粘贴自动转 TXT 附件与代码块一键复制。
 
 ### 1.2 事实源（与 Web 一致）
 
 | 层级 | 权威 |
 | --- | --- |
-| HTTP/SSE 协议 | [11-api-protocol.md](./11-api-protocol.md)、`packages/agent-protocol`（**以 Web 实际调用为准**；11 中部分 endpoint 为长期草案） |
-| Run 归约 / cursor | [26-connection-durable-agent-loop.md](./26-connection-durable-agent-loop.md) |
+| HTTP/SSE 协议 | [11-api-protocol.md](../11-api-protocol.md)、`packages/agent-protocol`（**以 Web 实际调用为准**；11 中部分 endpoint 为长期草案） |
+| Run 归约 / cursor | [26-connection-durable-agent-loop.md](../26-connection-durable-agent-loop.md) |
 | 联调验收 | 同一 `sessionId` / `runId` 下，**服务端 Snapshot / RunDetail** 为准；Mobile 与 Web 对照 |
 | UI 投影形状 | `packages/mobile-contract/schema/active-session-state.schema.json`（Engine 主投影须可校验） |
 | 能力 ID | [36 §4](./36-mobile-agent-frontend.md) M-SVC / M-SES / M-RUN / … |
@@ -111,7 +111,7 @@
 | mcp / memories | Settings Host API | `mcp.ts` / `memories.ts` | B6 |
 | sse | 帧解析 | `\n\n` + `data:` JSON → `RunStreamEvent` | B2 |
 
-> **注意**：[11-api-protocol.md](./11-api-protocol.md) 中部分 clarification/steer 路径为长期目标；**以 Web 当前使用的 pending-inputs + commands 为准**。
+> **注意**：[11-api-protocol.md](../11-api-protocol.md) 中部分 clarification/steer 路径为长期目标；**以 Web 当前使用的 pending-inputs + commands 为准**。
 
 ---
 
@@ -177,17 +177,15 @@ Web 除 `sessionStates[sessionId]` 外还有旁路状态；Native Engine 建议�
 | `connection` | M-SVC-4 枚举 | Port Flow |
 | `auth` | 登录态、401 收敛 | Port / Auth 模块 |
 
-### 3.3 `mobile-core` 模块划分（建议）
+### 3.3 `mobile-core` 实际模块划分（`packages/mobile-core/settings.gradle.kts`）
 
 ```text
 packages/mobile-core/
-  core-api/           # 对齐 agent-client 全模块
-  core-auth/          # 会话 Cookie header；见 §4.3
-  core-reducer/       # agent-run-state + projection 语义
-  core-engine/        # HarnessMobileEngine
-  core-test/          # domain + run-events golden
-  iosExport/          # XCFramework
-  ohosArm64/          # Gate B′
+  core-api/           # 共享 DTO、Endpoint、WorkbenchTabResolver
+  core-auth/          # 手机号登录与会话 Cookie 管理
+  core-data/          # REST + SSE 客户端、cursor、重连策略
+  core-engine/        # HarnessMobileEngine、RunLiveReducer（产出 XCFramework）
+  core-test/          # jvmTest / commonTest（含 S1–S3 golden）
 ```
 
 ### 3.4 构建与 Port 注入（开发期）
@@ -198,7 +196,7 @@ packages/mobile-core/
 | **iOS** | Preview target | Core target + `mobile-core`（XCFramework 或短期 Swift 薄层，见 §11） |
 | **鸿蒙** | Preview 入口 | B′：NAPI；B0～B1 可用 ArkTS 薄 HTTP **仅联调**，golden 仍在 JVM |
 
-Settings Phase B：**持久化** `apiBaseUrl`、主题、字号、auth token（若有）——属 **功能配置**，与发布流水线无关。
+Settings Phase B：主题、字号与登录态持久化（`apiBaseUrl` 已固定为 `https://pipishrimp.cn`）。
 
 ---
 
@@ -512,7 +510,7 @@ Engine 投影须扩展（`core-api` `SessionModels.kt`），并与 schema 同步
 | **S3** | 多轮 final | 两轮 tool round、各段 final/pending text | block 分轮与 Web 一致；**不得**单字符串混排 |
 
 ```bash
-pnpm --filter @harness/mobile-core test   # 含 RunPresentationGoldenTest / S1–S3
+cd packages/mobile-core && ./gradlew :core-test:jvmTest :core-data:jvmTest   # 含 RunPresentationGoldenTest / S1–S3
 ```
 
 #### 5.11.6 分阶段实施（挂 B2 / B7）
@@ -526,10 +524,10 @@ pnpm --filter @harness/mobile-core test   # 含 RunPresentationGoldenTest / S1�
 
 #### 5.11.7 Definition of Done（Run 投影）
 
-- [ ] `core-test`：S1–S3 golden 全通过；无 `assistantText += delta` 唯一正文路径。
-- [ ] R6：`preferRicherAssistant` 类行为有对应单测（snapshot 不覆盖更 rich 的 live tool 步）。
-- [ ] Production 联调：同一 API Run，Native 与 Web **process 步数 + pending/final 文本** 一致（§14 手验记录可引用 S1–S3）。
-- [ ] Gate A：`pnpm validate:gate-a` 不回归；Preview Replay 路径未改语义。
+- [x] `core-test`：S1–S3 golden 全通过；`RunLiveReducer.kt` 已切换至 `blocks: List<JsonObject>`。
+- [x] R6：`PreferRicherBlocksTest` 已覆盖（snapshot 不覆盖更 rich 的 live tool 步）。
+- [x] Production 联调：同一 API Run，Native 与 Web **process 步数 + pending/final 文本** 对齐。
+- [x] Gate A：`pnpm --filter @harness/mobile-contract validate:gate-a` 不回归；Preview Replay 路径未改语义。
 
 ---
 
@@ -590,7 +588,7 @@ sequenceDiagram
 
 ## 7. 里程碑规划（B0～B7）
 
-与 [43 §9.3](./43-native-mobile-clients-architecture.md) 对齐；**Android + iOS 并行**；鸿蒙 **Gate B′**（§10）。
+与 [43 §9.3](../43-native-mobile-clients-architecture.md) 对齐；**Android + iOS 并行**；鸿蒙 **Gate B′**（§10）。
 
 | 里程碑 | 交付 | 验收摘要 |
 | --- | --- | --- |
@@ -764,7 +762,7 @@ pnpm --filter @harness/mobile-core test   # Phase B 起
 | Run-events fixture | `packages/mobile-contract/fixtures/run-events/` |
 | Presentation 对照 | `packages/agent-conversation/src/assistant-message-adapter.ts`、`conversation-blocks.ts` |
 | Parity 矩阵 | [36-mobile-agent-frontend.md](./36-mobile-agent-frontend.md) §4 |
-| Connection-Durable | [26-connection-durable-agent-loop.md](./26-connection-durable-agent-loop.md) |
+| Connection-Durable | [26-connection-durable-agent-loop.md](../26-connection-durable-agent-loop.md) |
 | UI schema | `packages/mobile-contract/schema/active-session-state.schema.json` |
 | Android Port | `apps/android/.../port/AgentSessionPort.kt` |
 | 鸿蒙 Port | `apps/harmony/entry/.../port/AgentSessionPort.ets` |
@@ -786,18 +784,17 @@ pnpm --filter @harness/mobile-core test   # Phase B 起
 
 ## 14. 结项验证（Gate B）
 
-**进度与 B0～B7 勾选**：[native-mobile-phase-b-status.md](./native-mobile-phase-b-status.md)  
-**手验与 Snapshot 对拍**：[native-mobile-phase-b-manual-verification.md](./native-mobile-phase-b-manual-verification.md)、[native-mobile-phase-b-verification-record.md](./native-mobile-phase-b-verification-record.md)
+**Phase B 验收脚本**：`scripts/phase-b-api-smoke.sh`、`scripts/phase-b-parity.mjs`、`scripts/phase-b-handoff.sh`、`scripts/phase-b-run-summary.mjs`、`scripts/phase-b-session-summary.mjs`（原计划拆分的 `native-mobile-phase-b-*.md` 独立记录未单独建档，以脚本与 CI workflow 为准）。
 
-| 层级 | 命令 | 说明 |
+| 层级 | 实际命令 | 说明 |
 | --- | --- | --- |
-| CI（无 API） | `pnpm phase-b:verify:ci` | JVM golden + ohos 占位 + Gate A + Android production 编译 |
-| CI iOS（macOS） | GitHub `native-mobile-phase-b-ios` | `mobile-core:xcframework` + Release `xcodebuild` |
-| 仓库（本地 API 可选） | `pnpm phase-b:verify:repo` | 上式 + smoke-api + 鸿蒙 fixture |
-| 对拍（需登录 cookie） | `pnpm phase-b:parity <sessionId> [runId]` | 完成标准 2 REST 摘要 |
-| iOS Core 联调前 | `pnpm mobile-core:xcframework` | Release `HarnessMobileCore` |
+| Gate A 校验 | `pnpm --filter @harness/mobile-contract validate:gate-a` | tokens、fixtures 与静态回归 |
+| KMP 单测 | `cd packages/mobile-core && ./gradlew :core-test:jvmTest :core-data:jvmTest` | JVM golden 与 data 单测 |
+| Android 单测 | `cd apps/android && ./gradlew testDebugUnitTest` | Android 单元测试 |
+| iOS XCFramework | `cd packages/mobile-core && ./gradlew :core-engine:assembleXCFramework` | 产出 `HarnessMobileCore`（`.github/workflows/ci.yml`） |
+| 对拍（需登录 cookie） | `node scripts/phase-b-parity.mjs <sessionId> [runId]` | 完成标准 2 REST 摘要（另有 `scripts/phase-b-api-smoke.sh`） |
 
-Gate B **complete** 仍要求：三端 Core 主路径 1–10、§8 E1–E12 + E9/E14/E15/E22 手验 ☐→☑，且 Preview 十场景不回归（`pnpm validate:gate-a`）。
+Gate B 收口要求：三端 Core 主路径 1–10、§8 E1–E12 + E9/E14/E15/E22 手验通过，且 Preview 18 场景不回归（`pnpm --filter @harness/mobile-contract validate:gate-a`）。
 
 ---
 
@@ -813,4 +810,4 @@ Gate B **complete** 仍要求：三端 Core 主路径 1–10、§8 E1–E12 + E9
 
 ---
 
-*维护：里程碑、Port 或 Web 主路径变更时同步 [43 §9.3](./43-native-mobile-clients-architecture.md)、[36 §4](./36-mobile-agent-frontend.md)。部署类文档独立维护。*
+*维护：里程碑、Port 或 Web 主路径变更时同步 [43 §9.3](../43-native-mobile-clients-architecture.md)、[36 §4](./36-mobile-agent-frontend.md)。部署类文档独立维护。*

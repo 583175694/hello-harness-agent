@@ -158,7 +158,7 @@ EvidenceSource       can be cited as [Sx]
 - **Tool Turn 预算触顶**（investigation → delivery → final_only）或其他通用执行边界触发；权威语义见 [25-model-led-tool-boundary.md](./25-model-led-tool-boundary.md) §4
 - unrecoverable validation/model failure
 
-**Runtime（P0）**：40 个 **investigation tool turn**（同轮多 call 计 1 turn）→ 3 个 **delivery turn**（仅 `create_file` / `create_report`）→ **final_only**；`toolCallCount` 仅观测。权威语义见 [25-model-led-tool-boundary.md](./25-model-led-tool-boundary.md) §4。
+**Runtime（现网已落地）**：40 个 **investigation tool turn**（同轮多 call 计 1 turn）→ 3 个 **delivery turn**（`create_file` / `create_report` / `ppt_export`；`update_plan` 与 `tool_search` 不计 turn）→ **final_only**；`toolCallCount` 仅观测。权威语义见 [25-model-led-tool-boundary.md](./25-model-led-tool-boundary.md) §4。Context Engineering 裁剪、折叠与压缩见 [03-context-engineering.md](../03-context-engineering.md)。
 
 当前普通 Agent 是否继续调查或回答由模型决定；Runtime 只在取消、单次超时、协议失败或 Tool Turn / 现网 call 上限时确定性改变流程。未来 durable workflow 的完成协议尚未冻结。
 

@@ -1,6 +1,6 @@
-# 阶段一、阶段二协议
+# 阶段一、阶段二协议（历史演进快照）
 
-> 本文记录纯对话和普通 Function Calling 的既有最小协议。Reasoning、完整 Tool transcript、选择性跨轮回放和用户时序投影按 `27-reasoning-context-transcript.md` 扩展；它不是完整 Agent Run、Workbench 或事件存储协议。
+> **文档状态**：本文记录早期阶段一/阶段二协议演进；**现网完整 API 与 Run/SSE 契约以 [11-api-protocol.md](../11-api-protocol.md) 与 [26-connection-durable-agent-loop.md](../26-connection-durable-agent-loop.md) 为准**（2026-12-15 同步）。
 
 ## 1. 协议原则
 
@@ -13,7 +13,7 @@ UI       = 协议数据的展示投影
 
 Web/API 只依赖 `packages/agent-protocol` 的 schema，不直接共享 OpenAI SDK 类型。供应商字段在 API 适配层转换为本协议对象。
 
-协议版本当前为 `0.5.0`。新增字段优先保持可选；改变字段语义或删除字段时升级协议版本。
+协议版本当前为 `0.19.0`（`packages/agent-protocol/src/index.ts`）。新增字段优先保持可选；改变字段语义或删除字段时升级协议版本。
 
 ## 2. 阶段一：纯对话协议
 
@@ -37,14 +37,15 @@ type ChatMessage =
 type SessionChatRequest = { content: string };
 ```
 
-当前接口：
+当前接口（`/chat/stream` 已移除，统一走 Run 模型）：
 
 ```text
 POST   /api/agent/sessions
 GET    /api/agent/sessions
 GET    /api/agent/sessions/:sessionId
 DELETE /api/agent/sessions/:sessionId
-POST   /api/agent/sessions/:sessionId/chat/stream
+POST   /api/agent/sessions/:sessionId/runs
+GET    /api/agent/runs/:runId/events
 POST   /api/agent/sessions/:sessionId/title/generate
 ```
 
@@ -176,9 +177,9 @@ messages + tools
 
 这仍然可以在一次 HTTP 请求或一次 Chat SSE 内完成，不代表已经具备可恢复的 Agent Run。
 
-当前实现的 `web_search` 固定只接收 `query`，后端一次只启用 Bocha 或 Serper。每次搜索最多返回 10 条标准化结果，每个 assistant run 最多执行 40 次模型声明的 Function Tool Call；成功、失败、超时和参数校验失败都占用一次调用。工具事件用最终 assistant `messageId` 关联；最终 Message metadata 保存 Activity/Sources 轻量快照，但不等同于 canonical model transcript 或 Event Store。
+当前实现的 `web_search` 固定只接收 `query`，后端一次只启用 Bocha 或 Serper。每次搜索最多返回 10 条标准化结果；Runtime 采用 Tool Turn 分池（默认 40 investigation + 3 delivery turn，`update_plan`/`tool_search` 不计 turn）。工具事件用最终 assistant `messageId` 关联；运行详情已分层至 `AgentRunDetail` 与 COS（[42-agent-data-persistence-and-cutover.md](../42-agent-data-persistence-and-cutover.md)）。
 
-阶段二已经实现以下模型可见工具契约：
+阶段二及后续已实现以下模型可见工具契约：
 
 ```ts
 type WebFetchInput = {
@@ -187,15 +188,8 @@ type WebFetchInput = {
 };
 ```
 
-`urls` 接受 1-5 个地址，结果按 URL 使用部分成功语义。`web_fetch` 通过 Crawlee `HttpCrawler` 批量获取原始响应，再由 JSDOM + Mozilla Readability + Turndown 生成规范化正文，并返回字符 n-gram 筛选的抽取式原文 passage。模型可以 Fetch 任意通过安全 Guard 的公开 URL，由 Projection 派生 provenance 和 canonical source。当前不增加 observation 或字符注入预算，Runtime 会把 Tool 的 canonical output/error 序列化后始终注入下一模型轮次。完整设计见 `23-web-fetch-tool.md` 和 `25-model-led-tool-boundary.md`。
+`urls` 接受 1-5 个地址，结果按 URL 使用部分成功语义。`web_fetch` 已改为通过 **Node 原生 `fetch` (undici)** 批量获取原始响应（支持 HTML/JSON/PDF，10s 超时），再由 JSDOM + Mozilla Readability + Turndown 或 PdfContentExtractor 生成规范化正文，并返回字符 n-gram 筛选的抽取式原文 passage。模型可以 Fetch 任意通过安全 Guard 的公开 URL，由 Projection 派生 provenance 和 canonical source；进入模型上下文的 Tool Result 受 Context Engineering 裁剪、128k 步进折叠与 160k 增量压缩约束。完整设计见 `23-web-fetch-tool.md` 和 `25-model-led-tool-boundary.md`。
 
-## 4. 明确不属于本阶段
+## 4. 演进现状（原不属本阶段项大多已落地）
 
-- `runId`、事件序号、断线 replay 和 Event Store
-- steer/cancel 的竞态和持久化语义
-- Report 的生产事件投影
-- 工具权限、重试、fallback 和并行调度；当前仅有单次搜索超时
-- Run 的 durable storage；Session/Message 已在阶段一实现
-- Memory、Delegation、Worker
-
-这些能力在阶段二之后以 Agent Run 协议单独演进，避免把普通对话协议提前膨胀成不可验证的“大一统协议”。
+- `runId`、事件序号、断线 replay、`AgentRunDetail` 分层存储、steer/follow-up/cancel、Report/Artifact、工具审批与只读并发调度、User Memory 均**已在后续阶段落地**（见 [implementation-status.md](../implementation-status.md)）；仅 **Delegation / Worker** 仍未实现。

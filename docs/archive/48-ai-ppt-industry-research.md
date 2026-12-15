@@ -1,4 +1,6 @@
-# AI PPT 业界实现调研与落地方案：从 Kimi Slides 到 dom-to-pptx
+# AI PPT 业界实现调研与落地方案：从 Kimi Slides 到 dom-to-pptx（历史调研归档）
+
+> **历史调研归档（2026-12-15）**：本文记录了 2026-11-11 的业界调研与初版 `deck-plan.json` 单一真相源方案。**现网已演进为 `deckPlan` + `htmlFileId` 正式双路径及完整 PPT v2 管线（12 主题、SVG 图表与光栅化、图片内联、VLM Visual Critic）**，现网权威实现文档请见 [53-ai-ppt-v2-architecture.md](../53-ai-ppt-v2-architecture.md)。
 
 > 调研日期：2026-11-10；方案定稿：2026-11-11；**v2 修订：2026-11-11**（结论降级、单一真相源、验收指标重构；修订说明见 §0.1）
 >

@@ -1,11 +1,11 @@
 # Native Mobile Phase A — 静态 UI 全量实施（Android + iOS + HarmonyOS）
 
 > 文档类型：**Phase A 实施任务书（Gate A）**  
-> 文档状态：**v1.0 — 可开工**  
-> 最后更新：2026-10-27  
-> 上级架构：[43-native-mobile-clients-architecture.md](./43-native-mobile-clients-architecture.md)（Phase A/B 总纲）  
+> 文档状态：**已完成（Phase A 已收口并常驻 CI `native-mobile-gate-a-*`，2026-12-15 同步）**  
+> 最后更新：2026-12-15（同步双 Tab 收敛、18 个 Preview fixture 与固定域名）  
+> 上级架构：[43-native-mobile-clients-architecture.md](../43-native-mobile-clients-architecture.md)（Phase A/B 总纲）  
 > 产品 parity：[36-mobile-agent-frontend.md](./36-mobile-agent-frontend.md) **§4**（能力 ID）；**§5 Pad IA 延至 v1.1**  
-> 架构与 Web 对齐：[43-native-mobile-clients-architecture.md](./43-native-mobile-clients-architecture.md) **§3.4.4**
+> 架构与 Web 对齐：[43-native-mobile-clients-architecture.md](../43-native-mobile-clients-architecture.md) **§3.4.4**
 
 ---
 
@@ -84,19 +84,16 @@
 | **S-CHAT** | 会话主屏 | Landing、长 thread、吸底滚动 |
 | **S-DRAWER** | 会话 Drawer | 列表、搜索 UI、草稿行、置顶、长按菜单、刷新控件（**下拉可只刷新本地 fixture**） |
 | **S-WB-SHEET** | Workbench BottomSheet / 等价容器 | 三档 detent；默认最高档；Tab 切换 **不改变 detent** |
-| **S-WB-ACT** | Activity Tab | 时间线、Bash **只读**终端、定位高亮态 |
-| **S-WB-SRC** | Sources Tab | 来源卡片、Passage 半屏 Modal、「仅检索无文件」变体 |
-| **S-WB-RPT** | Report Tab | 大 Markdown、引用跳转 UI |
-| **S-WB-ART** | Artifact Tab | 版本链、diff 预览、restore 确认 **静态** |
-| **S-WB-CTX** | Context Tab | Model Round JSON 只读展示 |
-| **S-COMP** | Composer 栈 | 模型菜单、推理、附件、Skill、Plan 浮卡、Follow-up、Steer 文案态 |
+| **S-WB-ACT** | Activity Tab（实时跟随） | 单步执行详情、Bash **只读**终端、定位高亮态 |
+| **S-WB-ART** | Artifact Tab（文件） | 版本链、diff/预览、restore 确认（原 `Sources/Report/Context` Tab 已随 `200f446` 收敛移除） |
+| **S-COMP** | Composer 栈 | 模型菜单、推理、附件（保留草稿/长粘贴转 TXT）、全屏编辑器、Skill、Plan 浮卡、Follow-up、Steer |
 | **S-HITL-CL** | 澄清面板 | 选项 + 自由文本 **静态** |
 | **S-HITL-AP** | 工具审批 | 列表 + 展开 detail + 批准/拒绝 **静态** |
-| **S-SET** | Settings 根 | 主题、字号、API URL **编辑器 UI**（不要求真连） |
+| **S-SET** | Settings 根 | 主题、字号、固定线上 API URL 只读展示（`https://pipishrimp.cn`）与登录态 |
 | **S-SET-MCP** | MCP 列表/表单 | CRUD UI + Test 按钮 **本地 Alert 模拟** |
 | **S-SET-MEM** | Memory Hub | 开关、列表增删改 **本地** |
 | **S-READER** | Reader | Report / Artifact 全屏阅读、返回栈 |
-| **S-PREV** | Preview / Dev Menu | **§8.1 十场景** 一键切换 |
+| **S-PREV** | Preview / Dev Menu | `packages/mobile-contract/fixtures/preview/`（当前已扩展至 **18 个场景**）一键切换 |
 | **S-CONN** | 连接态 | offline / reconnecting / error **假状态**（Connection Pill + Banner） |
 
 ### 4.2 组件分层（须在 PR 中可识别）
@@ -157,7 +154,7 @@ ViewModel / @Observable  ──►  core-ui + feature UI
 
 ## 6. 里程碑 A0～A9（实施顺序）
 
-与 [43 §9.2](./43-native-mobile-clients-architecture.md) 对齐；**建议 contract → Android/iOS 双端 → 鸿蒙跟进** 同一 fixture 名。
+与 [43 §9.2](../43-native-mobile-clients-architecture.md) 对齐；**建议 contract → Android/iOS 双端 → 鸿蒙跟进** 同一 fixture 名。
 
 | 编号 | 交付物 | 三端 |
 | --- | --- | --- |
@@ -188,7 +185,7 @@ ViewModel / @Observable  ──►  core-ui + feature UI
 
 ### 8.1 Preview fixture（十场景，名称固定）
 
-见 [43 §16.3](./43-native-mobile-clients-architecture.md)；Dev Menu **同名加载**。
+见 [43 §16.3](../43-native-mobile-clients-architecture.md)；Dev Menu **同名加载**。
 
 ### 8.2 v1 必达（Android + iOS）
 
@@ -205,7 +202,7 @@ ViewModel / @Observable  ──►  core-ui + feature UI
 
 ### 8.4 人工回归参考
 
-交互规格见 [native-mobile-gate-a-ui-regression.md](./native-mobile-gate-a-ui-regression.md)（浮层独立、detent、Plan pill、Settings 持久化等）；路由为各端 Preview 入口。
+交互回归与静态校验见 `packages/mobile-contract/scripts/verify-gate-a-ui-regression-static.mjs` 与 `.github/workflows/ci.yml`（浮层独立、detent、Plan pill、Settings 持久化等）；路由为各端 Preview 入口。
 
 ---
 
@@ -240,10 +237,10 @@ apps/harmony/                # ArkTS, entry + core-ui 骨架
 
 | 文档 | 用途 |
 | --- | --- |
-| [43-native-mobile-clients-architecture.md](./43-native-mobile-clients-architecture.md) | 总架构、Port、Gate |
+| [43-native-mobile-clients-architecture.md](../43-native-mobile-clients-architecture.md) | 总架构、Port、Gate |
 | [36-mobile-agent-frontend.md](./36-mobile-agent-frontend.md) | Parity ID、IA |
-| [18-project-structure.md](./18-project-structure.md) | Monorepo 目录 |
-| [native-mobile-gate-a-ui-regression.md](./native-mobile-gate-a-ui-regression.md) | 交互回归条目 |
+| [18-project-structure.md](../18-project-structure.md) | Monorepo 目录 |
+| `packages/mobile-contract/scripts/` | Gate A 静态回归与契约校验脚本 |
 
 ---
 

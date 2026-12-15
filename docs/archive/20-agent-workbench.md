@@ -1,6 +1,6 @@
-# Research Workbench
+# Research Workbench（历史归档，已被 docs/37 替代）
 
-> 文档状态：未来 Workbench 重构参考，不代表当前 C2-B 生产界面。当前报告复用 Artifact Tab；Report Tab 尚未接入生产数据。
+> **历史归档横幅（2026-12-15）**：本文描述的早期四 Tab（`Activity / Sources / Report / Debug`）Workbench 方案已被 C5 重构及后续双 Tab 收敛（`tool_results` 实时跟随 / `deliverables` 文件）彻底替代。现网 Workbench 权威契约请见 [37-c5-workbench-ui-and-preview.md](./37-c5-workbench-ui-and-preview.md)。
 
 ## 1. 定位
 

@@ -24,16 +24,11 @@ Input
 
 ## 2. 非目标
 
-Deep Research V1 不实现：
+Deep Research V1（历史范围；其中上传文件调研、代码执行、Sandbox 浏览器、User Memory、多用户认证等能力已在通用 Agent 主线中落地，见 [implementation-status.md](../implementation-status.md)）仍不包含：
 
-- browser automation 和任意页面交互
-- JavaScript Browser Rendering、登录态网页和需要用户凭据的内容获取
 - 外部 Deep Research API 代写结论
-- 用户上传文件调研
-- 代码执行
-- user Memory
 - Delegation / Worker
-- 多用户认证
+- 正式逐句 Evidence / Citation Validator 多阶段复核流水线
 
 ## 3. 输入与澄清
 

@@ -1,6 +1,6 @@
-# Incremental Implementation Plan
+# Incremental Implementation Plan（历史归档）
 
-> 文档状态：权威实施目标与顺序。实际完成状态以 `docs/implementation-status.md` 为准；阶段完成必须有代码、测试和验收记录。
+> **历史归档横幅（2026-12-15）**：本文记录了 2026-08 阶段早期 P0–P8 纵向切片实施计划（含早期 Crawlee / Playwright E2E / 40 次硬顶等表述），现已全面完成并被后续 K3/K4/K5、C1–C7、Auth、AI PPT v2 与 Native Mobile 演进超越。当前权威状态请见 [implementation-status.md](../implementation-status.md) 与各专题文档。
 
 > P0-P7 中未落地的接口和能力只保留历史规划价值，不会自动成为当前承诺。当前实施目标从 P8、`25-model-led-tool-boundary.md` 和 `26-connection-durable-agent-loop.md` 读取；Evidence、Citation Validator、权限策略和 Artifact Finalizer 等未确定能力需重新立项后才进入计划。
 
@@ -431,7 +431,7 @@ user task or direct URL
 
 目标：让 P1-P7 达到真实用户可用门槛。
 
-P8 的 [Connection-Durable Agent Loop](./26-connection-durable-agent-loop.md) 已完成时序加固：Run 与 Chat HTTP/SSE 连接解耦，使用 PostgreSQL Run/Step/assistant draft checkpoint、进程内 Event Hub、标准 SSE cursor 和独立 Cancel 实现客户端断线恢复；Ordered Model Rounds、Canonical Live Projection、版本化 Checkpoint、Checkpoint 水位后的 Event Tail、Latest Live Snapshot fallback、严格客户端 cursor 和最小状态 CAS 均已落地。当前不引入数据库 Event Log、Redis，也不实现服务端重启后的自动续跑；重启遗留 Run 收敛为 `RUN_INTERRUPTED`。
+P8 的 [Connection-Durable Agent Loop](../26-connection-durable-agent-loop.md) 已完成时序加固：Run 与 Chat HTTP/SSE 连接解耦，使用 PostgreSQL Run/Step/assistant draft checkpoint、进程内 Event Hub、标准 SSE cursor 和独立 Cancel 实现客户端断线恢复；Ordered Model Rounds、Canonical Live Projection、版本化 Checkpoint、Checkpoint 水位后的 Event Tail、Latest Live Snapshot fallback、严格客户端 cursor 和最小状态 CAS 均已落地。当前不引入数据库 Event Log、Redis，也不实现服务端重启后的自动续跑；重启遗留 Run 收敛为 `RUN_INTERRUPTED`。
 
 P8 首个架构收敛项 [Model-led Tool Boundary](./25-model-led-tool-boundary.md) 已于 2026-08-11 完成：
 
@@ -518,7 +518,7 @@ Memory、Delegation、认证、远程存储和服务端重启自动续跑不是 
 
 不属于本阶段：token 预算、材料排名、压缩、摘要、淘汰和最终回答空间预留。这些仍由后续 Context Engineering 统一实现。
 
-详细方案与验收标准见 [27-reasoning-context-transcript.md](./27-reasoning-context-transcript.md)。
+详细方案与验收标准见 [27-reasoning-context-transcript.md](../27-reasoning-context-transcript.md)。
 
 ### 后续候选：Agent Loop Semantics（当前只留档）
 
@@ -537,7 +537,7 @@ Memory、Delegation、认证、远程存储和服务端重启自动续跑不是 
 
 ## 13. C7: User Memory
 
-**专项规范**：[41-c7-user-memory.md](./41-c7-user-memory.md)
+**专项规范**：[41-c7-user-memory.md](../41-c7-user-memory.md)
 
 | 阶段 | 摘要 |
 |------|------|

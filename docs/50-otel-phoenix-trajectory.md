@@ -18,9 +18,9 @@
 agent.run  [AGENT]  (RunExecutor.execute)
  ├── context.compaction  [CHAIN]  (ContextEngineeringService.compact，仅触发压缩时)
  │     └── compaction.llm  [LLM]  (ContextEngineeringService.runCompactionModelCall)
- ├── llm.round  [LLM]  (AgentRuntimeService.run 内每轮模型调用)
- │     ├── tool.execute  [TOOL]  (AgentRuntimeService.runReadyToolCall，支持并发)
- │     └── tool.execute  [TOOL]
+ ├── llm.round  [LLM]  (AgentRuntimeService.run 内每轮模型调用，与 tool.execute 并列直挂 agent.run)
+ ├── tool.execute  [TOOL]  (AgentRuntimeService.runReadyToolCall，支持并发)
+ ├── tool.execute  [TOOL]
  └── llm.round  [LLM]
 ```
 

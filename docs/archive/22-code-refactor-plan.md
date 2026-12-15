@@ -1,4 +1,6 @@
-# Node 项目代码重构方案
+# Node 项目代码重构方案（历史归档）
+
+> **历史归档横幅（2026-12-15）**：本文为 2026-08-06 阶段性重构快照（含早期分层图、40 次 Tool Call 与已移除的 Playwright `test:e2e` 验证数），仅作历史演进参考。当前真实工程结构与模块边界请见 [18-project-structure.md](../18-project-structure.md)。
 
 ## 目标
 

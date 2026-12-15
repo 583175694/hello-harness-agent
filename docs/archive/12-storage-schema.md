@@ -1,6 +1,6 @@
 # PostgreSQL / Prisma Storage Schema
 
-> 文档状态：后续完整 durable Run/State 探索草案。当前生产数据库事实以 Prisma Schema 和 `implementation-status.md` 为准；当前恢复切片只计划实现 `agent_runs`、`agent_run_steps` 和 assistant draft snapshot，不实现本文的 `runtime_events`、`stream_event_log`、Checkpoint、Evidence 或 Artifact 全量模型。具体以 [26-connection-durable-agent-loop.md](./26-connection-durable-agent-loop.md) 为准。
+> 文档状态：后续完整 durable Run/State 探索草案（**与当前生产库差异极大，共差 20+ 张表，仅作远期参考**）。当前生产数据库事实唯一以 `apps/api/prisma/schema.prisma` 与 [42-agent-data-persistence-and-cutover.md](../42-agent-data-persistence-and-cutover.md)（`AgentRunDetail`、`AgentRunToolOutput`、COS、`UserLoginSession`、`ArtifactShare`、`TokenUsageRecord` 等）为准。
 
 ## 1. 存储选择
 
@@ -419,7 +419,7 @@ idempotency_keys (
 
 ## 20. Post-R1 Memory
 
-字段与生命周期规则以 **[41-c7-user-memory.md](./41-c7-user-memory.md)** 为准；本节仅保留表结构草案。Memory 只有 user scope：
+字段与生命周期规则以 **[41-c7-user-memory.md](../41-c7-user-memory.md)** 为准；本节仅保留表结构草案。Memory 只有 user scope：
 
 ```sql
 memory_records (

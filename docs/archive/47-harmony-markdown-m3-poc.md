@@ -39,8 +39,8 @@
 
 ## 4. 冻结规则（立即生效）
 
-- `ChatMarkdown.ets` 内 **仅允许** bugfix（crash、空白），**禁止** 新 block 类型、GFM 表格自绘  
-- 新能力必须在 POC 通过后 **整文件替换** 为 NAPI/库方案  
+- `ChatMarkdown.ets` 内 **禁止** 新 block 类型或 GFM 表格自绘；允许 crash/空白 bugfix 及不涉及 parser 语法扩展的代码块 UI 体验对齐（如 `2ca9f30` 新增的 `ChatMarkdownCodeBlock` 语言头栏与一键复制按钮）。
+- 完整 GFM 能力仍在 POC（待排期）通过后 **整文件替换** 为 NAPI/库方案。  
 - Preview Dev Menu 已含 `chat-markdown-gallery.json`，用于 POC 前后对照  
 
 ## 5. 建议排期

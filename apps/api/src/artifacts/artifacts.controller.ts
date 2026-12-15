@@ -10,7 +10,10 @@ import {
   Res,
 } from '@nestjs/common';
 import type { Response } from 'express';
-import { restoreArtifactRequestSchema } from '@harness/agent-protocol';
+import {
+  createArtifactShareRequestSchema,
+  restoreArtifactRequestSchema,
+} from '@harness/agent-protocol';
 import { CurrentUser } from '../auth/current-user.decorator';
 import type { RequestUser } from '../auth/auth.types';
 import { applyArtifactHtmlPreviewHeaders } from '../files/artifact-html-preview.constants';
@@ -123,5 +126,31 @@ export class ArtifactsController {
   @Delete(':artifactId')
   delete(@CurrentUser() user: RequestUser, @Param('artifactId') artifactId: string) {
     return this.artifacts.delete(user.id, artifactId);
+  }
+
+  @Get(':artifactId/share')
+  getShare(@CurrentUser() user: RequestUser, @Param('artifactId') artifactId: string) {
+    return this.artifacts.getShare(user.id, artifactId);
+  }
+
+  @Post(':artifactId/share')
+  createShare(
+    @CurrentUser() user: RequestUser,
+    @Param('artifactId') artifactId: string,
+    @Body() body: unknown,
+  ) {
+    const parsed = createArtifactShareRequestSchema.safeParse(body ?? {});
+    if (!parsed.success) {
+      throw new BadRequestException({
+        code: 'INVALID_ARTIFACT_SHARE_REQUEST',
+        detail: '分享设置不合法。',
+      });
+    }
+    return this.artifacts.upsertShare(user.id, artifactId, parsed.data);
+  }
+
+  @Delete(':artifactId/share')
+  revokeShare(@CurrentUser() user: RequestUser, @Param('artifactId') artifactId: string) {
+    return this.artifacts.revokeShare(user.id, artifactId);
   }
 }

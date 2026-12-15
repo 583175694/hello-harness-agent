@@ -46,6 +46,7 @@ model User {
   memoryRecords    MemoryRecord[]
   memorySettings   UserMemorySettings?
   messageFeedbacks MessageFeedback[]
+  artifactShares   ArtifactShare[]
 
   @@map("users")
 }
@@ -387,6 +388,7 @@ model Artifact {
   source     Artifact?      @relation("ArtifactSource", fields: [sourceArtifactId], references: [id], onDelete: Restrict)
   restorations Artifact[]   @relation("ArtifactSource")
   report     Report?
+  shares     ArtifactShare[]
 
   @@unique([runId, toolCallId])
   @@unique([seriesId, versionNumber])
@@ -394,6 +396,23 @@ model Artifact {
   @@index([runId])
   @@index([seriesId, createdAt])
   @@map("artifacts")
+}
+
+model ArtifactShare {
+  id         String    @id
+  artifactId String    @map("artifact_id")
+  userId     String    @map("user_id")
+  token      String    @unique
+  revokedAt  DateTime? @map("revoked_at")
+  expiresAt  DateTime? @map("expires_at")
+  createdAt  DateTime  @default(now()) @map("created_at")
+  updatedAt  DateTime  @updatedAt @map("updated_at")
+  artifact   Artifact  @relation(fields: [artifactId], references: [id], onDelete: Cascade)
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([artifactId])
+  @@index([userId])
+  @@map("artifact_shares")
 }
 
 enum ReportStatus {

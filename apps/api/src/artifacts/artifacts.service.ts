@@ -1,11 +1,24 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { ArtifactRef, ArtifactSeriesRef, CreateFileInput, CreateFileResult, CreateReportInput, CreateReportResult, ReportRef, RestoreArtifactResult } from '@harness/agent-protocol';
+import type {
+  ArtifactRef,
+  ArtifactSeriesRef,
+  ArtifactShareExpiryPreset,
+  ArtifactShareState,
+  CreateArtifactShareRequest,
+  CreateFileInput,
+  CreateFileResult,
+  CreateReportInput,
+  CreateReportResult,
+  PublicArtifactShareMeta,
+  ReportRef,
+  RestoreArtifactResult,
+} from '@harness/agent-protocol';
 import { AGENT_ERROR_CODES } from '@harness/agent-protocol';
 import { buildZipBuffer } from './zip-builder';
 import { PrismaService } from '../database/prisma.service';
@@ -532,6 +545,118 @@ export class ArtifactsService {
     return { content: object.content, fileName: artifact.file.fileName, mediaType: artifact.file.mediaType };
   }
 
+  async getShare(userId: string, artifactId: string): Promise<ArtifactShareState> {
+    const artifact = await this.findOwned(userId, artifactId);
+    if (artifact.status === 'deleted') throw this.deleted();
+    if (artifact.file.fileKind !== 'html') {
+      throw new BadRequestException({
+        code: 'ARTIFACT_SHARE_UNSUPPORTED',
+        detail: '仅支持分享 HTML 产物。',
+      });
+    }
+    const now = new Date();
+    const active = await this.prisma.artifactShare.findFirst({
+      where: {
+        artifactId,
+        revokedAt: null,
+        OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+    return this.toShareState(artifactId, active);
+  }
+
+  async upsertShare(
+    userId: string,
+    artifactId: string,
+    input: CreateArtifactShareRequest,
+  ): Promise<ArtifactShareState> {
+    const artifact = await this.findOwned(userId, artifactId);
+    if (artifact.status === 'deleted') throw this.deleted();
+    if (artifact.status !== 'ready' || artifact.file.status !== 'ready' || !artifact.file.originalKey) {
+      throw new BadRequestException({ code: AGENT_ERROR_CODES.fileNotReady, detail: '产物尚未准备好。' });
+    }
+    if (artifact.file.fileKind !== 'html') {
+      throw new BadRequestException({
+        code: 'ARTIFACT_SHARE_UNSUPPORTED',
+        detail: '仅支持分享 HTML 产物。',
+      });
+    }
+
+    const now = new Date();
+    const expiresAt = this.resolveShareExpiry(input.expiresIn, now);
+
+    if (!input.rotate) {
+      const existing = await this.prisma.artifactShare.findFirst({
+        where: {
+          artifactId,
+          revokedAt: null,
+          OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+        },
+        orderBy: { createdAt: 'desc' },
+      });
+      if (existing) {
+        const updated = await this.prisma.artifactShare.update({
+          where: { id: existing.id },
+          data: { expiresAt },
+        });
+        return this.toShareState(artifactId, updated);
+      }
+    }
+
+    const created = await this.prisma.$transaction(async (tx) => {
+      await tx.artifactShare.updateMany({
+        where: { artifactId, revokedAt: null },
+        data: { revokedAt: now },
+      });
+      return tx.artifactShare.create({
+        data: {
+          id: crypto.randomUUID(),
+          artifactId,
+          userId,
+          token: randomBytes(24).toString('base64url'),
+          expiresAt,
+        },
+      });
+    });
+    return this.toShareState(artifactId, created);
+  }
+
+  async revokeShare(userId: string, artifactId: string): Promise<ArtifactShareState> {
+    const artifact = await this.findOwned(userId, artifactId);
+    if (artifact.status === 'deleted') throw this.deleted();
+    await this.prisma.artifactShare.updateMany({
+      where: { artifactId, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
+    return this.toShareState(artifactId, null);
+  }
+
+  async getPublicShareMeta(token: string): Promise<PublicArtifactShareMeta> {
+    const share = await this.findActivePublicShare(token);
+    return {
+      token: share.token,
+      fileName: share.artifact.file.fileName,
+      contentUrl: `/api/public/shares/${encodeURIComponent(share.token)}/content`,
+      expiresAt: share.expiresAt ? share.expiresAt.toISOString() : null,
+      createdAt: share.createdAt.toISOString(),
+    };
+  }
+
+  async getPublicShareHtmlContent(token: string) {
+    const share = await this.findActivePublicShare(token);
+    const object = await this.storage.readObject({
+      sessionId: share.artifact.sessionId,
+      fileId: share.artifact.fileId,
+      variant: 'original',
+    });
+    return {
+      content: object.content,
+      fileName: share.artifact.file.fileName,
+      contentType: 'text/html; charset=utf-8',
+    };
+  }
+
   async downloadSessionBundle(userId: string, sessionId: string) {
     const session = await this.prisma.session.findFirst({
       where: { id: sessionId, userId },
@@ -846,6 +971,67 @@ export class ArtifactsService {
 
   private versionConflict(): ConflictException {
     return new ConflictException({ code: AGENT_ERROR_CODES.artifactVersionConflict, detail: '产物已产生新版本，请基于最新版本重试。' });
+  }
+
+  private resolveShareExpiry(preset: ArtifactShareExpiryPreset, now: Date): Date | null {
+    if (preset === '7d') return new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
+    if (preset === '30d') return new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
+    return null;
+  }
+
+  private toShareState(
+    artifactId: string,
+    share: { token: string; expiresAt: Date | null; createdAt: Date } | null,
+  ): ArtifactShareState {
+    if (!share) {
+      return {
+        enabled: false,
+        artifactId,
+        token: null,
+        sharePath: null,
+        expiresAt: null,
+        createdAt: null,
+      };
+    }
+    return {
+      enabled: true,
+      artifactId,
+      token: share.token,
+      sharePath: `/s/${share.token}`,
+      expiresAt: share.expiresAt ? share.expiresAt.toISOString() : null,
+      createdAt: share.createdAt.toISOString(),
+    };
+  }
+
+  private async findActivePublicShare(token: string) {
+    const now = new Date();
+    const share = await this.prisma.artifactShare.findFirst({
+      where: {
+        token,
+        revokedAt: null,
+        OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+      },
+      include: {
+        artifact: {
+          include: {
+            file: true,
+          },
+        },
+      },
+    });
+    if (
+      !share ||
+      share.artifact.status !== 'ready' ||
+      share.artifact.file.status !== 'ready' ||
+      share.artifact.file.fileKind !== 'html' ||
+      !share.artifact.file.originalKey
+    ) {
+      throw new NotFoundException({
+        code: 'ARTIFACT_SHARE_NOT_FOUND',
+        detail: '该分享链接不存在或已失效。',
+      });
+    }
+    return share;
   }
 }
 

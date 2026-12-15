@@ -1,12 +1,17 @@
 import {
   artifactRefSchema,
   artifactSeriesRefSchema,
+  artifactShareStateSchema,
   fileRefSchema,
+  publicArtifactShareMetaSchema,
   reportRefSchema,
   restoreArtifactResultSchema,
   type ArtifactRef,
   type ArtifactSeriesRef,
+  type ArtifactShareState,
+  type CreateArtifactShareRequest,
   type FileRef,
+  type PublicArtifactShareMeta,
   type ReportRef,
   type RestoreArtifactResult,
 } from '@harness/agent-protocol';
@@ -207,6 +212,51 @@ export function createArtifactsApi(ctx: ClientContext) {
     };
   }
 
+  async function getArtifactShare(
+    artifactId: string,
+    signal?: AbortSignal,
+  ): Promise<ArtifactShareState> {
+    const response = await ctx.apiFetch(
+      `${ctx.baseUrl}/api/agent/artifacts/${encodeURIComponent(artifactId)}/share`,
+      { signal },
+    );
+    return artifactShareStateSchema.parse(await ctx.parseResponse(response));
+  }
+
+  async function createArtifactShare(
+    artifactId: string,
+    input: CreateArtifactShareRequest,
+  ): Promise<ArtifactShareState> {
+    const response = await ctx.apiFetch(
+      `${ctx.baseUrl}/api/agent/artifacts/${encodeURIComponent(artifactId)}/share`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(input),
+      },
+    );
+    return artifactShareStateSchema.parse(await ctx.parseResponse(response));
+  }
+
+  async function revokeArtifactShare(artifactId: string): Promise<ArtifactShareState> {
+    const response = await ctx.apiFetch(
+      `${ctx.baseUrl}/api/agent/artifacts/${encodeURIComponent(artifactId)}/share`,
+      { method: 'DELETE' },
+    );
+    return artifactShareStateSchema.parse(await ctx.parseResponse(response));
+  }
+
+  async function getPublicArtifactShare(
+    token: string,
+    signal?: AbortSignal,
+  ): Promise<PublicArtifactShareMeta> {
+    const response = await ctx.apiFetch(
+      `${ctx.baseUrl}/api/public/shares/${encodeURIComponent(token)}`,
+      { signal },
+    );
+    return publicArtifactShareMetaSchema.parse(await ctx.parseResponse(response));
+  }
+
   return {
     getArtifactSeries,
     restoreArtifact,
@@ -222,6 +272,10 @@ export function createArtifactsApi(ctx: ClientContext) {
     exportArtifactPptx,
     loadArtifactPreviewImageObjectUrl,
     deleteArtifact,
+    getArtifactShare,
+    createArtifactShare,
+    revokeArtifactShare,
+    getPublicArtifactShare,
   };
 }
 

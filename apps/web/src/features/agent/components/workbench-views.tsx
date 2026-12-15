@@ -14,6 +14,7 @@ import {
   PanelRight,
   Pencil,
   Presentation,
+  Share2,
   Table2,
 } from 'lucide-react';
 import {
@@ -58,6 +59,7 @@ import type {
 import type { ArtifactRef } from '@harness/agent-protocol';
 import { getRunToolOutputUrl } from '../../../api/client';
 import { BashTerminalPanel } from '../elements/bash-terminal-panel';
+import { ArtifactShareDialog } from './artifact-share-dialog';
 import {
   downloadArtifact,
   exportArtifactPptx,
@@ -1594,6 +1596,7 @@ const ArtifactTextPreview = memo(function ArtifactTextPreview({
 function ArtifactHtmlDetailActions({ artifact }: { artifact: ArtifactRef }) {
   const previewUrl = getArtifactPreviewUrl(artifact.artifactId);
   const [isExporting, setIsExporting] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
 
   async function handleExportPptx() {
     if (isExporting) return;
@@ -1644,6 +1647,23 @@ function ArtifactHtmlDetailActions({ artifact }: { artifact: ArtifactRef }) {
         <Download size={16} aria-hidden />
         下载 HTML
       </button>
+      <button
+        type="button"
+        className="secondary-button"
+        onClick={() => {
+          setShareOpen(true);
+        }}
+      >
+        <Share2 size={16} aria-hidden />
+        分享
+      </button>
+      <ArtifactShareDialog
+        artifact={artifact}
+        open={shareOpen}
+        onClose={() => {
+          setShareOpen(false);
+        }}
+      />
     </div>
   );
 }

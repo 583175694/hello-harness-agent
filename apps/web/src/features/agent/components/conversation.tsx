@@ -35,6 +35,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type FormEvent,
 } from 'react';
 import { createPortal } from 'react-dom';
@@ -84,6 +85,7 @@ import { resolveUserMessageDisplay } from '../user-message-skills';
 import { UserBubbleText } from './user-bubble-text';
 import { listSkills } from '../../../api/client';
 import { UserSkillMentions } from './user-skill-chips';
+import { LandingHero } from './landing-hero';
 import { Context } from '../../../components/ai-elements/context';
 import {
   DropdownMenu,
@@ -1621,6 +1623,7 @@ function ConversationBody({
     scrollConversationToBottomRef.current = scrollConversationToBottom;
   }, [renderedConversation.length, scrollConversationToBottom, userMessageCount]);
   function handleComposerSubmit(event: FormEvent<HTMLFormElement>, promptOverride?: string): void {
+    setInjectedDraft(null);
     if (renderedConversation.length === 0) {
       pendingLandingComposerAnimRef.current = true;
       if (composerMeasureRef.current) {
@@ -1797,6 +1800,7 @@ function ConversationBody({
   useLayoutEffect(() => {
     cancelScheduledAutoScroll();
     pendingLandingComposerAnimRef.current = false;
+    setInjectedDraft(null);
     prevConversationLengthRef.current = latestRenderedLengthRef.current;
     prevUserMessageCountRef.current = latestUserMessageCountRef.current;
     setHeroExiting(false);
@@ -2157,7 +2161,7 @@ function ConversationBody({
         }
       }
 
-      window.setTimeout(() => setHeroExiting(false), 480);
+      window.setTimeout(() => setHeroExiting(false), 380);
       return;
     }
 
@@ -2548,93 +2552,74 @@ function ConversationBody({
             ref={composerAnchorRef}
             className={
               isLandingSession
-                ? 'conversation-landing-stack flex min-h-0 flex-1 flex-col items-center justify-start gap-8 overflow-y-auto px-5'
+                ? 'conversation-landing-stack flex min-h-0 flex-1 flex-col items-center justify-start gap-0 overflow-y-auto px-5'
                 : 'composer-anchor relative mt-auto flex w-full shrink-0 justify-center px-5'
             }
           >
             {isLandingSession ? (
-              <div
-                ref={heroRef}
-                className="conversation-empty-hero flex max-w-full flex-row items-center justify-center gap-3.5 text-left"
-              >
-                <BrandIcon
-                  size={40}
-                  className="empty-brand-icon empty-brand-icon--inline shrink-0"
-                />
-                <p className="m-0 text-[18px] font-medium leading-snug text-text-primary">
-                  {AGENT_UI_COPY.newSessionWelcome}
-                </p>
+              <LandingHero
+                heroRef={heroRef}
+                active={submitting || Boolean(state.activeInterrupt)}
+              />
+            ) : null}
+            <div ref={composerMeasureRef} className="composer-measure mx-auto w-full">
+              {composerArea}
+            </div>
+            {isLandingSession && pptMode && !submitting && !hideComposer && onSelectPptStyle ? (
+              <div key="ppt-panel" className="landing-mode-panel landing-mode-panel--ppt">
+                <PptTemplateGallery selectedStyleId={pptStyleId} onSelect={onSelectPptStyle} />
+              </div>
+            ) : isLandingSession && !submitting && !hideComposer ? (
+              <div key="starters-panel" className="landing-below-composer">
+                <div className="starter-prompts" role="group" aria-label="推荐任务">
+                  {STARTER_PROMPTS.map((starter, index) => {
+                    const Icon =
+                      starter.icon === 'research'
+                        ? Globe
+                        : starter.icon === 'document'
+                          ? FileText
+                          : starter.icon === 'slides'
+                            ? Presentation
+                            : LayoutTemplate;
+                    const isPptStarter = starter.id === 'ppt-deck' && Boolean(onTogglePptMode);
+                    const isActive = isPptStarter && pptMode;
+                    return (
+                      <button
+                        key={starter.id}
+                        type="button"
+                        data-tone={starter.icon}
+                        style={{ '--starter-index': index } as CSSProperties}
+                        aria-pressed={isPptStarter ? isActive : undefined}
+                        className={`starter-prompt-chip${isActive ? ' is-active' : ''}`}
+                        onClick={() => {
+                          if (isPptStarter && onTogglePptMode) {
+                            onTogglePptMode();
+                            return;
+                          }
+                          injectedDraftSeqRef.current += 1;
+                          setInjectedDraft({
+                            key: injectedDraftSeqRef.current,
+                            text: starter.prompt,
+                            mode: 'replace',
+                          });
+                        }}
+                      >
+                        <span className="starter-prompt-chip__icon" aria-hidden="true">
+                          <Icon size={14} strokeWidth={1.8} />
+                        </span>
+                        <span className="starter-prompt-chip__label">{starter.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             ) : null}
-            {isLandingSession && pptMode && !submitting && !hideComposer && onSelectPptStyle ? (
-              <PptTemplateGallery
-                selectedStyleId={pptStyleId}
-                onSelect={onSelectPptStyle}
-                composerSlot={
-                  <div ref={composerMeasureRef} className="composer-measure mx-auto w-full">
-                    {composerArea}
-                  </div>
-                }
-              />
-            ) : (
-              <>
-                <div ref={composerMeasureRef} className="composer-measure mx-auto w-full">
-                  {composerArea}
-                </div>
-                {isLandingSession && !submitting && !hideComposer ? (
-                  <div className="landing-below-composer">
-                    <div className="starter-prompts" role="group" aria-label="推荐任务">
-                      {STARTER_PROMPTS.map((starter) => {
-                        const Icon =
-                          starter.icon === 'research'
-                            ? Globe
-                            : starter.icon === 'document'
-                              ? FileText
-                              : starter.icon === 'slides'
-                                ? Presentation
-                                : LayoutTemplate;
-                        const isPptStarter = starter.id === 'ppt-deck' && Boolean(onTogglePptMode);
-                        const isActive = isPptStarter && pptMode;
-                        return (
-                          <button
-                            key={starter.id}
-                            type="button"
-                            aria-pressed={isPptStarter ? isActive : undefined}
-                            className={`starter-prompt-chip${isActive ? ' is-active' : ''}`}
-                            onClick={() => {
-                              if (isPptStarter && onTogglePptMode) {
-                                onTogglePptMode();
-                                return;
-                              }
-                              injectedDraftSeqRef.current += 1;
-                              setInjectedDraft({
-                                key: injectedDraftSeqRef.current,
-                                text: starter.prompt,
-                                mode: 'replace',
-                              });
-                            }}
-                          >
-                            <Icon size={14} strokeWidth={1.75} aria-hidden="true" />
-                            <span>{starter.label}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                ) : null}
-              </>
-            )}
           </div>
         ) : null}
 
         {heroExiting ? (
           <div className="conversation-landing-layer conversation-landing-layer--exit pointer-events-none absolute inset-0 z-20 flex items-center justify-center px-5">
-            <div className="conversation-empty-hero flex max-w-full flex-row items-center justify-center gap-3.5 text-left">
-              <BrandIcon size={40} className="empty-brand-icon empty-brand-icon--inline shrink-0" />
-              <p className="m-0 text-[18px] font-medium leading-snug text-text-primary">
-                {AGENT_UI_COPY.newSessionWelcome}
-              </p>
-            </div>
+            <LandingHero active={submitting || Boolean(state.activeInterrupt)} />
           </div>
         ) : null}
       </div>
@@ -2739,7 +2724,7 @@ export function Composer({
     draftPromptRef.current = value;
     setDraftPrompt(value);
   }, []);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!injectedDraft || injectedDraft.key === lastInjectedDraftKeyRef.current) return;
     lastInjectedDraftKeyRef.current = injectedDraft.key;
     const nextText =
@@ -2749,14 +2734,18 @@ export function Composer({
           ? `${draftPromptRef.current}\n${injectedDraft.text}`
           : injectedDraft.text;
     setSeedPlainText(nextText);
-    setEditorResetKey((k) => k + 1);
     updateDraftPrompt(nextText);
     onPromptChange?.(nextText);
-    requestAnimationFrame(() => composerEditorRef.current?.focus());
+    if (composerEditorRef.current) {
+      composerEditorRef.current.setPlainText(nextText, true);
+    } else {
+      setEditorResetKey((k) => k + 1);
+    }
   }, [injectedDraft, updateDraftPrompt, onPromptChange]);
   const submitDraft = useCallback(
     (event: FormEvent<HTMLFormElement>) => {
       onSubmit(event, draftPrompt);
+      setSeedPlainText('');
       updateDraftPrompt('');
       onSkillsChange?.([]);
       composerEditorRef.current?.clear();
@@ -3241,6 +3230,7 @@ export function Composer({
           <div className={pptMode && mode === 'new-run' ? 'composer-ppt-body' : undefined}>
             {pptMode && mode === 'new-run' ? (
               <div
+                key={pptStyleId}
                 className={`composer-ppt-thumb-chip${activePptTheme.previewUrl ? '' : ' is-freestyle'}`}
                 title={`当前模板：${activePptTheme.name}`}
               >

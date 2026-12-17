@@ -22,6 +22,7 @@ import type {
 } from '@harness/agent-protocol';
 import type { ToolStreamEvent } from './api/client';
 import { ConfirmProvider } from './components/ui/confirm-provider';
+import { AGENT_UI_COPY } from './features/agent/config/ui.constants';
 import { fillComposerAndWait, fillComposerInput } from './test/composer-input';
 import { Composer } from './features/agent/components/conversation';
 import { PREVIEW_STATES, makeFixture } from './features/agent/fixtures/preview';
@@ -1967,6 +1968,7 @@ describe('R1 workbench shell', () => {
   });
 
   it('does not overwrite a background stream when switching away and back', async () => {
+    window.history.replaceState({}, '', '/agent?session=session-a');
     const baseTime = '2026-08-05T04:00:00.000Z';
     const sessionA = {
       id: 'session-a',
@@ -2151,6 +2153,7 @@ describe('R1 workbench shell', () => {
   });
 
   it('persists unsent prompt drafts across session switches and clears on submit', async () => {
+    window.history.replaceState({}, '', '/agent?session=session-a');
     const baseTime = '2026-08-05T04:00:00.000Z';
     const sessionList = [
       {
@@ -2247,6 +2250,7 @@ describe('R1 workbench shell', () => {
   });
 
   it('opens global search dialog from sidebar, jumps to matched message in another session, and toggles find bar with Ctrl+F', async () => {
+    window.history.replaceState({}, '', '/agent?session=session-a');
     const baseTime = '2026-08-05T04:00:00.000Z';
     const sessionList = [
       {
@@ -2368,7 +2372,7 @@ describe('R1 workbench shell', () => {
   });
 
   it('hydrates lightweight assistant metadata without agent block and preserves tool results', async () => {
-    window.history.replaceState(null, '', '/');
+    window.history.replaceState(null, '', '/agent?session=session-hydrate');
     const session = {
       id: 'session-hydrate',
       title: '历史工具恢复',
@@ -2523,6 +2527,7 @@ describe('R1 workbench shell', () => {
   });
 
   it('keeps follow-up queued when SSE deltas arrive in the same chunk or before re-render', async () => {
+    window.history.replaceState({}, '', '/agent?session=session-a');
     const encoder = new TextEncoder();
     const baseTime = '2026-08-05T04:00:00.000Z';
     const sessionA = {
@@ -2678,6 +2683,7 @@ describe('R1 workbench shell', () => {
   });
 
   it('falls back to createRun when submitPendingInput returns kind=run', async () => {
+    window.history.replaceState({}, '', '/agent?session=session-a');
     const encoder = new TextEncoder();
     const baseTime = '2026-08-05T04:00:00.000Z';
     const sessionA = {
@@ -2815,6 +2821,7 @@ describe('R1 workbench shell', () => {
   });
 
   it('isolates pendingInputs per session and retains queue across session switches', async () => {
+    window.history.replaceState({}, '', '/agent?session=session-a');
     const encoder = new TextEncoder();
     const baseTime = '2026-08-05T04:00:00.000Z';
     const sessionA = {
@@ -2946,6 +2953,7 @@ describe('R1 workbench shell', () => {
   });
 
   it('keeps submitting active when Run 1 completes and syncFollowUpAfterTerminal attaches to Run 2', async () => {
+    window.history.replaceState({}, '', '/agent?session=session-a');
     const encoder = new TextEncoder();
     const baseTime = '2026-08-05T04:00:00.000Z';
     const sessionA = {
@@ -3154,5 +3162,247 @@ describe('R1 workbench shell', () => {
     );
     fireEvent.click(submitFollowUpBtn);
     await waitFor(() => expect(pendingSubmitCount).toBe(1));
+  });
+
+  it('defaults /agent route to the landing home page instead of auto-opening the first session', async () => {
+    window.history.replaceState({}, '', '/agent');
+    const baseTime = '2026-08-05T04:00:00.000Z';
+    const sessionList = [
+      {
+        id: 'session-first',
+        title: '历史会话 1',
+        status: 'active',
+        isPinned: false,
+        createdAt: baseTime,
+        updatedAt: baseTime,
+      },
+    ];
+    let detailRequested = false;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation((input: RequestInfo | URL) => {
+        const url = String(input);
+        const auth = authMeFetch(url);
+        if (auth) return Promise.resolve(auth);
+        if (url.endsWith('/api/agent/config/public')) {
+          return Promise.resolve(new Response(JSON.stringify(publicModelConfig)));
+        }
+        if (url.endsWith('/readyz')) {
+          return Promise.resolve(
+            new Response(JSON.stringify({ status: 'ok', service: 'api', version: '0.1.0' })),
+          );
+        }
+        if (url.endsWith('/api/agent/sessions')) {
+          return Promise.resolve(new Response(JSON.stringify({ sessions: sessionList })));
+        }
+        if (url.includes('/api/agent/sessions/session-first')) {
+          detailRequested = true;
+          return Promise.resolve(
+            new Response(JSON.stringify({ session: { ...sessionList[0], messages: [] } })),
+          );
+        }
+        return Promise.reject(new Error(`Unexpected fetch: ${url}`));
+      }),
+    );
+
+    renderWithProviders(<App />);
+    await waitForProductionShell();
+    await waitFor(() => {
+      expect(screen.getByText('历史会话 1')).toBeInTheDocument();
+    });
+    expect(
+      screen.getByRole('heading', { level: 1, name: AGENT_UI_COPY.newSessionWelcome }),
+    ).toBeInTheDocument();
+    expect(window.location.pathname).toBe('/agent');
+    expect(window.location.search).toBe('');
+    expect(detailRequested).toBe(false);
+    expect(document.activeElement).not.toBe(screen.getByRole('textbox', { name: '任务输入' }));
+  });
+
+  it('resets PPT mode when switching to another session', async () => {
+    window.history.replaceState({}, '', '/agent');
+    const baseTime = '2026-08-05T04:00:00.000Z';
+    const sessionList = [
+      {
+        id: 'session-other',
+        title: '普通调研会话',
+        status: 'active',
+        isPinned: false,
+        createdAt: baseTime,
+        updatedAt: baseTime,
+      },
+    ];
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation((input: RequestInfo | URL) => {
+        const url = String(input);
+        const auth = authMeFetch(url);
+        if (auth) return Promise.resolve(auth);
+        if (url.endsWith('/api/agent/config/public')) {
+          return Promise.resolve(new Response(JSON.stringify(publicModelConfig)));
+        }
+        if (url.endsWith('/readyz')) {
+          return Promise.resolve(
+            new Response(JSON.stringify({ status: 'ok', service: 'api', version: '0.1.0' })),
+          );
+        }
+        if (url.endsWith('/api/agent/sessions')) {
+          return Promise.resolve(new Response(JSON.stringify({ sessions: sessionList })));
+        }
+        if (url.includes('/api/agent/sessions/session-other')) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                session: {
+                  ...sessionList[0],
+                  messages: [
+                    {
+                      id: 'm1',
+                      sessionId: 'session-other',
+                      role: 'user',
+                      kind: 'user_message',
+                      content: '历史提问',
+                      createdAt: baseTime,
+                      metadata: {},
+                    },
+                  ],
+                },
+              }),
+            ),
+          );
+        }
+        return Promise.reject(new Error(`Unexpected fetch: ${url}`));
+      }),
+    );
+
+    renderWithProviders(<App />);
+    await waitForProductionShell();
+    const pptStarter = await screen.findByRole('button', { name: 'PPT 演示' });
+    fireEvent.click(pptStarter);
+    expect(screen.getByTitle('点击退出 PPT 模式')).toBeInTheDocument();
+
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: '普通调研会话' })).toBeInTheDocument(),
+    );
+    fireEvent.click(screen.getByRole('button', { name: '普通调研会话' }));
+    await waitFor(() => {
+      expect(screen.getByText('历史提问')).toBeInTheDocument();
+    });
+    expect(screen.queryByTitle('点击退出 PPT 模式')).not.toBeInTheDocument();
+  });
+
+  it('clears starter prompt from composer after submitting and creating a new session', async () => {
+    window.history.replaceState({}, '', '/agent');
+    const encoder = new TextEncoder();
+    const baseTime = '2026-08-05T04:00:00.000Z';
+    const createdSession = {
+      id: 'session-starter-run',
+      title: '深度调研',
+      status: 'active',
+      isPinned: false,
+      createdAt: baseTime,
+      updatedAt: baseTime,
+    };
+
+    let sessionCreated = false;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const auth = authMeFetch(url);
+        if (auth) return Promise.resolve(auth);
+        if (url.endsWith('/api/agent/config/public')) {
+          return Promise.resolve(new Response(JSON.stringify(publicModelConfig)));
+        }
+        if (url.endsWith('/readyz')) {
+          return Promise.resolve(
+            new Response(JSON.stringify({ status: 'ok', service: 'api', version: '0.1.0' })),
+          );
+        }
+        const method = (init?.method ?? 'GET').toUpperCase();
+        if (url.endsWith('/api/agent/sessions') && method === 'GET') {
+          return Promise.resolve(
+            new Response(JSON.stringify({ sessions: sessionCreated ? [createdSession] : [] })),
+          );
+        }
+        if (url.endsWith('/api/agent/sessions') && method === 'POST') {
+          sessionCreated = true;
+          return Promise.resolve(new Response(JSON.stringify({ session: createdSession })));
+        }
+        if (url.endsWith('/api/agent/sessions/session-starter-run/runs') && method === 'POST') {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                run: { id: 'run-starter-1', sessionId: 'session-starter-run', status: 'running' },
+                session: createdSession,
+                userMessage: {
+                  id: 'u1',
+                  sessionId: 'session-starter-run',
+                  role: 'user',
+                  kind: 'user_message',
+                  content: 'starter',
+                  createdAt: baseTime,
+                  metadata: {},
+                },
+                assistantMessage: {
+                  id: 'a1',
+                  sessionId: 'session-starter-run',
+                  role: 'assistant',
+                  kind: 'assistant_delivery',
+                  content: '',
+                  createdAt: baseTime,
+                  metadata: { runId: 'run-starter-1' },
+                },
+              }),
+              { status: 201 },
+            ),
+          );
+        }
+        if (url.includes('/api/agent/runs/run-starter-1/events')) {
+          return Promise.resolve(
+            new Response(
+              new ReadableStream({
+                start(controller) {
+                  controller.enqueue(
+                    encoder.encode(
+                      runFrame(
+                        'run.completed',
+                        { status: 'completed' },
+                        1,
+                        'run-starter-1',
+                        'session-starter-run',
+                      ),
+                    ),
+                  );
+                  controller.close();
+                },
+              }),
+              { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
+            ),
+          );
+        }
+        if (url.includes('/api/agent/sessions/session-starter-run')) {
+          return Promise.resolve(
+            new Response(JSON.stringify({ session: { ...createdSession, messages: [] } })),
+          );
+        }
+        return Promise.reject(new Error(`Unexpected fetch: ${url}`));
+      }),
+    );
+
+    renderWithProviders(<App />);
+    await waitForProductionShell();
+    const researchStarter = await screen.findByRole('button', { name: '深度调研' });
+    fireEvent.click(researchStarter);
+    const textbox = screen.getByRole('textbox', { name: '任务输入' });
+    expect(textbox.textContent).toContain('调研');
+
+    fireEvent.click(screen.getByRole('button', { name: '发送任务' }));
+    await waitFor(() => expect(window.location.search).toBe('?session=session-starter-run'));
+    await waitFor(() =>
+      expect(screen.getByRole('textbox', { name: '任务输入' })).toHaveTextContent(''),
+    );
   });
 });

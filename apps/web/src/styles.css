@@ -1,6 +1,7 @@
 @import './styles/markdown.css';
 @import './styles/settings-dialog.css';
 @import './styles/auth.css';
+@import './styles/landing-editorial.css';
 
 :root {
   font-family: var(--font-sans);
@@ -1613,6 +1614,24 @@ summary:focus-visible,
     background: var(--theme-surface);
   }
 }
+@media (prefers-reduced-motion: reduce) {
+  .ppt-theme-card__thumb,
+  .composer-ppt-thumb-chip {
+    transition: none;
+  }
+  .landing-mode-panel,
+  .composer-ppt-thumb-chip,
+  .composer-ppt-pill,
+  .ppt-theme-card__selected-overlay {
+    animation: none;
+  }
+  .starter-prompt-chip,
+  .ppt-theme-card {
+    opacity: 1;
+    transform: none;
+    animation: none;
+  }
+}
 @media (prefers-reduced-motion: no-preference) {
   .conversation-scroll-bottom-fab {
     animation: conversation-fab-in 160ms ease-out both;
@@ -1785,14 +1804,17 @@ summary:focus-visible,
   overscroll-behavior: contain;
   scrollbar-gutter: stable both-edges;
 }
-.conversation-landing-stack > .conversation-empty-hero {
-  margin-top: max(48px, calc(44vh - 125px));
+.conversation-landing-stack > .conversation-empty-hero,
+.conversation-landing-stack > .landing-editorial-hero {
+  margin-top: max(40px, calc(34vh - 110px));
   flex-shrink: 0;
 }
 .composer-measure {
+  position: relative;
+  z-index: 2;
   width: 100%;
-  max-width: var(--h-chat-content-width);
-  transition: transform 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+  max-width: var(--h-composer-width);
+  transition: transform var(--h-motion-morph) var(--h-motion-ease);
 }
 .composer-anchor {
   margin-top: auto;
@@ -1810,7 +1832,17 @@ summary:focus-visible,
   flex-direction: column;
   overflow: visible;
   border: 1px solid var(--theme-composer-border);
-  box-shadow: var(--h-elevation-soft);
+  border-radius: 18px;
+  box-shadow: none;
+  transition: border-color var(--h-motion-feedback) var(--h-motion-ease);
+}
+.ai-prompt-input.composer:has(:focus-visible) {
+  border-color: var(--theme-border);
+  box-shadow: none;
+}
+.ai-prompt-input.composer [contenteditable='true']:focus-visible,
+.ai-prompt-input.composer textarea:focus-visible {
+  outline: none;
 }
 .message-meta {
   margin: 1px 0 6px;
@@ -1957,6 +1989,24 @@ summary:focus-visible,
 .message-copy__icons[data-copied='false'] .message-copy__icon--check,
 .message-copy__icons[data-copied='true'] .message-copy__icon--copy {
   opacity: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ppt-theme-card__thumb,
+  .composer-ppt-thumb-chip {
+    transition: none;
+  }
+  .landing-mode-panel,
+  .composer-ppt-thumb-chip,
+  .composer-ppt-pill,
+  .ppt-theme-card__selected-overlay {
+    animation: none;
+  }
+  .starter-prompt-chip,
+  .ppt-theme-card {
+    opacity: 1;
+    transform: none;
+    animation: none;
+  }
 }
 @media (prefers-reduced-motion: no-preference) {
   .message-copy:not(:disabled):active {
@@ -2470,6 +2520,24 @@ summary:focus-visible,
   font-size: 14px;
   opacity: 1;
   transition: opacity 200ms ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ppt-theme-card__thumb,
+  .composer-ppt-thumb-chip {
+    transition: none;
+  }
+  .landing-mode-panel,
+  .composer-ppt-thumb-chip,
+  .composer-ppt-pill,
+  .ppt-theme-card__selected-overlay {
+    animation: none;
+  }
+  .starter-prompt-chip,
+  .ppt-theme-card {
+    opacity: 1;
+    transform: none;
+    animation: none;
+  }
 }
 @media (prefers-reduced-motion: no-preference) {
   .ai-reasoning__content {
@@ -3371,11 +3439,11 @@ summary:focus-visible,
 .composer .skill-composer-input {
   display: block;
   width: 100%;
-  min-height: 78px;
+  min-height: 54px;
   max-height: 220px;
   field-sizing: content;
   resize: none;
-  padding: 12px 14px 7px;
+  padding: 12px 14px 6px;
   border: 0;
   outline: 0;
   color: var(--theme-text-primary);
@@ -3684,6 +3752,24 @@ summary:focus-visible,
   opacity: 0;
   pointer-events: none;
   transition: opacity 140ms ease-in;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ppt-theme-card__thumb,
+  .composer-ppt-thumb-chip {
+    transition: none;
+  }
+  .landing-mode-panel,
+  .composer-ppt-thumb-chip,
+  .composer-ppt-pill,
+  .ppt-theme-card__selected-overlay {
+    animation: none;
+  }
+  .starter-prompt-chip,
+  .ppt-theme-card {
+    opacity: 1;
+    transform: none;
+    animation: none;
+  }
 }
 @media (prefers-reduced-motion: no-preference) {
   .composer-quick-panel {
@@ -4246,11 +4332,11 @@ summary:focus-visible,
 }
 .composer-actions {
   display: flex;
-  min-height: 48px;
+  min-height: 42px;
   align-items: center;
   justify-content: space-between;
-  padding: 5px 8px 7px 15px;
-  color: #8c8c88;
+  padding: 4px 10px 6px 12px;
+  color: var(--theme-text-muted);
   font-size: 12px;
 }
 .composer-hints {
@@ -4297,6 +4383,24 @@ summary:focus-visible,
   transform-origin: var(--radix-dropdown-menu-content-transform-origin);
   opacity: 1;
   transition: opacity 130ms cubic-bezier(0.2, 0, 0, 1);
+}
+@media (prefers-reduced-motion: reduce) {
+  .ppt-theme-card__thumb,
+  .composer-ppt-thumb-chip {
+    transition: none;
+  }
+  .landing-mode-panel,
+  .composer-ppt-thumb-chip,
+  .composer-ppt-pill,
+  .ppt-theme-card__selected-overlay {
+    animation: none;
+  }
+  .starter-prompt-chip,
+  .ppt-theme-card {
+    opacity: 1;
+    transform: none;
+    animation: none;
+  }
 }
 @media (prefers-reduced-motion: no-preference) {
   .ui-dropdown-content {
@@ -6525,6 +6629,24 @@ summary:focus-visible,
   background-color: color-mix(in srgb, var(--theme-warning) 55%, transparent);
   color: inherit;
 }
+@media (prefers-reduced-motion: reduce) {
+  .ppt-theme-card__thumb,
+  .composer-ppt-thumb-chip {
+    transition: none;
+  }
+  .landing-mode-panel,
+  .composer-ppt-thumb-chip,
+  .composer-ppt-pill,
+  .ppt-theme-card__selected-overlay {
+    animation: none;
+  }
+  .starter-prompt-chip,
+  .ppt-theme-card {
+    opacity: 1;
+    transform: none;
+    animation: none;
+  }
+}
 @media (prefers-reduced-motion: no-preference) {
   .conversation-find-bar {
     animation: conversation-find-bar-in 150ms ease-out both;
@@ -6588,21 +6710,43 @@ summary:focus-visible,
 .starter-prompt-chip {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  height: 34px;
-  padding: 0 14px 0 12px;
+  justify-content: flex-start;
+  gap: 7px;
+  height: 36px;
+  padding: 0 14px 0 8px;
   border: 1px solid var(--theme-border-subtle);
   border-radius: 999px;
   background: var(--theme-surface);
   color: var(--theme-text-secondary);
   font-size: 13px;
   line-height: 1;
+  opacity: 0;
+  transform: translateY(14px);
+  animation:
+    240ms ease-out both h-starter-fade,
+    320ms cubic-bezier(0.49, 0.45, 0.8, 1.18) both h-starter-slide;
+  animation-delay: calc(var(--starter-index, 0) * 45ms);
   -webkit-tap-highlight-color: transparent;
   transition:
-    background-color 150ms ease,
-    border-color 150ms ease,
-    color 150ms ease,
-    scale 150ms ease-out;
+    background-color var(--h-motion-feedback) var(--h-motion-ease),
+    border-color var(--h-motion-feedback) var(--h-motion-ease),
+    color var(--h-motion-feedback) var(--h-motion-ease);
+}
+@keyframes h-starter-fade {
+  0% {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes h-starter-slide {
+  0% {
+    transform: translateY(14px);
+  }
+  to {
+    transform: translateY(0);
+  }
 }
 @media (hover: hover) {
   .starter-prompt-chip:hover {
@@ -6616,6 +6760,56 @@ summary:focus-visible,
   background: var(--theme-surface-subtle);
   color: var(--theme-text-primary);
   font-weight: 500;
+}
+.starter-prompt-chip__icon {
+  display: inline-grid;
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  place-items: center;
+  border-radius: 999px;
+  background: var(--theme-surface-subtle);
+  color: var(--theme-text-secondary);
+  transition: background-color var(--h-motion-feedback) var(--h-motion-ease);
+}
+.starter-prompt-chip[data-tone='research'] .starter-prompt-chip__icon {
+  background: color-mix(in srgb, var(--h-starter-research) 11%, transparent);
+  color: var(--h-starter-research);
+}
+.starter-prompt-chip[data-tone='document'] .starter-prompt-chip__icon {
+  background: color-mix(in srgb, var(--h-starter-document) 11%, transparent);
+  color: var(--h-starter-document);
+}
+.starter-prompt-chip[data-tone='slides'] .starter-prompt-chip__icon {
+  background: color-mix(in srgb, var(--h-starter-slides) 13%, transparent);
+  color: var(--h-starter-slides);
+}
+.starter-prompt-chip[data-tone='web'] .starter-prompt-chip__icon {
+  background: color-mix(in srgb, var(--h-starter-web) 11%, transparent);
+  color: var(--h-starter-web);
+}
+@media (hover: hover) {
+  .starter-prompt-chip[data-tone='research']:hover .starter-prompt-chip__icon {
+    background: color-mix(in srgb, var(--h-starter-research) 16%, transparent);
+  }
+  .starter-prompt-chip[data-tone='document']:hover .starter-prompt-chip__icon {
+    background: color-mix(in srgb, var(--h-starter-document) 16%, transparent);
+  }
+  .starter-prompt-chip[data-tone='slides']:hover .starter-prompt-chip__icon {
+    background: color-mix(in srgb, var(--h-starter-slides) 18%, transparent);
+  }
+  .starter-prompt-chip[data-tone='web']:hover .starter-prompt-chip__icon {
+    background: color-mix(in srgb, var(--h-starter-web) 16%, transparent);
+  }
+}
+.starter-prompt-chip.is-active[data-tone='slides'] .starter-prompt-chip__icon {
+  background: color-mix(in srgb, var(--h-starter-slides) 18%, transparent);
+}
+.starter-prompt-chip__label {
+  color: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
 }
 
 /* Composer PPT 模式切换按钮、输入框内缩略图与 KIMI 风无框模板画廊 */
@@ -6641,6 +6835,10 @@ summary:focus-visible,
   height: 38px;
   margin: 12px 0 4px 14px;
   border-radius: 8px;
+  transform-origin: 50%;
+  transform: rotate(-3deg);
+  transition: transform 200ms ease-out;
+  animation: 200ms ease-out both h-ppt-thumb-bounce;
   overflow: hidden;
   background: var(--theme-surface-hover);
   display: inline-flex;
@@ -6649,6 +6847,22 @@ summary:focus-visible,
   box-shadow:
     0 1px 3px oklch(0 0 0 / 0.08),
     inset 0 0 0 1px oklch(0 0 0 / 0.1);
+}
+@media (hover: hover) {
+  .composer-ppt-thumb-chip:hover {
+    transform: rotate(-1deg) scale(1.03);
+  }
+}
+@keyframes h-ppt-thumb-bounce {
+  0% {
+    transform: rotate(-3deg) scale(0.95);
+  }
+  60% {
+    transform: rotate(-2deg) scale(1.02);
+  }
+  to {
+    transform: rotate(-3deg) scale(1);
+  }
 }
 .composer-ppt-thumb-chip.is-freestyle {
   background: linear-gradient(135deg, #f8d8c8 0%, #f5f2eb 50%, #dbeafe 100%);
@@ -6679,6 +6893,7 @@ summary:focus-visible,
   gap: 5px;
   height: 30px;
   padding: 0 10px 0 8px;
+  animation: h-ppt-chip-in 200ms var(--h-motion-ease) both;
   border: 1px solid transparent;
   border-radius: 999px;
   background: transparent;
@@ -6742,6 +6957,24 @@ summary:focus-visible,
 .composer-ppt-pill.is-active:focus-visible .composer-ppt-pill__icon-close {
   opacity: 1;
 }
+@media (prefers-reduced-motion: reduce) {
+  .ppt-theme-card__thumb,
+  .composer-ppt-thumb-chip {
+    transition: none;
+  }
+  .landing-mode-panel,
+  .composer-ppt-thumb-chip,
+  .composer-ppt-pill,
+  .ppt-theme-card__selected-overlay {
+    animation: none;
+  }
+  .starter-prompt-chip,
+  .ppt-theme-card {
+    opacity: 1;
+    transform: none;
+    animation: none;
+  }
+}
 @media (prefers-reduced-motion: no-preference) {
   .composer-ppt-pill__icon-default,
   .composer-ppt-pill__icon-close {
@@ -6771,18 +7004,55 @@ summary:focus-visible,
   margin-bottom: 10px;
 }
 
+@keyframes h-landing-panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes h-ppt-chip-in {
+  from {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+@keyframes h-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.landing-mode-panel {
+  animation: h-landing-panel-in 260ms var(--h-motion-ease) both;
+}
+.landing-mode-panel--ppt {
+  width: 100%;
+  max-width: var(--h-composer-width);
+  margin-top: 18px;
+  padding-bottom: 24px;
+}
 .landing-below-composer {
   position: relative;
   width: 100%;
-  max-width: var(--h-chat-content-width);
-  min-height: 34px;
-  margin-top: -18px;
+  max-width: var(--h-composer-width);
+  min-height: 44px;
+  margin-top: 16px;
   display: flex;
   justify-content: flex-start;
 }
 .ppt-gallery {
   width: 100%;
-  max-width: var(--h-chat-content-width);
+  max-width: var(--h-composer-width);
   padding: 0;
   border: none;
   border-radius: 0;
@@ -6793,7 +7063,7 @@ summary:focus-visible,
   gap: 14px;
 }
 .ppt-gallery--landing {
-  margin-top: -12px;
+  margin-top: 0;
   gap: 4px;
   flex-shrink: 0;
 }
@@ -6802,9 +7072,9 @@ summary:focus-visible,
   top: 0;
   z-index: 20;
   width: 100%;
-  padding-top: 12px;
+  padding-top: 0;
   padding-bottom: 10px;
-  background: var(--theme-surface);
+  background: var(--theme-canvas);
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -6819,8 +7089,8 @@ summary:focus-visible,
   pointer-events: none;
   background: linear-gradient(
     to bottom,
-    var(--theme-surface) 0%,
-    color-mix(in srgb, var(--theme-surface) 70%, transparent) 45%,
+    var(--theme-canvas) 0%,
+    color-mix(in srgb, var(--theme-canvas) 70%, transparent) 45%,
     transparent 100%
   );
 }
@@ -6832,14 +7102,15 @@ summary:focus-visible,
   max-height: 280px;
   overflow-y: auto;
   overscroll-behavior: contain;
+  scrollbar-gutter: stable;
   padding: 12px;
-  border: 1px solid transparent;
+  border: 1px solid var(--theme-border);
   border-radius: 18px;
   background: var(--theme-surface);
-  box-shadow:
-    0 0 0 1px oklch(0 0 0 / 0.06),
-    0 1px 2px -1px oklch(0 0 0 / 0.06),
-    0 4px 12px 0 oklch(0 0 0 / 0.06);
+  box-shadow: none;
+}
+.ppt-gallery--compact::-webkit-scrollbar-track {
+  margin-block: 14px;
 }
 .ppt-gallery__header {
   display: flex;
@@ -6850,25 +7121,28 @@ summary:focus-visible,
 .ppt-gallery__tabs {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 6px;
 }
 .ppt-gallery__tab {
-  padding: 6px 14px;
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 14px;
   border-radius: 999px;
   border: none;
   background: transparent;
   color: var(--theme-text-secondary);
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 400;
-  line-height: 1.4;
+  line-height: 1;
   -webkit-tap-highlight-color: transparent;
   transition:
-    background-color 150ms ease,
-    color 150ms ease,
-    scale 150ms ease-out;
+    background-color var(--h-motion-feedback) var(--h-motion-ease),
+    color var(--h-motion-feedback) var(--h-motion-ease),
+    scale var(--h-motion-feedback) var(--h-motion-ease);
 }
 @media (hover: hover) {
-  .ppt-gallery__tab:hover {
+  .ppt-gallery__tab:hover:not(.is-active) {
     background: var(--theme-surface-subtle);
     color: var(--theme-text-primary);
   }
@@ -6876,6 +7150,7 @@ summary:focus-visible,
 .ppt-gallery__tab.is-active {
   background: var(--theme-surface-subtle);
   color: var(--theme-text-primary);
+  font-weight: 500;
 }
 .ppt-gallery__close {
   display: inline-flex;
@@ -6923,8 +7198,21 @@ summary:focus-visible,
   background: transparent;
   box-shadow: none;
   text-align: left;
+  opacity: 0;
+  animation:
+    220ms ease-out both h-starter-fade,
+    300ms var(--h-motion-ease) both h-ppt-card-slide;
+  animation-delay: calc(var(--card-index, 0) * 28ms);
   -webkit-tap-highlight-color: transparent;
   transition: scale 150ms ease-out;
+}
+@keyframes h-ppt-card-slide {
+  0% {
+    transform: translateY(12px);
+  }
+  to {
+    transform: translateY(0);
+  }
 }
 .ppt-theme-card__preview {
   position: relative;
@@ -6932,34 +7220,30 @@ summary:focus-visible,
   aspect-ratio: 16 / 9;
   border-radius: 12px;
   overflow: hidden;
-  transition: box-shadow 150ms ease;
+  box-shadow: none;
 }
 .ppt-theme-card__preview::after {
   content: '';
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  box-shadow: inset 0 0 0 1px oklch(0 0 0 / 0.1);
+  box-shadow: inset 0 0 0 1px oklch(0 0 0 / 0.08);
   pointer-events: none;
-}
-@media (hover: hover) {
-  .ppt-theme-card:not(.is-selected):hover .ppt-theme-card__preview {
-    box-shadow:
-      0 6px 16px -4px oklch(0 0 0 / 0.12),
-      0 2px 6px -2px oklch(0 0 0 / 0.06);
-  }
-}
-.ppt-theme-card.is-selected .ppt-theme-card__preview {
-  box-shadow: 0 0 0 2px var(--theme-accent);
-}
-.ppt-theme-card.is-selected .ppt-theme-card__preview::after {
-  box-shadow: none;
 }
 .ppt-theme-card__thumb {
   width: 100%;
   height: 100%;
   object-fit: cover;
   display: block;
+  transition: transform 220ms var(--h-motion-ease);
+}
+@media (hover: hover) {
+  .ppt-theme-card:not(.is-selected):hover .ppt-theme-card__thumb {
+    transform: scale(1.02);
+  }
+  .ppt-theme-card:hover .ppt-theme-card__name {
+    color: var(--theme-text-primary);
+  }
 }
 .ppt-theme-card__freestyle {
   width: 100%;
@@ -6984,18 +7268,33 @@ summary:focus-visible,
   font-size: 12px;
   font-weight: 500;
 }
-.ppt-theme-card__check {
+.ppt-theme-card__selected-overlay {
   position: absolute;
-  top: 8px;
-  right: 8px;
-  width: 20px;
-  height: 20px;
-  border-radius: 999px;
-  background: var(--theme-accent);
-  color: var(--theme-surface);
-  display: inline-flex;
+  inset: 0;
+  z-index: 2;
+  display: flex;
   align-items: center;
   justify-content: center;
+  background: rgb(15 18 24 / 42%);
+  backdrop-filter: blur(1px);
+  animation: h-fade-in 180ms ease both;
+}
+.ppt-theme-card__selected-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 500;
+}
+.ppt-theme-card__selected-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #171717;
 }
 .ppt-theme-card__meta {
   display: flex;
@@ -7032,12 +7331,31 @@ summary:focus-visible,
     0 1px 3px oklch(0 0 0 / 0.2),
     inset 0 0 0 1px oklch(1 0 0 / 0.14);
 }
+@media (prefers-reduced-motion: reduce) {
+  .ppt-theme-card__thumb,
+  .composer-ppt-thumb-chip {
+    transition: none;
+  }
+  .landing-mode-panel,
+  .composer-ppt-thumb-chip,
+  .composer-ppt-pill,
+  .ppt-theme-card__selected-overlay {
+    animation: none;
+  }
+  .starter-prompt-chip,
+  .ppt-theme-card {
+    opacity: 1;
+    transform: none;
+    animation: none;
+  }
+}
 @media (prefers-reduced-motion: no-preference) {
-  .starter-prompt-chip:not(:disabled):active,
   .composer-ppt-pill:not(:disabled):active,
   .ppt-gallery__tab:not(:disabled):active,
   .ppt-gallery__close:not(:disabled):active,
-  .ppt-theme-card:not(:disabled):active {
+  .ppt-theme-card:not(:disabled):active,
+  .composer-send-button:not(:disabled):active,
+  .icon-button:not(:disabled):active {
     scale: 0.96;
   }
 }

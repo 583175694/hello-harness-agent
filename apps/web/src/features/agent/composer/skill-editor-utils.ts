@@ -121,15 +121,17 @@ export function $insertSkillMentionAtSelection(name: string, label: string): voi
   spacer.select(1, 1);
 }
 
-export function $clearComposerEditor(): void {
+export function $clearComposerEditor(select = true): void {
   const root = $getRoot();
   root.clear();
   const paragraph = $createParagraphNode();
   root.append(paragraph);
-  paragraph.selectEnd();
+  if (select) {
+    paragraph.selectEnd();
+  }
 }
 
-export function $setComposerPlainText(text: string): void {
+export function $setComposerPlainText(text: string, select = true): void {
   const root = $getRoot();
   root.clear();
   const paragraph = $createParagraphNode();
@@ -137,7 +139,9 @@ export function $setComposerPlainText(text: string): void {
     paragraph.append($createTextNode(text));
   }
   root.append(paragraph);
-  paragraph.selectEnd();
+  if (select) {
+    paragraph.selectEnd();
+  }
 }
 
 /** 去掉段落内纯文本，保留 Skill chip（用于受控 reset 不误删 mention）。 */

@@ -25,6 +25,7 @@ import {
   $clearComposerEditor,
   $extractComposerDocument,
   $insertSkillMentionAtSelection,
+  $setComposerPlainText,
   type ComposerDocumentValue,
 } from './skill-editor-utils';
 import { skillEditorTheme } from './skill-editor-theme';
@@ -33,6 +34,7 @@ import { SkillTypeaheadPlugin } from './skill-typeahead-plugin';
 
 export type SkillPromptEditorHandle = {
   clear: () => void;
+  setPlainText: (text: string, focus?: boolean) => void;
   insertSkillMention: (name: string, label: string) => void;
   focus: () => void;
 };
@@ -106,6 +108,19 @@ export const SkillPromptEditor = forwardRef(function SkillPromptEditor(
           $clearComposerEditor();
         });
         onChange({ plainText: '', skillNames: [] });
+      },
+      setPlainText(text: string, focus = false) {
+        const editor = editorRef.current;
+        if (!editor) return;
+        editor.update(
+          () => {
+            $setComposerPlainText(text, focus);
+          },
+          { discrete: true },
+        );
+        if (focus) {
+          editor.focus(undefined, { defaultSelection: 'rootEnd' });
+        }
       },
       insertSkillMention(name: string, label: string) {
         const editor = editorRef.current;

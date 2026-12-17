@@ -1,5 +1,5 @@
 import { Check, Palette, X } from 'lucide-react';
-import { useMemo, useState, type ReactNode } from 'react';
+import { useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import {
   PPT_THEME_CARDS,
   PPT_THEME_CATEGORIES,
@@ -79,12 +79,13 @@ export function PptTemplateGallery({
       )}
 
       <div className="ppt-gallery__grid">
-        {visibleCards.map((item) => {
+        {visibleCards.map((item, index) => {
           const selected = selectedStyleId === item.id;
           return (
             <button
               key={item.id}
               type="button"
+              style={{ '--card-index': Math.min(index, 8) } as CSSProperties}
               aria-pressed={selected}
               className={`ppt-theme-card${selected ? ' is-selected' : ''}`}
               onClick={() => onSelect(item.id)}
@@ -106,9 +107,14 @@ export function PptTemplateGallery({
                   </div>
                 )}
                 {selected ? (
-                  <span className="ppt-theme-card__check" aria-hidden="true">
-                    <Check size={12} strokeWidth={2.5} />
-                  </span>
+                  <div className="ppt-theme-card__selected-overlay" aria-hidden="true">
+                    <span className="ppt-theme-card__selected-badge">
+                      <span className="ppt-theme-card__selected-icon">
+                        <Check size={12} strokeWidth={2.6} />
+                      </span>
+                      <span>已选择</span>
+                    </span>
+                  </div>
                 ) : null}
               </div>
               <div className="ppt-theme-card__meta">

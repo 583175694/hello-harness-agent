@@ -1698,7 +1698,7 @@ function PersistentAgentApp() {
     return () => controller.abort();
   }, [authChecking, authUser]);
 
-  // 首次登录后检查服务、加载列表并恢复 URL 指定或最近会话。
+  // 首次登录后检查服务、加载列表；仅在 URL 显式携带 ?session= 时恢复会话，否则默认停留首页。
   useEffect(() => {
     if (!authUser) return;
     const controller = new AbortController();
@@ -1720,12 +1720,9 @@ function PersistentAgentApp() {
           setPromptState(readSessionDraft(draftScopeKey(requestedId)));
           updateSessionUrl(requestedId, true);
           void loadSessionDetail(requestedId);
-        } else if (loadedSessions[0]) {
-          setSelectedSession(loadedSessions[0].id);
-          setPromptState(readSessionDraft(draftScopeKey(loadedSessions[0].id)));
-          updateSessionUrl(loadedSessions[0].id, true);
-          void loadSessionDetail(loadedSessions[0].id);
         } else {
+          setSelectedSession(null);
+          setPromptState(readSessionDraft(draftScopeKey(null)));
           updateSessionUrl(null, true);
         }
       })
@@ -2056,6 +2053,7 @@ function PersistentAgentApp() {
   function selectSession(sessionId: string, options?: { preserveFind?: boolean }): void {
     draftSubmissionTokenRef.current += 1;
     setDraftPending(false);
+    setPptMode(false);
     setSelectedSession(sessionId);
     setPromptState(readSessionDraft(draftScopeKey(sessionId)));
     if (!options?.preserveFind) {
@@ -2078,6 +2076,7 @@ function PersistentAgentApp() {
   function startDraft(): void {
     draftSubmissionTokenRef.current += 1;
     setDraftPending(false);
+    setPptMode(false);
     setSelectedSession(null);
     setDraftState(makeFixture('empty'));
     setPromptState(readSessionDraft(draftScopeKey(null)));

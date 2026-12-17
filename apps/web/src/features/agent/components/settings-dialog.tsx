@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
   BarChart3,
+  Check,
   ChevronDown,
   ChevronUp,
   Copy,
@@ -54,6 +55,12 @@ import {
 import { McpToolFilter } from './mcp-tool-filter';
 import { MemorySettingsSection } from './memory-settings-section';
 import { UsageSettingsSection } from './usage-settings-section';
+import {
+  LANDING_LIGHT_OPTIONS,
+  LANDING_SCENES,
+  useLandingLandscapePreference,
+} from '../model/landing-landscape-preference';
+import { LandingLandscapeArt } from './landing-landscape-art';
 
 type SettingsSection = 'general' | 'mcp' | 'memory' | 'usage';
 
@@ -243,6 +250,10 @@ export function SettingsDialog({
     useContentFontSizeControls();
   const titleId = useId();
   const closeRef = useRef<HTMLButtonElement>(null);
+  const {
+    preference: landscape,
+    updatePreference: updateLandscape,
+  } = useLandingLandscapePreference();
   const [section, setSection] = useState<SettingsSection>('general');
   const [mcpFormMode, setMcpFormMode] = useState<McpFormMode | null>(null);
   const [servers, setServers] = useState<McpServerView[]>([]);
@@ -554,6 +565,79 @@ export function SettingsDialog({
                       {contentFontSize === CONTENT_FONT_SIZE_DEFAULT ? (
                         <span className="settings-dialog__font-default">默认</span>
                       ) : null}
+                    </div>
+                  </div>
+
+                  <div className="settings-dialog__landscape">
+                    <div className="settings-dialog__row-title">首页风景</div>
+                    <div
+                      className="settings-dialog__landscape-grid"
+                      role="radiogroup"
+                      aria-label="首页风景"
+                    >
+                      {LANDING_SCENES.map((item) => {
+                        const selected = landscape.scene === item.id;
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            role="radio"
+                            aria-checked={selected}
+                            className={`settings-dialog__landscape-card${selected ? ' is-selected' : ''}`}
+                            onClick={() => updateLandscape({ scene: item.id })}
+                          >
+                            <span className="settings-dialog__landscape-preview">
+                              <LandingLandscapeArt
+                                scene={item.id}
+                                light={landscape.light}
+                                animate={false}
+                              />
+                              {selected ? (
+                                <span className="settings-dialog__landscape-check" aria-hidden="true">
+                                  <Check size={12} strokeWidth={2.4} />
+                                </span>
+                              ) : null}
+                            </span>
+                            <span className="settings-dialog__landscape-label">{item.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div
+                      className="settings-dialog__light-segment"
+                      role="radiogroup"
+                      aria-label="时段光影"
+                    >
+                      {LANDING_LIGHT_OPTIONS.map((option) => {
+                        const active = landscape.light === option.id;
+                        return (
+                          <button
+                            key={option.id}
+                            type="button"
+                            role="radio"
+                            aria-checked={active}
+                            className={`settings-dialog__light-option${active ? ' is-active' : ''}`}
+                            onClick={() => updateLandscape({ light: option.id })}
+                          >
+                            {option.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="settings-dialog__landscape-motion-row">
+                      <span className="settings-dialog__landscape-motion-label">风景微动效</span>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={landscape.motion}
+                        aria-label="风景微动效"
+                        className={`settings-dialog__toggle${landscape.motion ? ' is-on' : ''}`}
+                        onClick={() => updateLandscape({ motion: !landscape.motion })}
+                      >
+                        <span className="settings-dialog__toggle-thumb" />
+                      </button>
                     </div>
                   </div>
 

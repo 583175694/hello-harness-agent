@@ -11,6 +11,9 @@
   --font-sans:
     -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB',
     'Microsoft YaHei', 'Helvetica Neue', Helvetica, Arial, sans-serif;
+  --font-display:
+    'Songti SC', 'Noto Serif CJK SC', 'Source Han Serif SC', 'PingFang SC', 'Microsoft YaHei',
+    serif;
 
   /* Legacy scale — prefer semantic text-content* in product UI */
   --text-xs: 12px;
@@ -168,7 +171,9 @@
   --h-leading-bubble: calc(22px + var(--h-content-font-delta));
   --h-chat-flow-gap: 16px;
   --h-composer-side-clearance: 16px;
-  --h-chat-content-width: min(920px, max(680px, 64vw));
+  --h-composer-width: min(760px, 100%);
+  /* 消息列与输入框同宽，避免对话区视觉上比 Composer 更宽。 */
+  --h-chat-content-width: var(--h-composer-width);
 
   --h-elevation-stroke-color: rgb(0 0 0 / 16%);
   --h-elevation-stroke: 0 0 0 0.5px var(--h-elevation-stroke-color);
@@ -252,6 +257,32 @@
   --markdown-border-subtle: #e8e8e4;
   --markdown-surface: #f7f7f5;
   --markdown-surface-strong: #efefec;
+
+  /* 统一动效节拍：交互反馈 / 浮层入场 / 退场 / 首屏落位 */
+  --h-motion-feedback: 150ms;
+  --h-motion-enter: 180ms;
+  --h-motion-exit: 120ms;
+  --h-motion-morph: 420ms;
+  --h-motion-ease: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* 空状态活体版画插画与思考呼吸球色阶（基于暖纸 / 黛青 / 暖赭派生） */
+  --h-art-sun-start: #d48358;
+  --h-art-sun-end: #e9c291;
+  --h-art-sky-glow: rgb(212 131 88 / 18%);
+  --h-art-ridge-1: #e5e7e4;
+  --h-art-ridge-2: #ced6d8;
+  --h-art-ridge-3: #a7bac2;
+  --h-art-ridge-4: #7694a5;
+  --h-art-ridge-5: #3f5f78;
+  --h-art-stroke: #26475f;
+  --h-art-bird: #555551;
+  --h-art-lamp-core: #fff6cf;
+  --h-art-lamp-glow: #d99b43;
+  --h-art-particle: rgb(63 95 120 / 45%);
+  --h-starter-research: #4a6a88;
+  --h-starter-document: #486e60;
+  --h-starter-slides: #b87848;
+  --h-starter-web: #6a5e85;
 }
 
 :root .ai-terminal {
@@ -332,6 +363,24 @@
   --markdown-border-subtle: #252525;
   --markdown-surface: #1c1c1c;
   --markdown-surface-strong: #242424;
+
+  --h-art-sun-start: #e8cfa0;
+  --h-art-sun-end: #c9a06b;
+  --h-art-sky-glow: rgb(143 181 207 / 16%);
+  --h-art-ridge-1: #1d2228;
+  --h-art-ridge-2: #242c35;
+  --h-art-ridge-3: #2d3945;
+  --h-art-ridge-4: #3d5264;
+  --h-art-ridge-5: #5a7991;
+  --h-art-stroke: #8fb5cf;
+  --h-art-bird: rgb(255 255 255 / 45%);
+  --h-art-lamp-core: #fff4c2;
+  --h-art-lamp-glow: #c9a06b;
+  --h-art-particle: rgb(201 160 107 / 55%);
+  --h-starter-research: #8fb5cf;
+  --h-starter-document: #8ab8a6;
+  --h-starter-slides: #d8a373;
+  --h-starter-web: #ada0cb;
 }
 
 :root[data-theme='dark'] .ai-terminal {

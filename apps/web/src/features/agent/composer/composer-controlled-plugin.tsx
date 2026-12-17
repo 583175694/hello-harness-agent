@@ -1,5 +1,5 @@
 import { useLexicalComposerContext } from '@lexical/react/LexicalComposerContext';
-import { useEffect, useRef } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 
 import {
   $clearComposerEditor,
@@ -18,13 +18,21 @@ export function ComposerControlledPlugin({
   const [editor] = useLexicalComposerContext();
   const lastResetKeyRef = useRef(-1);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (resetKey === lastResetKeyRef.current) return;
+    const isInitialMount = lastResetKeyRef.current === -1;
     lastResetKeyRef.current = resetKey;
+
+    // 首次挂载且无草稿时无需触发 Lexical update，避免无谓重排并防止页面加载时自动聚焦。
+    if (isInitialMount && resetKey === 0 && !seedPlainText.trim()) {
+      return;
+    }
+
+    const shouldSelect = !isInitialMount;
     editor.update(() => {
       const { skillNames } = $extractComposerDocument();
       if (seedPlainText.trim()) {
-        $setComposerPlainText(seedPlainText);
+        $setComposerPlainText(seedPlainText, shouldSelect);
         return;
       }
       // 仅清空纯文本时保留已有 Skill chip，避免 reset 误伤。
@@ -32,7 +40,7 @@ export function ComposerControlledPlugin({
         $stripComposerPlainTextPreservingSkills();
         return;
       }
-      $clearComposerEditor();
+      $clearComposerEditor(shouldSelect);
     });
   }, [editor, resetKey, seedPlainText]);
 

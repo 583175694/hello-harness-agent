@@ -29,7 +29,7 @@
 
 | Utility | 含义 |
 |---------|------|
-| `max-w-chat` | 对话列宽（680–920 自适应） |
+| `max-w-chat` | 对话列宽（与 `--h-composer-width` 一致，默认约 760px） |
 | `gap-flow` | 消息流间距 16px |
 | `rounded-bubble` | 用户气泡 22px |
 | `rounded-control` | 控件 8px |

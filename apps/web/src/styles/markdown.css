@@ -2,6 +2,7 @@
   max-width: 100%;
   font-size: var(--h-content-font-size);
   line-height: var(--h-leading-content);
+  letter-spacing: 0.02em;
   /* Streamdown consumes these shadcn-compatible tokens. Values mirror the
      existing markdown palette so its data-streamdown primitives inherit the
      same visual treatment as the legacy renderer. */
@@ -11,14 +12,15 @@
   --border: 60 4% 87%;
   --ring: 60 3% 43%;
   --radius: 7px;
-  --markdown-flow-space: 11px;
+  --markdown-flow-space: 15px;
 
   min-width: 0;
-  color: inherit;
+  color: var(--markdown-body);
+  -webkit-font-smoothing: antialiased;
   overflow-wrap: anywhere;
 }
 .markdown-content--report {
-  --markdown-flow-space: 14px;
+  --markdown-flow-space: 16px;
   color: var(--h-label-secondary);
   font-size: var(--h-content-font-size);
   line-height: var(--h-leading-content);
@@ -55,7 +57,7 @@
   color: var(--markdown-link);
   font-weight: 500;
   text-decoration: underline;
-  text-decoration-color: rgb(63 95 120 / 38%);
+  text-decoration-color: transparent;
   text-decoration-thickness: 1px;
   text-underline-offset: 3px;
   transition:
@@ -63,7 +65,8 @@
     text-decoration-color 140ms ease;
 }
 @media (hover: hover) {
-  .markdown-content a:hover {
+  .markdown-content a:hover,
+  .markdown-content [data-streamdown='link']:hover {
     color: var(--markdown-link-hover);
     text-decoration-color: currentColor;
   }
@@ -84,21 +87,17 @@
 }
 .markdown-content ul,
 .markdown-content ol {
-  margin: 7px 0 var(--markdown-flow-space);
+  margin: 8px 0 var(--markdown-flow-space);
   padding-left: 22px;
 }
 .markdown-content ul {
   list-style: disc outside;
 }
-/* 对话气泡：marker 略小、首层空心圆，避免粗 disc 抢视觉 */
-.markdown-content--chat ul {
-  list-style: circle outside;
+.markdown-content li {
+  padding-left: 4px;
 }
-.markdown-content--chat ul ul {
-  list-style: disc outside;
-}
-.markdown-content--chat li::marker {
-  font-size: 0.7em;
+.markdown-content li::marker {
+  color: var(--theme-text-secondary);
 }
 .markdown-content ol {
   list-style: decimal outside;
@@ -122,10 +121,10 @@
   margin: 5px 0 0;
 }
 .markdown-content li + li {
-  margin-top: 4px;
+  margin-top: 8px;
 }
 .markdown-content li > p {
-  margin-bottom: 5px;
+  margin-bottom: 12px;
 }
 .markdown-content .contains-task-list {
   padding-left: 4px;
@@ -151,7 +150,7 @@
 .markdown-content h5,
 .markdown-content h6 {
   color: var(--markdown-heading);
-  font-weight: 700;
+  font-weight: 600;
   text-wrap: balance;
 }
 .markdown-content h1 {
@@ -346,14 +345,14 @@
 .markdown-content [data-streamdown='heading-5'],
 .markdown-content [data-streamdown='heading-6'] {
   color: var(--markdown-heading);
-  font-weight: 700;
+  font-weight: 600;
   text-wrap: balance;
 }
 .markdown-content [data-streamdown='link'] {
   color: var(--markdown-link);
   font-weight: 500;
   text-decoration: underline;
-  text-decoration-color: rgb(63 95 120 / 38%);
+  text-decoration-color: transparent;
   text-decoration-thickness: 1px;
   text-underline-offset: 3px;
 }

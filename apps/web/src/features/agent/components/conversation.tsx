@@ -6,7 +6,6 @@ import {
   ChevronDown,
   ChevronUp,
   CircleAlert,
-  CircleUserRound,
   Copy,
   FileText,
   Globe,
@@ -115,7 +114,7 @@ import {
   type PendingUserInputView,
 } from '@harness/agent-protocol';
 import { flattenAssistantText } from '../model/conversation-blocks';
-import { AGENT_UI_BEHAVIOR, AGENT_UI_COPY, APP_BRAND, STARTER_PROMPTS } from '../config/ui.constants';
+import { AGENT_UI_BEHAVIOR, AGENT_UI_COPY, STARTER_PROMPTS } from '../config/ui.constants';
 import { getPptThemeCard, type PptStyleId } from '../config/ppt-themes';
 import { PptTemplateGallery } from './ppt-template-gallery';
 import { BrandIcon } from './brand-icon';
@@ -669,9 +668,6 @@ const UserMessage = memo(function UserMessage({
           <CopyButton text={copyText.trim()} />
         </MessageActions>
       </MessageContent>
-      <div className="message-avatar user-avatar" aria-hidden="true">
-        <CircleUserRound size={17} />
-      </div>
       <AttachmentPreviewOverlay preview={preview} onClose={() => setPreview(null)} />
     </Message>
   );
@@ -729,10 +725,9 @@ const AssistantMessage = memo(
     return (
       <Message from="assistant" className="message message--assistant flex gap-3 text-text-primary">
         <div className="message-avatar assistant-avatar assistant-avatar--brand">
-          <BrandIcon size={28} className="assistant-brand-icon" />
+          <BrandIcon size={24} className="assistant-brand-icon" />
         </div>
         <MessageContent className="assistant-content min-w-0 flex-1 text-text-primary">
-          <div className="message-meta">{APP_BRAND.name}</div>
           {item.deliveryStatus === 'cancelled' ? (
             <div className="assistant-delivery-status">
               <div className="assistant-delivery-status__row">

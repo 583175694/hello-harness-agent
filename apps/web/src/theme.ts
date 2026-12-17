@@ -8,7 +8,7 @@ const CONVERSATION_FONT_SIZE_VAR = '--h-conversation-font-size';
 
 export const CONTENT_FONT_SIZE_MIN = 12;
 export const CONTENT_FONT_SIZE_MAX = 17;
-export const CONTENT_FONT_SIZE_DEFAULT = 14;
+export const CONTENT_FONT_SIZE_DEFAULT = 15;
 
 const THEME_CHANGE_EVENT = 'harness-theme-change';
 const FONT_SIZE_CHANGE_EVENT = 'harness-font-size-change';

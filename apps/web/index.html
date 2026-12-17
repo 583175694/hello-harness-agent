@@ -17,8 +17,8 @@
         root.style.colorScheme = dark ? 'dark' : 'light';
         var fontKey = 'harness-content-font-size';
         var fontStored = localStorage.getItem(fontKey);
-        var fontSize = fontStored ? parseInt(fontStored, 10) : 14;
-        if (!Number.isFinite(fontSize) || fontSize < 12) fontSize = 14;
+        var fontSize = fontStored ? parseInt(fontStored, 10) : 15;
+        if (!Number.isFinite(fontSize) || fontSize < 12) fontSize = 15;
         if (fontSize > 17) fontSize = 17;
         root.style.setProperty('--h-conversation-font-size', fontSize + 'px');
         document.querySelector('meta[name="theme-color"]').content = dark ? '#141414' : '#f7f7f6';

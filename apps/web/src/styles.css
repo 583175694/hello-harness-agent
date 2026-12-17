@@ -1754,15 +1754,16 @@ summary:focus-visible,
   background: var(--theme-surface);
 }
 .assistant-avatar--brand {
-  width: 32px;
-  height: 32px;
+  width: 26px;
+  height: 26px;
+  margin-top: 1px;
   border: none;
   background: transparent;
 }
 .assistant-brand-icon {
   display: block;
-  width: 28px;
-  height: 28px;
+  width: 24px;
+  height: 24px;
   object-fit: contain;
 }
 .empty-icon--brand {
@@ -1858,12 +1859,14 @@ summary:focus-visible,
 .user-bubble {
   width: fit-content;
   min-width: 0;
-  padding: 10px 16px;
+  padding: 10px 15px;
   border-radius: var(--radius-bubble);
   color: var(--h-label-primary);
   background: var(--h-bubble);
   font-size: var(--h-content-font-size);
   line-height: var(--h-leading-bubble);
+  letter-spacing: 0.015em;
+  -webkit-font-smoothing: antialiased;
 }
 .user-bubble__composition {
   display: block;

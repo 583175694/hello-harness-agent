@@ -20,7 +20,7 @@
         var fontSize = fontStored ? parseInt(fontStored, 10) : 14;
         if (!Number.isFinite(fontSize) || fontSize < 12) fontSize = 14;
         if (fontSize > 17) fontSize = 17;
-        root.style.setProperty('--h-content-font-size', fontSize + 'px');
+        root.style.setProperty('--h-conversation-font-size', fontSize + 'px');
         document.querySelector('meta[name="theme-color"]').content = dark ? '#141414' : '#f7f7f6';
       })();
     </script>

@@ -2257,7 +2257,7 @@ function ConversationBody({
 
   return (
     <AiConversation
-      className="conversation flex min-h-0 min-w-0 flex-1 flex-col bg-surface text-text-primary"
+      className="conversation conversation-font-scope flex min-h-0 min-w-0 flex-1 flex-col bg-surface text-text-primary"
       aria-label="对话"
     >
       <div ref={shellRef} className="conversation-shell relative flex min-h-0 flex-1 flex-col">

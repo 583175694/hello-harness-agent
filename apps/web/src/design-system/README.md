@@ -50,7 +50,7 @@
 
 ## 字号设置
 
-侧栏 footer：12–17px，写入 `--h-content-font-size`，联动 secondary 与 Markdown 阶梯。
+对话字号（12–17px）写入 `--h-conversation-font-size`，仅在 `.conversation-font-scope` 内联动 Markdown 阶梯；侧栏与会话列表固定 `--h-content-font-size` 14px。
 
 ## 文件职责
 

@@ -159,6 +159,8 @@
 :root {
   color-scheme: light;
 
+  /* 壳层、侧栏、设置等固定 14px；对话区通过 .conversation-font-scope 覆盖。 */
+  --h-conversation-font-size: 14px;
   --h-content-font-size: 14px;
   --h-content-font-delta: calc(var(--h-content-font-size) - 14px);
   --h-content-font-size-secondary: min(
@@ -283,6 +285,19 @@
   --h-starter-document: #486e60;
   --h-starter-slides: #b87848;
   --h-starter-web: #6a5e85;
+}
+
+.conversation-font-scope {
+  --h-content-font-size: var(--h-conversation-font-size);
+  --h-content-font-delta: calc(var(--h-conversation-font-size) - 14px);
+  --h-content-font-size-secondary: min(
+    calc(var(--h-conversation-font-size) - 1px),
+    max(13px, calc(var(--h-conversation-font-size) - 2px))
+  );
+  --h-content-font-delta-secondary: calc(var(--h-content-font-size-secondary) - 13px);
+  --h-leading-content: calc(24px + var(--h-content-font-delta));
+  --h-leading-secondary: calc(20px + var(--h-content-font-delta-secondary));
+  --h-leading-bubble: calc(22px + var(--h-content-font-delta));
 }
 
 :root .ai-terminal {

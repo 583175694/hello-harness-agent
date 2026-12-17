@@ -4,6 +4,7 @@ export type Theme = 'light' | 'dark';
 
 export const THEME_STORAGE_KEY = 'harness-theme';
 const FONT_SIZE_STORAGE_KEY = 'harness-content-font-size';
+const CONVERSATION_FONT_SIZE_VAR = '--h-conversation-font-size';
 
 export const CONTENT_FONT_SIZE_MIN = 12;
 export const CONTENT_FONT_SIZE_MAX = 17;
@@ -37,7 +38,7 @@ export function readDocumentTheme(): Theme {
 
 function readDocumentContentFontSize(): number {
   if (typeof document === 'undefined') return CONTENT_FONT_SIZE_DEFAULT;
-  const raw = document.documentElement.style.getPropertyValue('--h-content-font-size');
+  const raw = document.documentElement.style.getPropertyValue(CONVERSATION_FONT_SIZE_VAR);
   const parsed = Number.parseInt(raw, 10);
   if (Number.isInteger(parsed)) return clampContentFontSize(parsed);
   return readStoredContentFontSize();
@@ -90,7 +91,7 @@ export function useContentFontSizeValue(): number {
 
 export function applyContentFontSize(sizePx: number): void {
   const size = clampContentFontSize(sizePx);
-  document.documentElement.style.setProperty('--h-content-font-size', `${size}px`);
+  document.documentElement.style.setProperty(CONVERSATION_FONT_SIZE_VAR, `${size}px`);
 }
 
 /** 同步 DOM 主题；不触发 React，由 MutationObserver / 事件通知订阅方。 */

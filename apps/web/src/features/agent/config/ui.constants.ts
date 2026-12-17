@@ -4,7 +4,7 @@ import type { ActivityStatus, ServiceState } from '../model/types';
 export const AGENT_UI_BEHAVIOR = {
   // 复制消息后，复制成功图标保持显示的时间。
   copyFeedbackDurationMs: 1_400,
-  // 用户距离滚动底部小于该值时继续吸底。
+  // 仅流式输出期间生效：用户距离滚动底部小于该值时继续吸底。
   stickToBottomThresholdPx: 32,
   // 用户距离滚动底部超过该值时显示回到底部浮窗按钮。
   scrollToBottomButtonThresholdPx: 120,

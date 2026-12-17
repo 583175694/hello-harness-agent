@@ -1025,8 +1025,6 @@ function FollowUpQueue({
   onCancelPending?: (inputId: string) => void | Promise<boolean | void>;
   onSendPending?: (inputId: string) => void;
 }) {
-  const [collapsed, setCollapsed] = useState(false);
-  const listId = useId();
   const queuedInputs = pendingInputs.filter(
     (item) => item.status === 'pending' && item.kind === 'follow_up',
   );
@@ -1042,78 +1040,60 @@ function FollowUpQueue({
 
   return (
     <section className="pending-input-stack" aria-label="待发消息">
-      <button
-        type="button"
-        className={`pending-input-queue__header${collapsed ? ' is-collapsed' : ''}`}
-        aria-expanded={!collapsed}
-        aria-controls={listId}
-        onClick={() => setCollapsed((prev) => !prev)}
-      >
-        <span className="pending-input-queue__meta">
-          <span className="pending-input-queue__title">待发消息</span>
-          <span className="pending-input-queue__count">{queuedInputs.length}</span>
-          <span className="pending-input-queue__hint">
-            {canSendPending ? '当前任务已结束，可手动发送' : '当前任务完成后自动发送'}
-          </span>
-        </span>
-        <ChevronDown size={15} className="pending-input-queue__chevron" aria-hidden="true" />
-      </button>
-      {collapsed ? null : (
-        <div id={listId} className="pending-input-queue__list">
-          {queuedInputs.map((item) => (
-            <article className="pending-input-card" key={item.id}>
-              <div className="pending-input-card__content">
-                <span title={item.content}>{item.content}</span>
-              </div>
-              <div className="pending-input-card__actions">
-                {canSendPending ? (
-                  <button
-                    className="pending-input-card__icon"
-                    type="button"
-                    aria-label="立即发送"
-                    title="立即发送"
-                    onClick={() => onSendPending?.(item.id)}
-                  >
-                    <ArrowRight size={15} aria-hidden="true" />
-                  </button>
-                ) : onPromotePending ? (
-                  <button
-                    className="pending-input-card__icon"
-                    type="button"
-                    aria-label="调整方向"
-                    title="立即插队发送（调整方向）"
-                    onClick={() => onPromotePending(item.id)}
-                  >
-                    <ArrowRight size={15} aria-hidden="true" />
-                  </button>
-                ) : null}
-                {onEditPending ? (
-                  <button
-                    className="pending-input-card__icon"
-                    type="button"
-                    aria-label="编辑后续消息"
-                    title="编辑后续消息"
-                    onClick={() => onEditPending(item)}
-                  >
-                    <Pencil size={14} aria-hidden="true" />
-                  </button>
-                ) : null}
-                {onCancelPending ? (
-                  <button
-                    className="pending-input-card__icon"
-                    type="button"
-                    aria-label="删除后续消息"
-                    title="删除后续消息"
-                    onClick={() => onCancelPending(item.id)}
-                  >
-                    <Trash2 size={14} aria-hidden="true" />
-                  </button>
-                ) : null}
-              </div>
-            </article>
-          ))}
-        </div>
-      )}
+      <div className="pending-input-queue__list">
+        {queuedInputs.map((item) => (
+          <article className="pending-input-card" key={item.id}>
+            <div className="pending-input-card__content">
+              <span title={item.content}>{item.content}</span>
+            </div>
+            <div className="pending-input-card__actions">
+              {canSendPending ? (
+                <button
+                  className="pending-input-card__icon"
+                  type="button"
+                  aria-label="立即发送"
+                  title="立即发送"
+                  onClick={() => onSendPending?.(item.id)}
+                >
+                  <ArrowRight size={15} aria-hidden="true" />
+                </button>
+              ) : onPromotePending ? (
+                <button
+                  className="pending-input-card__icon"
+                  type="button"
+                  aria-label="调整方向"
+                  title="立即插队发送（调整方向）"
+                  onClick={() => onPromotePending(item.id)}
+                >
+                  <ArrowRight size={15} aria-hidden="true" />
+                </button>
+              ) : null}
+              {onEditPending ? (
+                <button
+                  className="pending-input-card__icon"
+                  type="button"
+                  aria-label="编辑后续消息"
+                  title="编辑后续消息"
+                  onClick={() => onEditPending(item)}
+                >
+                  <Pencil size={14} aria-hidden="true" />
+                </button>
+              ) : null}
+              {onCancelPending ? (
+                <button
+                  className="pending-input-card__icon"
+                  type="button"
+                  aria-label="删除后续消息"
+                  title="删除后续消息"
+                  onClick={() => onCancelPending(item.id)}
+                >
+                  <Trash2 size={14} aria-hidden="true" />
+                </button>
+              ) : null}
+            </div>
+          </article>
+        ))}
+      </div>
     </section>
   );
 }
@@ -1140,6 +1120,18 @@ function buildUserAnchorPreview(
 
 function distanceFromBottom(node: HTMLElement): number {
   return Math.max(0, node.scrollHeight - node.scrollTop - node.clientHeight);
+}
+
+function conversationHasLiveOutput(
+  submitting: boolean,
+  conversation: RenderedConversationItem[],
+): boolean {
+  if (submitting) return true;
+  return conversation.some(
+    (item) =>
+      item.kind === 'assistant' &&
+      (Boolean(item.pending) || item.deliveryStatus === 'streaming'),
+  );
 }
 
 type VirtualMeasurementCache = Array<{ start: number; size: number } | undefined>;
@@ -1518,6 +1510,9 @@ function ConversationBody({
     () => expandConversation(state.conversation),
     [state.conversation],
   );
+  const liveOutput = conversationHasLiveOutput(submitting, renderedConversation);
+  const liveOutputRef = useRef(liveOutput);
+  liveOutputRef.current = liveOutput;
   const prevConversationLengthRef = useRef(renderedConversation.length);
   const userMessageAnchors = useMemo(() => {
     let order = 0;
@@ -1816,11 +1811,17 @@ function ConversationBody({
   }, [cancelScheduledAutoScroll, scopeKey]);
 
   const followOrUpdateBottomVisibility = useCallback(() => {
-    if (stickToBottomRef.current && performance.now() >= suppressStickToBottomUntilRef.current) {
+    const live = liveOutputRef.current;
+    if (
+      live &&
+      stickToBottomRef.current &&
+      performance.now() >= suppressStickToBottomUntilRef.current
+    ) {
       cancelScheduledAutoScroll();
       scrollFrameRef.current = requestAnimationFrame(() => {
         scrollFrameRef.current = null;
         if (
+          !liveOutputRef.current ||
           !stickToBottomRef.current ||
           performance.now() < suppressStickToBottomUntilRef.current
         ) {
@@ -1833,12 +1834,15 @@ function ConversationBody({
     }
     const node = scrollRef.current;
     if (!node) return;
+    const distance = distanceFromBottom(node);
+    if (!live && distance > AGENT_UI_BEHAVIOR.stickToBottomThresholdPx) {
+      stickToBottomRef.current = false;
+    }
     if (performance.now() >= programmaticScrollUntilRef.current) {
-      const nextShow =
-        distanceFromBottom(node) > AGENT_UI_BEHAVIOR.scrollToBottomButtonThresholdPx;
+      const nextShow = distance > AGENT_UI_BEHAVIOR.scrollToBottomButtonThresholdPx;
       setShowScrollToBottom((current) => (current === nextShow ? current : nextShow));
     }
-  }, [cancelScheduledAutoScroll, scrollConversationToBottom]);
+  }, [cancelScheduledAutoScroll, liveOutput, scrollConversationToBottom]);
 
   useEffect(() => {
     followOrUpdateBottomVisibility();

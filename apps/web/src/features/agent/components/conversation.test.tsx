@@ -1455,7 +1455,7 @@ describe('Conversation UX polish', () => {
     expect(screen.queryByRole('button', { name: '更多后续消息操作' })).not.toBeInTheDocument();
   });
 
-  it('renders collapsible follow-up queue header with count and toggles list visibility', () => {
+  it('renders follow-up queue items without collapsible header', () => {
     renderConversation({
       submitting: true,
       pendingInputs: [
@@ -1478,20 +1478,10 @@ describe('Conversation UX polish', () => {
       onCancelPending: () => undefined,
     });
 
-    const header = screen.getByRole('button', { name: /待发消息/ });
-    expect(header).toHaveAttribute('aria-expanded', 'true');
-    expect(header).toHaveTextContent('2');
-    expect(header).toHaveTextContent('当前任务完成后自动发送');
+    expect(screen.getByLabelText('待发消息')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /待发消息/ })).not.toBeInTheDocument();
     expect(screen.getByText('也就是test分支和master分支有没有差异')).toBeInTheDocument();
     expect(screen.getByText('顺便看下最近的提交记录')).toBeInTheDocument();
-
-    fireEvent.click(header);
-    expect(header).toHaveAttribute('aria-expanded', 'false');
-    expect(screen.queryByText('也就是test分支和master分支有没有差异')).not.toBeInTheDocument();
-
-    fireEvent.click(header);
-    expect(header).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByText('也就是test分支和master分支有没有差异')).toBeInTheDocument();
   });
 
   it('handles promote, edit back to composer, and delete actions on follow-up items', async () => {
@@ -2003,6 +1993,53 @@ describe('Conversation stick-to-bottom during streaming', () => {
       rerender(<Conversation {...baseProps} state={makeStreamingState('第一段 第二段 第三段')} />);
       raf.flushAll();
       expect(scrollContainer.scrollTop).toBe(1500);
+    } finally {
+      raf.restore();
+    }
+  });
+
+  it('does not stick to bottom when idle content grows (e.g. expanding chain-of-thought)', () => {
+    const raf = setupControlledRaf();
+    try {
+      function makeCompletedState(text: string): ComponentProps<typeof Conversation>['state'] {
+        return {
+          label: 'test',
+          subtitle: '',
+          conversation: [
+            { id: 'u-1', kind: 'user', content: '你好', createdAt: '2026-09-10T00:00:00.000Z' },
+            {
+              id: 'a-1',
+              kind: 'assistant',
+              deliveryStatus: 'completed',
+              blocks: [{ id: 't-1', type: 'text', content: text }],
+            },
+          ],
+        };
+      }
+      const baseProps: ComponentProps<typeof Conversation> = {
+        state: makeCompletedState('短回复'),
+        error: null,
+        onDismissError: () => undefined,
+        onFocusWorkbench: () => undefined,
+        prompt: '',
+        submitting: false,
+        serviceState: 'ready',
+        composerMode: 'new-run',
+        onPromptChange: () => undefined,
+        onSubmit: () => undefined,
+      };
+      const { container, rerender } = render(<Conversation {...baseProps} />);
+      const scrollContainer = container.querySelector('.conversation-scroll') as HTMLElement;
+      const metrics = setupScrollMetrics(scrollContainer, 1200);
+
+      raf.flushAll();
+      scrollContainer.scrollTop = 800;
+      fireEvent.scroll(scrollContainer);
+
+      metrics.setScrollHeight(1800);
+      rerender(<Conversation {...baseProps} state={makeCompletedState('短回复\n展开后的思维链内容')} />);
+      raf.flushAll();
+      expect(scrollContainer.scrollTop).toBe(800);
     } finally {
       raf.restore();
     }

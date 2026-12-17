@@ -1,5 +1,6 @@
 import Ansi from 'ansi-to-react';
 import { copyTextToClipboard } from '../../lib/clipboard';
+import { useInnerStickToBottom } from '../../lib/use-inner-stick-to-bottom';
 import { Check, Copy, Terminal as TerminalIcon, Trash2 } from 'lucide-react';
 import {
   createContext,
@@ -184,15 +185,18 @@ export function TerminalContent({
 }: HTMLAttributes<HTMLDivElement> & { children?: ReactNode }) {
   const { output, isStreaming, autoScroll } = useContext(TerminalContext);
   const containerRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (autoScroll && containerRef.current) {
-      containerRef.current.scrollTop = containerRef.current.scrollHeight;
-    }
-  }, [output, autoScroll]);
+  const stickBind = useInnerStickToBottom(containerRef, {
+    enabled: autoScroll && isStreaming,
+    contentKey: output,
+  });
 
   return (
-    <div className={classes('ai-terminal__content', className)} ref={containerRef} {...props}>
+    <div
+      className={classes('ai-terminal__content', className)}
+      ref={containerRef}
+      {...props}
+      {...stickBind}
+    >
       {children ?? (
         <pre className="ai-terminal__output">
           <Ansi className="ai-terminal__ansi">{output}</Ansi>

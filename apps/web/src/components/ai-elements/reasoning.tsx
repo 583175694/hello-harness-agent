@@ -5,13 +5,13 @@ import {
   memo,
   useContext,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type ComponentProps,
   type ReactNode,
 } from 'react';
+import { useInnerStickToBottom } from '../../lib/use-inner-stick-to-bottom';
 import { MarkdownContent } from '../markdown-content';
 
 type ReasoningContextValue = {
@@ -113,21 +113,17 @@ export const ReasoningContent = memo(function ReasoningContent({
 }: ComponentProps<typeof Collapsible.Content> & { children: string }) {
   const { isStreaming } = useReasoning();
   const scrollRef = useRef<HTMLDivElement>(null);
-
-  useLayoutEffect(() => {
-    const scrollElement = scrollRef.current;
-    if (!isStreaming || !scrollElement) return;
-
-    // Keep the newest reasoning token visible while the model is streaming.
-    scrollElement.scrollTop = scrollElement.scrollHeight;
-  }, [children, isStreaming]);
+  const stickBind = useInnerStickToBottom(scrollRef, {
+    enabled: isStreaming,
+    contentKey: children,
+  });
 
   return (
     <Collapsible.Content
       className={`ai-reasoning__content${className ? ` ${className}` : ''}`}
       {...props}
     >
-      <div className="ai-reasoning__content-scroll" ref={scrollRef}>
+      <div className="ai-reasoning__content-scroll" ref={scrollRef} {...stickBind}>
         <MarkdownContent>{children}</MarkdownContent>
       </div>
     </Collapsible.Content>

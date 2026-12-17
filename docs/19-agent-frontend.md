@@ -30,7 +30,10 @@ apps/web/src/
 
 ### 2.2 Workbench 双 Tab（`WorkspaceView`）与布局
 
-- **响应式布局**：桌面端（`>768px`）`ResizablePanelGroup` 约 40/60 分栏（持久化 `pipishrimp.agent.split`）；移动端（`<=768px`）切换 Bottom Sheet（`.mobile-workbench-sheet`）。
+- **桌面布局**：工作台收起时，对话和顶栏占满主区，输入框在主区居中。展开时调研默认 50/50，文件默认 40/60，优先使用用户拖动保存的 `pipishrimp.agent.split`。对话和工作台最小宽度分别为 420px 和 440px，容纳不下双栏时可在工作台和对话间切换。移动端（`<=768px`）沿用 Bottom Sheet。
+- **自动展开**：普通回答和单次搜索保持收起。调研需有至少两步计划、两个已完成且调用 ID 不同的 `web_search` 或 `web_fetch`，并有抓取到的正文片段。本轮出现可用成果时优先展示文件。等待用户确认或本轮手动收起后不自动打开。
+- **浏览与执行**：查看历史记录时，当前任务继续接收计划、审批和终态更新。通过「返回最新」恢复跟随。桌面浏览目标和开关状态按用户、会话隔离在 `sessionStorage` 中，刷新后校验目标有效性。
+- **布局回归**：启动本地 Web 开发服务（端口 4317）并安装 `agent-browser` 后，在仓库根目录执行 `node scripts/check-workbench-layout.mjs`。脚本使用预览页验证实际分栏、顶栏宽度、输入框居中和工作台交互。
 - **双 Tab**：① **`tool_results`（实时跟随）**：全宽单步详情 + 底栏 Slider（仅计 business `tool_call`，不含 `update_plan`/`tool_search`；手动拖动后 `pinned`）；② **`deliverables`（文件）**：版本切换、Markdown 悬浮目录 TOC、DOCX/PDF/XLSX/PPTX 结构预览、HTML 预览（含用户上传 HTML 附件）、**公开版本锁定分享**、**Zip 打包**与 **`export-pptx`**。
 
 ### 2.3 HTML 预览安全策略（`artifact-html-preview.constants.ts`）

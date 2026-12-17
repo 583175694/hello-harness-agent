@@ -16,7 +16,10 @@ export function applyRunSnapshotToSession(
   cursor: number,
   deps: RunReducerDeps,
 ): ApplyRunSnapshotResult {
-  if (snapshot.lastEventSequence < cursor) {
+  if (
+    (sessionState.activeRunId && sessionState.activeRunId !== snapshot.runId) ||
+    snapshot.lastEventSequence < cursor
+  ) {
     return {
       skipped: true,
       nextCursor: cursor,
@@ -48,9 +51,19 @@ export function applyRunSnapshotToSession(
     };
   }
 
+  const previous =
+    sessionState.workbench?.runId === snapshot.runId ? sessionState.workbench : undefined;
   const workbenchDraft = restored.workbench
     ? {
         ...restored.workbench,
+        ...(previous
+          ? {
+              open: previous.open,
+              activeView: previous.activeView,
+              followMode: previous.followMode,
+              ...(previous.followMode === 'pinned' ? { focusTarget: previous.focusTarget } : {}),
+            }
+          : {}),
         runId: snapshot.runId,
         activityStatus,
         ...(snapshot.control?.phase ? { controlPhase: snapshot.control.phase } : {}),
@@ -74,6 +87,7 @@ export function applyRunSnapshotToSession(
   );
   const item = {
     ...deps.preferRicherAssistant(existingAssistant, restored),
+    runId: snapshot.runId,
     pending: active,
     ...(workbench ? { workbench } : {}),
   };

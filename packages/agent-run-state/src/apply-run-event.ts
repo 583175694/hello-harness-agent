@@ -62,7 +62,10 @@ export function applyRunEventToSession(
   task: string,
   deps: RunReducerDeps,
 ): ApplyRunEventResult {
-  if (event.seq <= cursor) {
+  if (
+    (sessionState.activeRunId && sessionState.activeRunId !== event.runId) ||
+    event.seq <= cursor
+  ) {
     return {
       sessionState,
       pendingInputs,
@@ -261,7 +264,7 @@ export function applyRunEventToSession(
       plan: payload.plan,
     };
     const workbench =
-      sessionState.workbench ??
+      (sessionState.workbench?.runId === event.runId ? sessionState.workbench : undefined) ??
       ({
         runId: event.runId,
         title: '执行计划',
@@ -271,10 +274,13 @@ export function applyRunEventToSession(
         executions: [],
         followMode: 'auto',
         sources: [],
-        open: true,
+        open: false,
       } satisfies WorkbenchState);
     return {
-      sessionState: { ...sessionState, workbench: { ...workbench, plan } },
+      sessionState: {
+        ...sessionState,
+        workbench: deps.mergeWorkbenchDeliverables({ ...workbench, plan }, sessionState.workbench),
+      },
       pendingInputs,
       sessionPending: true,
       nextCursor: event.seq,
@@ -317,25 +323,26 @@ export function applyRunEventToSession(
         : 'interrupt' in event.payload
           ? event.payload.interrupt
           : control.activeInterrupt;
-    const workbench = sessionState.workbench
-      ? {
-          ...sessionState.workbench,
-          activityStatus:
-            control.state === 'paused' ||
-            control.state === 'pause_requested' ||
-            control.state === 'resuming' ||
-            control.state === 'waiting_for_user'
-              ? control.state
-              : ('running' as const),
-          controlPhase: control.phase,
-          activeInterrupt:
-            event.type === 'interrupt.resolved' || event.type === 'interrupt.cancelled'
-              ? undefined
-              : 'interrupt' in event.payload
-                ? event.payload.interrupt
-                : control.activeInterrupt,
-        }
-      : sessionState.workbench;
+    const workbench =
+      sessionState.workbench?.runId === event.runId
+        ? {
+            ...sessionState.workbench,
+            activityStatus:
+              control.state === 'paused' ||
+              control.state === 'pause_requested' ||
+              control.state === 'resuming' ||
+              control.state === 'waiting_for_user'
+                ? control.state
+                : ('running' as const),
+            controlPhase: control.phase,
+            activeInterrupt:
+              event.type === 'interrupt.resolved' || event.type === 'interrupt.cancelled'
+                ? undefined
+                : 'interrupt' in event.payload
+                  ? event.payload.interrupt
+                  : control.activeInterrupt,
+          }
+        : undefined;
     return {
       sessionState: {
         ...sessionState,
@@ -379,6 +386,8 @@ export function applyRunEventToSession(
       sessionState.workbench,
     );
     workbench.runId = event.runId;
+    if (workbench.focusTarget)
+      workbench.focusTarget = { ...workbench.focusTarget, runId: event.runId };
     workbench.executions = workbench.executions.map((item) => ({
       ...item,
       runId: event.runId,
@@ -405,9 +414,10 @@ export function applyRunEventToSession(
     event.type === 'run.cancelled'
   ) {
     const status = runTerminalStatus(event.type);
-    const workbench = sessionState.workbench
-      ? { ...sessionState.workbench, activityStatus: status as WorkbenchState['activityStatus'] }
-      : undefined;
+    const workbench =
+      sessionState.workbench?.runId === event.runId
+        ? { ...sessionState.workbench, activityStatus: status as WorkbenchState['activityStatus'] }
+        : undefined;
     return {
       sessionState: {
         ...sessionState,
@@ -415,7 +425,7 @@ export function applyRunEventToSession(
         activeInterrupt: undefined,
         workbench,
         conversation: sessionState.conversation.map((item) =>
-          item.kind === 'assistant' && item.pending
+          item.kind === 'assistant' && item.pending && (!item.runId || item.runId === event.runId)
             ? {
                 ...item,
                 pending: false,

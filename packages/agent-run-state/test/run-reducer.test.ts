@@ -77,3 +77,76 @@ describe('applyRunSnapshotToSession', () => {
     expect(result.skipped).toBe(true);
   });
 });
+
+describe('workbench run ownership', () => {
+  const plan = { plan: [{ step: '查阅资料', status: 'in_progress' }] };
+  const prior = {
+    runId: 'old',
+    title: '',
+    subtitle: '',
+    activeView: 'deliverables',
+    open: true,
+    followMode: 'pinned',
+    executions: [],
+    sources: [],
+  } as const;
+  it('creates a closed plan for the new run without changing the old message', () => {
+    const result = applyRunEventToSession(
+      's1',
+      {
+        ...baseState(),
+        activeRunId: 'r1',
+        workbench: { ...prior, executions: [], sources: [] },
+      },
+      [],
+      true,
+      {
+        type: 'plan.updated',
+        runId: 'r1',
+        seq: 1,
+        payload: { type: 'plan.updated', ...plan },
+      } as never,
+      0,
+      '',
+      emptyDeps(),
+    );
+    expect(result.sessionState.workbench).toMatchObject({ runId: 'r1', plan, open: false });
+  });
+  it('passes a plan-only snapshot through the persisted message adapter', () => {
+    const deps = emptyDeps();
+    applyRunSnapshotToSession(
+      's1',
+      baseState(),
+      {
+        runId: 'r1',
+        assistantMessageId: 'a1',
+        status: 'running',
+        lastEventSequence: 1,
+        plan,
+      } as never,
+      [],
+      0,
+      deps,
+    );
+    expect(deps.toConversationItem).toHaveBeenCalledWith(
+      expect.objectContaining({
+        metadata: expect.objectContaining({ plan }),
+      }),
+    );
+  });
+  it('does not terminate another run when a late terminal event arrives', () => {
+    const state = { ...baseState(), activeRunId: 'r1' };
+    const result = applyRunEventToSession(
+      's1',
+      state,
+      [],
+      true,
+      { type: 'run.completed', runId: 'old', seq: 1 } as never,
+      0,
+      '',
+      emptyDeps(),
+    );
+    expect(result.sessionState).toEqual(state);
+    expect(result.sessionPending).toBe(true);
+  });
+});

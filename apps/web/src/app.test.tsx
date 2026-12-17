@@ -1360,6 +1360,8 @@ describe('R1 workbench shell', () => {
       expect(screen.getByRole('textbox', { name: '任务输入' })).toHaveTextContent(''),
     );
     await waitFor(() => expect(screen.getByText('你好，我已经接入模型了。')).toBeInTheDocument());
+    expect(screen.queryByRole('complementary', {name:/实时跟随/})).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button',{name:'打开工作台'}));
     expect(screen.getByRole('complementary', { name: /实时跟随/ })).toHaveClass('is-open');
     expect(screen.getByText('市场数据来源')).toBeInTheDocument();
     expect(screen.queryByText('思考过程')).not.toBeInTheDocument();

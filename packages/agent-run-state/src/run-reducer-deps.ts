@@ -75,6 +75,7 @@ export function buildSnapshotPersistedMessage(
       deliveryStatus: snapshotDeliveryStatus(snapshot.status),
       runId: snapshot.runId,
       blocks: snapshot.blocks,
+      ...(snapshot.plan ? { plan: snapshot.plan } : {}),
       ...(snapshot.error &&
       typeof snapshot.error.code === 'string' &&
       typeof snapshot.error.detail === 'string'

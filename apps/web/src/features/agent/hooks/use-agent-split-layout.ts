@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import {
   useDefaultLayout,
   type Layout,
@@ -56,7 +56,13 @@ export const agentSplitLayoutStorage: LayoutStorage = {
   },
 };
 
-export function useAgentSplitLayout() {
+export function panelBounds(width: number) {
+  return { min: Math.max(32, 42000 / width), max: Math.min(55, 100 - 44000 / width) };
+}
+export function useAgentSplitLayout(open: boolean, width: number, research: boolean) {
+  const [opening, setOpening] = useState({ open, research });
+  if (open !== opening.open) setOpening({ open, research });
+
   const { defaultLayout: persistedLayout, onLayoutChanged: persistLayout } = useDefaultLayout({
     id: AGENT_SPLIT_GROUP_ID,
     panelIds: [...AGENT_SPLIT_PANEL_IDS],
@@ -64,12 +70,14 @@ export function useAgentSplitLayout() {
     onlySaveAfterUserInteractions: true,
   });
 
-  const defaultLayout = useMemo(
-    () =>
-      persistedLayout ??
-      layoutFromConversationPercent(readStoredConversationPercent() ?? DEFAULT_AGENT_SPLIT.conversation),
-    [persistedLayout],
-  );
+  const defaultLayout = useMemo(() => {
+    const { min, max } = panelBounds(Math.max(860, width));
+    const preferred =
+      readStoredConversationPercent() ??
+      persistedLayout?.conversation ??
+      (opening.research ? 50 : 40);
+    return layoutFromConversationPercent(Math.min(max, Math.max(min, preferred)));
+  }, [width, opening.research, persistedLayout]);
 
   const onLayoutChanged = (layout: Layout, meta: LayoutChangedMeta) => {
     persistLayout(layout, meta);

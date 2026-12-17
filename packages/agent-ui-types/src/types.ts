@@ -122,6 +122,7 @@ export type ToolCallView = {
   terminal?: BashTerminalView;
   /** create_file / create_report 等工具完成后关联的 Artifact，用于实时跟随内联预览。 */
   artifactId?: string;
+  previewArtifactId?: string;
 };
 
 export type SourceView = {

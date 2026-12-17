@@ -310,7 +310,7 @@ describe('Composer image paste', () => {
         onAttachmentSelected={onAttachmentSelected}
       />,
     );
-    const event = new Event('paste', { bubbles: true, cancelable: true });
+    const event = new ClipboardEvent('paste', { bubbles: true, cancelable: true });
     Object.defineProperty(event, 'clipboardData', {
       value: { files: [], getData: () => '普通文本' },
     });
@@ -323,7 +323,7 @@ describe('Composer image paste', () => {
   it('keeps exactly 4000 Unicode code points as a normal paste', () => {
     const onAttachmentSelected = vi.fn();
     const text = '😀'.repeat(4_000);
-    const event = new Event('paste', { bubbles: true, cancelable: true });
+    const event = new ClipboardEvent('paste', { bubbles: true, cancelable: true });
     Object.defineProperty(event, 'clipboardData', {
       value: { files: [], getData: () => text },
     });
@@ -346,7 +346,7 @@ describe('Composer image paste', () => {
     const onAttachmentSelected = vi.fn();
     const text = `任务\n${'😀'.repeat(3_998)}\n结束`;
     expect([...text].length).toBe(4_004);
-    const event = new Event('paste', { bubbles: true, cancelable: true });
+    const event = new ClipboardEvent('paste', { bubbles: true, cancelable: true });
     Object.defineProperty(event, 'clipboardData', {
       value: { files: [], getData: () => text },
     });
@@ -405,7 +405,7 @@ describe('Composer image paste', () => {
       />,
     );
     const makePasteEvent = () => {
-      const event = new Event('paste', { bubbles: true, cancelable: true });
+      const event = new ClipboardEvent('paste', { bubbles: true, cancelable: true });
       Object.defineProperty(event, 'clipboardData', {
         value: { files: [], getData: () => text },
       });
@@ -454,7 +454,7 @@ describe('Composer image paste', () => {
     const onAttachmentSelected = vi.fn();
     const getData = vi.fn(() => 'a'.repeat(4_001));
     const image = new File(['image'], '', { type: 'image/png' });
-    const event = new Event('paste', { bubbles: true, cancelable: true });
+    const event = new ClipboardEvent('paste', { bubbles: true, cancelable: true });
     Object.defineProperty(event, 'clipboardData', {
       value: { files: [image], getData },
     });
@@ -494,7 +494,7 @@ describe('Composer image paste', () => {
         onAttachmentSelected={onAttachmentSelected}
       />,
     );
-    const event = new Event('paste', { bubbles: true, cancelable: true });
+    const event = new ClipboardEvent('paste', { bubbles: true, cancelable: true });
     Object.defineProperty(event, 'clipboardData', {
       value: { files: [], getData: () => text },
     });

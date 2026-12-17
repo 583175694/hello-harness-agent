@@ -23,3 +23,30 @@ export function useSessionSidebarOpen() {
 
   return { sessionSidebarOpen, setSessionSidebarOpen, toggleSessionSidebar };
 }
+
+// Only the effective visibility changes while a narrow workbench is open.
+// An explicit toggle takes precedence and still updates the saved preference.
+export function useWorkbenchSidebar(open: boolean) {
+  const saved = useSessionSidebarOpen();
+  const [override, setOverride] = useState(false);
+  const [narrow, setNarrow] = useState(false);
+  useEffect(() => {
+    const media = window.matchMedia?.('(min-width: 769px) and (max-width: 1131px)');
+    if (!media) return;
+    const sync = () => setNarrow(media.matches);
+    sync();
+    media.addEventListener('change', sync);
+    return () => media.removeEventListener('change', sync);
+  }, []);
+  useEffect(() => {
+    if (!open) setOverride(false);
+  }, [open]);
+  const sessionSidebarOpen = saved.sessionSidebarOpen && (!open || !narrow || override);
+  return {
+    sessionSidebarOpen,
+    toggleSessionSidebar: () => {
+      setOverride(true);
+      saved.setSessionSidebarOpen(!sessionSidebarOpen);
+    },
+  };
+}

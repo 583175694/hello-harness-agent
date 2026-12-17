@@ -1,3 +1,4 @@
+import { runOutputs } from '../model/workbench-selection';
 import {
   ArrowUpRight,
   BookOpen,
@@ -11,6 +12,8 @@ import {
   Globe,
   Image as ImageIcon,
   Link2,
+  ListOrdered,
+  ChevronDown,
   PanelRight,
   Pencil,
   Presentation,
@@ -151,6 +154,8 @@ export function resolveArtifactForTool(
 }
 
 type WorkbenchShellProps = {
+  offsets?: Map<string, number>;
+  resumeText?: string;
   state: WorkbenchState;
   onClose: () => void;
   onViewChange: (view: WorkspaceView) => void;
@@ -158,12 +163,18 @@ type WorkbenchShellProps = {
   onResumeAutoFollow?: () => void;
   onReviseArtifact?: (artifact: ArtifactRef) => void;
   onRestoreArtifact?: (artifact: ArtifactRef) => void;
+  onSelectArtifact?: (id: string) => void;
+  thisRunOnly?: boolean;
   onArtifactDetailClose?: () => void;
   onDownloadAll?: () => void;
 };
 
 /** 输入框等 App 层 state 变化时不应带动整块 Workbench 重绘（尤其预览 Markdown）。 */
-function workbenchShellPropsAreEqual(prev: WorkbenchShellProps, next: WorkbenchShellProps): boolean {
+function workbenchShellPropsAreEqual(
+  prev: WorkbenchShellProps,
+  next: WorkbenchShellProps,
+): boolean {
+  if (prev.resumeText !== next.resumeText || prev.thisRunOnly !== next.thisRunOnly) return false;
   if (prev.state === next.state) return true;
   const a = prev.state;
   const b = next.state;
@@ -191,19 +202,18 @@ export const WorkbenchShell = memo(function WorkbenchShell({
   onClose,
   onViewChange,
   onExecutionSelect,
+  offsets,
+  resumeText,
   onResumeAutoFollow,
   onReviseArtifact,
   onRestoreArtifact,
+  onSelectArtifact,
+  thisRunOnly,
   onArtifactDetailClose,
   onDownloadAll,
 }: WorkbenchShellProps) {
-  const toolIndex = resolveToolCallIndex(
-    state.executions,
-    state.focusTarget,
-    state.artifacts,
-  );
-  const showToolSlider =
-    state.activeView === 'tool_results' && state.executions.length > 1;
+  const toolIndex = resolveToolCallIndex(state.executions, state.focusTarget, state.artifacts);
+  const showToolSlider = state.activeView === 'tool_results' && state.executions.length > 1;
   const runStillActive =
     state.activityStatus === 'running' ||
     state.activityStatus === 'queued' ||
@@ -217,6 +227,38 @@ export const WorkbenchShell = memo(function WorkbenchShell({
     state.followMode === 'pinned' &&
     onResumeAutoFollow &&
     (behindLatest || runStillActive);
+  const currentTool = state.executions[toolIndex];
+  const intent = useRef(false);
+  const viewport = useRef<HTMLDivElement>(null);
+  const readingId =
+    state.activeView === 'deliverables'
+      ? state.focusTarget?.kind === 'artifact'
+        ? state.focusTarget.artifactId
+        : 'list'
+      : currentTool?.toolCallId;
+  const scrollKey = JSON.stringify([state.runId, state.activeView, readingId]);
+  useLayoutEffect(() => {
+    intent.current = false;
+    const panel = viewport.current;
+    if (!panel || !state.open) return;
+    const top = offsets?.get(scrollKey) ?? 0;
+    panel.scrollTop = top;
+    if (!top || !offsets) return;
+    // Normalized file previews load asynchronously inside their own scroll container.
+    const restore = () => {
+      const child = panel.querySelector<HTMLElement>(
+        '.deliverables-preview-panel--markdown,.deliverables-preview-panel--text,.deliverable-preview-markdown-body',
+      );
+      if (child) child.scrollTop = top;
+      return Boolean(child);
+    };
+    if (restore() || state.activeView !== 'deliverables') return;
+    const observer = new MutationObserver(() => {
+      if (restore()) observer.disconnect();
+    });
+    observer.observe(panel, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, [scrollKey, offsets, state.open, state.activeView]);
   const tabListId = useId();
   const visibleTabs = useMemo(
     () =>
@@ -262,7 +304,45 @@ export const WorkbenchShell = memo(function WorkbenchShell({
           </header>
           <div className="workspace-content workbench-stage flex min-h-0 flex-1 flex-col overflow-hidden">
             <div
+              ref={viewport}
               key={state.activeView}
+              onWheelCapture={() => {
+                intent.current = true;
+              }}
+              onPointerDownCapture={() => {
+                intent.current = true;
+              }}
+              onKeyDownCapture={(e) => {
+                intent.current = [
+                  'PageUp',
+                  'PageDown',
+                  'ArrowUp',
+                  'ArrowDown',
+                  'Home',
+                  'End',
+                  ' ',
+                ].includes(e.key);
+              }}
+              onScrollCapture={(e) => {
+                const el = e.target as HTMLElement;
+                if (
+                  offsets &&
+                  (el === e.currentTarget ||
+                    el.matches(
+                      '.deliverables-preview-panel--markdown,.deliverables-preview-panel--text,.deliverable-preview-markdown-body',
+                    ))
+                ) {
+                  offsets.set(scrollKey, el.scrollTop);
+                  if (offsets.size > 100) offsets.delete(offsets.keys().next().value!);
+                }
+                if (!intent.current || state.followMode !== 'auto') return;
+                if (el.scrollHeight <= el.clientHeight) return;
+                intent.current = false;
+                if (state.activeView === 'tool_results' && currentTool)
+                  onExecutionSelect(currentTool);
+                else if (state.focusTarget?.kind === 'artifact')
+                  onSelectArtifact?.(state.focusTarget.artifactId);
+              }}
               className="workbench-tabpanel workbench-tabpanel--animated min-h-0 flex-1 overflow-y-auto"
               role="tabpanel"
               id={WORKBENCH_TAB_PANEL_ID[state.activeView]}
@@ -273,18 +353,20 @@ export const WorkbenchShell = memo(function WorkbenchShell({
                 toolIndex={toolIndex}
                 onReviseArtifact={onReviseArtifact}
                 onRestoreArtifact={onRestoreArtifact}
+                onSelectArtifact={onSelectArtifact}
+                thisRunOnly={thisRunOnly}
                 onArtifactDetailClose={onArtifactDetailClose}
                 onDownloadAll={onDownloadAll}
               />
             </div>
-            {showResumeAutoFollow ? (
+            {showResumeAutoFollow || resumeText ? (
               <div className="workbench-follow-resume-float">
                 <button
                   type="button"
                   className="workbench-follow-resume-fab"
                   onClick={onResumeAutoFollow}
                 >
-                  回到最新
+                  {resumeText ?? '回到最新'}
                 </button>
               </div>
             ) : null}
@@ -423,9 +505,31 @@ function ToolCallSliderFooter({
   const canNext = index < max;
   return (
     <footer className="workbench-tool-slider">
-      <div className="workbench-tool-slider__label">
-        步骤 {index + 1} / {executions.length}
-      </div>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <button type="button" className="workbench-tool-slider__label wb-history-trigger">
+            <ListOrdered size={15} aria-hidden /> 执行记录 {index + 1} / {executions.length}
+            <ChevronDown size={14} aria-hidden />
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent side="top" align="start" className="wb-history" aria-label="执行记录">
+          {executions.map((item, i) => (
+            <DropdownMenuItem
+              className="wb-history-item"
+              key={item.toolCallId}
+              aria-current={i === index ? 'step' : undefined}
+              onSelect={() => onIndexChange(i)}
+            >
+              <span>{i + 1}</span>
+              <span className="wb-history-title" title={item.title}>
+                {item.title}
+              </span>
+              <span data-status={item.status}>{TOOL_STATUS_COPY[item.status]}</span>
+              <span>{item.status === 'running' ? '' : item.elapsed}</span>
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
       <div className="workbench-tool-slider__row">
         <button
           className="icon-button workbench-tool-slider__step"
@@ -466,6 +570,8 @@ function WorkbenchActiveView({
   toolIndex,
   onReviseArtifact,
   onRestoreArtifact,
+  onSelectArtifact,
+  thisRunOnly,
   onArtifactDetailClose,
   onDownloadAll,
 }: {
@@ -473,6 +579,8 @@ function WorkbenchActiveView({
   toolIndex: number;
   onReviseArtifact?: (artifact: ArtifactRef) => void;
   onRestoreArtifact?: (artifact: ArtifactRef) => void;
+  onSelectArtifact?: (id: string) => void;
+  thisRunOnly?: boolean;
   onArtifactDetailClose?: () => void;
   onDownloadAll?: () => void;
 }) {
@@ -482,6 +590,8 @@ function WorkbenchActiveView({
         state={state}
         onRevise={onReviseArtifact}
         onRestore={onRestoreArtifact}
+        onSelectArtifact={onSelectArtifact}
+        thisRunOnly={thisRunOnly}
         onDetailClose={onArtifactDetailClose}
         onDownloadAll={onDownloadAll}
       />
@@ -1092,10 +1202,13 @@ function formatArtifactSize(size: number): string {
 }
 
 function collectDeliverableArtifacts(state: WorkbenchState): ArtifactRef[] {
-  if (state.artifactSeries?.length) {
-    return state.artifactSeries.flatMap((series) => series.versions);
-  }
-  return state.artifacts ?? [];
+  const files = new Map(
+    [
+      ...(state.artifacts ?? []),
+      ...(state.artifactSeries?.flatMap((series) => series.versions) ?? []),
+    ].map((a) => [a.artifactId, a]),
+  );
+  return [...files.values()].filter((a) => a.status !== 'deleted');
 }
 
 export function workbenchHasDeliverablesTab(state: WorkbenchState): boolean {
@@ -1136,46 +1249,47 @@ function DeliverablesPageHeader({
 }
 
 function deliverablesForList(state: WorkbenchState): ArtifactRef[] {
-  if (state.artifactSeries?.length) {
-    return state.artifactSeries
-      .map((series) => {
-        const current = series.versions.find((item) => item.artifactId === series.currentArtifactId);
-        return current ?? series.versions.at(-1);
-      })
-      .filter((item): item is ArtifactRef => Boolean(item));
-  }
-  return state.artifacts ?? [];
+  const current = new Map(
+    state.artifactSeries?.map((series) => [series.seriesId, series.currentArtifactId]),
+  );
+  return collectDeliverableArtifacts(state).filter(
+    (a) => !a.seriesId || !current.has(a.seriesId) || current.get(a.seriesId) === a.artifactId,
+  );
 }
 
 function DeliverablesView({
   state,
   onRevise,
   onRestore,
+  onSelectArtifact,
+  thisRunOnly,
   onDetailClose,
   onDownloadAll,
 }: {
   state: WorkbenchState;
   onRevise?: (artifact: ArtifactRef) => void;
   onRestore?: (artifact: ArtifactRef) => void;
+  onSelectArtifact?: (id: string) => void;
+  thisRunOnly?: boolean;
   onDetailClose?: () => void;
   onDownloadAll?: () => void;
 }) {
   const allArtifacts = collectDeliverableArtifacts(state);
-  const listArtifacts = deliverablesForList(state);
+  const outputs = thisRunOnly ? runOutputs(state) : [];
+  const listArtifacts = outputs.length ? outputs : deliverablesForList(state);
   const focusArtifactId =
     state.focusTarget?.kind === 'artifact' ? state.focusTarget.artifactId : undefined;
-  const [detailArtifactId, setDetailArtifactId] = useState<string | null>(
-    () => focusArtifactId ?? null,
-  );
-
-  useEffect(() => {
-    if (focusArtifactId) setDetailArtifactId(focusArtifactId);
-  }, [focusArtifactId]);
+  const [localId, setLocalId] = useState<string | null>(focusArtifactId ?? null);
+  const detailArtifactId = onSelectArtifact ? (focusArtifactId ?? null) : localId;
+  function setDetailArtifactId(id: string | null) {
+    if (id && onSelectArtifact) onSelectArtifact(id);
+    else setLocalId(id);
+  }
 
   const detailArtifact =
     detailArtifactId !== null
-      ? allArtifacts.find((item) => item.artifactId === detailArtifactId) ??
-        listArtifacts.find((item) => item.artifactId === detailArtifactId)
+      ? (allArtifacts.find((item) => item.artifactId === detailArtifactId) ??
+        listArtifacts.find((item) => item.artifactId === detailArtifactId))
       : undefined;
 
   const seriesVersions =
@@ -1199,7 +1313,14 @@ function DeliverablesView({
   if (!detailArtifact) {
     return (
       <div className="deliverables-view deliverables-view--list">
-        {listArtifacts.length >= 2 && onDownloadAll ? (
+        {outputs.length ? (
+          <div className="deliverables-list-header">
+            <strong>本次生成 · {outputs.length} 个文件</strong>
+            <button type="button" className="secondary-button" onClick={onDetailClose}>
+              查看全部文件
+            </button>
+          </div>
+        ) : listArtifacts.length >= 2 && onDownloadAll ? (
           <div className="deliverables-list-header">
             <span className="deliverables-list-header__count">
               共 {listArtifacts.length} 个文件
@@ -1207,6 +1328,7 @@ function DeliverablesView({
             <button
               type="button"
               className="secondary-button deliverables-bundle-button"
+              title="下载本会话全部文件"
               onClick={onDownloadAll}
             >
               <Download size={14} aria-hidden="true" />
@@ -1533,8 +1655,11 @@ const ArtifactTextPreview = memo(function ArtifactTextPreview({
   fileKind: string;
   fileName: string;
 }) {
+  const [retry, setRetry] = useState(0);
   const [state, setState] = useState<
-    { status: 'loading' } | { status: 'ready'; content: string } | { status: 'error'; message: string }
+    | { status: 'loading' }
+    | { status: 'ready'; content: string }
+    | { status: 'error'; message: string }
   >({ status: 'loading' });
 
   useEffect(() => {
@@ -1553,7 +1678,7 @@ const ArtifactTextPreview = memo(function ArtifactTextPreview({
       }
     })();
     return () => controller.abort();
-  }, [artifactId]);
+  }, [artifactId, retry]);
 
   if (state.status === 'loading') {
     return <DeliverablePreviewSkeleton />;
@@ -1563,6 +1688,16 @@ const ArtifactTextPreview = memo(function ArtifactTextPreview({
       <div className="deliverables-preview-panel deliverables-preview-panel--error" role="alert">
         <strong>无法内联预览</strong>
         <span>{state.message}</span>
+        <button className="secondary-button" type="button" onClick={() => setRetry((n) => n + 1)}>
+          重试预览
+        </button>
+        <button
+          className="secondary-button"
+          type="button"
+          onClick={() => void downloadArtifact(artifactId)}
+        >
+          下载文件
+        </button>
       </div>
     );
   }
@@ -1690,73 +1825,89 @@ const ArtifactHtmlPreview = memo(function ArtifactHtmlPreview({
   prev.artifact.fileName === next.artifact.fileName,
 );
 
-const ArtifactImagePreview = memo(function ArtifactImagePreview({
-  artifact,
-  previewUrl,
-}: {
-  artifact: ArtifactRef;
-  previewUrl: string;
-}) {
-  const [imageState, setImageState] = useState<'loading' | 'ready' | 'error'>('loading');
-  const [objectUrl, setObjectUrl] = useState<string | null>(null);
+const ArtifactImagePreview = memo(
+  function ArtifactImagePreview({
+    artifact,
+    previewUrl,
+  }: {
+    artifact: ArtifactRef;
+    previewUrl: string;
+  }) {
+    const [retry, setRetry] = useState(0);
+    const [imageState, setImageState] = useState<'loading' | 'ready' | 'error'>('loading');
+    const [objectUrl, setObjectUrl] = useState<string | null>(null);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    setImageState('loading');
-    setObjectUrl((previous) => {
-      if (previous) URL.revokeObjectURL(previous);
-      return null;
-    });
-    void (async () => {
-      try {
-        const url = await loadArtifactPreviewImageObjectUrl(artifact.artifactId, controller.signal);
-        if (controller.signal.aborted) {
-          URL.revokeObjectURL(url);
-          return;
-        }
-        setObjectUrl(url);
-      } catch {
-        if (controller.signal.aborted) return;
-        setImageState('error');
-      }
-    })();
-    return () => {
-      controller.abort();
+    useEffect(() => {
+      const controller = new AbortController();
+      setImageState('loading');
       setObjectUrl((previous) => {
         if (previous) URL.revokeObjectURL(previous);
         return null;
       });
-    };
-  }, [artifact.artifactId]);
+      void (async () => {
+        try {
+          const url = await loadArtifactPreviewImageObjectUrl(
+            artifact.artifactId,
+            controller.signal,
+          );
+          if (controller.signal.aborted) {
+            URL.revokeObjectURL(url);
+            return;
+          }
+          setObjectUrl(url);
+        } catch {
+          if (controller.signal.aborted) return;
+          setImageState('error');
+        }
+      })();
+      return () => {
+        controller.abort();
+        setObjectUrl((previous) => {
+          if (previous) URL.revokeObjectURL(previous);
+          return null;
+        });
+      };
+    }, [artifact.artifactId, retry]);
 
-  return (
-    <div className="deliverables-preview-panel deliverables-preview-panel--image">
-      {imageState === 'loading' ? <DeliverablePreviewSkeleton overlay /> : null}
-      {imageState === 'error' ? (
-        <div className="deliverables-preview-panel deliverables-preview-panel--error" role="alert">
-          <strong>图片预览加载失败</strong>
-          <span>请使用「在新窗口打开」或「下载」查看 {artifact.fileName}。</span>
-          <a className="secondary-button" href={previewUrl} target="_blank" rel="noreferrer">
-            在新窗口打开
-          </a>
-        </div>
-      ) : null}
-      {objectUrl ? (
-        <img
-          className={`deliverables-preview-image ${imageState === 'ready' ? 'is-ready' : ''}`}
-          src={objectUrl}
-          alt={artifact.logicalName ?? artifact.fileName}
-          onLoad={() => setImageState('ready')}
-          onError={() => setImageState('error')}
-        />
-      ) : null}
-    </div>
-  );
-}, (prev, next) =>
-  prev.previewUrl === next.previewUrl &&
-  prev.artifact.artifactId === next.artifact.artifactId &&
-  prev.artifact.fileName === next.artifact.fileName &&
-  prev.artifact.logicalName === next.artifact.logicalName,
+    return (
+      <div className="deliverables-preview-panel deliverables-preview-panel--image">
+        {imageState === 'loading' ? <DeliverablePreviewSkeleton overlay /> : null}
+        {imageState === 'error' ? (
+          <div
+            className="deliverables-preview-panel deliverables-preview-panel--error"
+            role="alert"
+          >
+            <strong>图片预览加载失败</strong>
+            <button
+              className="secondary-button"
+              type="button"
+              onClick={() => setRetry((n) => n + 1)}
+            >
+              重试预览
+            </button>
+            <span>请使用「在新窗口打开」或「下载」查看 {artifact.fileName}。</span>
+            <a className="secondary-button" href={previewUrl} target="_blank" rel="noreferrer">
+              在新窗口打开
+            </a>
+          </div>
+        ) : null}
+        {objectUrl ? (
+          <img
+            className={`deliverables-preview-image ${imageState === 'ready' ? 'is-ready' : ''}`}
+            src={objectUrl}
+            alt={artifact.logicalName ?? artifact.fileName}
+            onLoad={() => setImageState('ready')}
+            onError={() => setImageState('error')}
+          />
+        ) : null}
+      </div>
+    );
+  },
+  (prev, next) =>
+    prev.previewUrl === next.previewUrl &&
+    prev.artifact.artifactId === next.artifact.artifactId &&
+    prev.artifact.fileName === next.artifact.fileName &&
+    prev.artifact.logicalName === next.artifact.logicalName,
 );
 
 function ArtifactFallbackPreview({

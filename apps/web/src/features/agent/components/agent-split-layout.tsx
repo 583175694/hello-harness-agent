@@ -6,7 +6,7 @@ import {
   ResizablePanelGroup,
   useGroupRef,
 } from '../../../components/ui/resizable';
-import { useAgentSplitLayout } from '../hooks/use-agent-split-layout';
+import { panelBounds, useAgentSplitLayout } from '../hooks/use-agent-split-layout';
 
 /** Vitest/jsdom 下 react-resizable-panels 无法稳定挂载，回退旧 grid 布局。 */
 const useLegacySplitLayout = import.meta.env.MODE === 'test';
@@ -33,13 +33,17 @@ function useIsMobileViewport(): boolean {
 }
 
 export function AgentSplitLayout({
+  initialView,
+  waiting,
   workbenchPresent,
   workbenchOpen,
   conversation,
   workbench,
   onWorkbenchClose,
 }: {
-  /** 当前 Run 是否已有 workbench 投影（含收起态） */
+  /** 仅在打开时选择初始分栏比例。 */
+  initialView?: 'tool_results' | 'deliverables';
+  waiting?: boolean;
   workbenchPresent: boolean;
   /** 用户是否展开工作台 */
   workbenchOpen: boolean;
@@ -48,7 +52,27 @@ export function AgentSplitLayout({
   onWorkbenchClose?: () => void;
 }) {
   const isMobile = useIsMobileViewport();
-  const { defaultLayout: openLayout, onLayoutChanged } = useAgentSplitLayout();
+  const element = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(1100);
+  useLayoutEffect(() => {
+    const el = element.current;
+    if (!el || isMobile || useLegacySplitLayout) return;
+    const measure = () => setWidth(el.clientWidth);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [isMobile]);
+  const compact = width < 860 && workbenchOpen && !isMobile;
+  const { min, max } = panelBounds(Math.max(860, width));
+  const { defaultLayout: openLayout, onLayoutChanged } = useAgentSplitLayout(
+    workbenchOpen,
+    width,
+    initialView === 'tool_results',
+  );
+  const split = workbenchOpen && !compact;
+  const layout = compact ? { conversation: 0, workbench: 100 } : split ? openLayout : SOLO_LAYOUT;
+
   const groupRef = useGroupRef();
   const [isAnimating, setIsAnimating] = useState(false);
   const prevWorkbenchOpenRef = useRef(workbenchOpen);
@@ -64,16 +88,19 @@ export function AgentSplitLayout({
   );
 
   const handleLayoutChanged = useCallback(
-    (layout: { conversation?: number; workbench?: number }, meta: { isUserInteraction: boolean }) => {
-      if (!workbenchOpen) return;
+    (
+      layout: { conversation?: number; workbench?: number },
+      meta: { isUserInteraction: boolean },
+    ) => {
+      if (!split || !meta.isUserInteraction) return;
       onLayoutChanged(layout, meta);
     },
-    [workbenchOpen, onLayoutChanged],
+    [split, onLayoutChanged],
   );
 
   // Workbench 展开/收起只改 Panel 比例，避免切换另一套 DOM 树导致 Conversation remount。
   useLayoutEffect(() => {
-    if (useLegacySplitLayout || !workbenchPresent || isMobile) {
+    if (useLegacySplitLayout || isMobile) {
       prevWorkbenchOpenRef.current = workbenchOpen;
       return;
     }
@@ -88,10 +115,18 @@ export function AgentSplitLayout({
         animTimerRef.current = null;
       }, 240);
     }
-    groupRef.current?.setLayout(workbenchOpen ? openLayout : SOLO_LAYOUT);
-  }, [workbenchOpen, workbenchPresent, isMobile, openLayout, groupRef]);
+    // The separator mounts in this commit. Wait for the group to register its new constraints.
+    const frame = requestAnimationFrame(() => {
+      groupRef.current?.setLayout(
+        compact ? { conversation: 0, workbench: 100 } : workbenchOpen ? openLayout : SOLO_LAYOUT,
+      );
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [workbenchOpen, compact, isMobile, openLayout, groupRef]);
 
-  if (!workbenchPresent) {
+  // Desktop always keeps Conversation as the direct panel child so it stretches
+  // across the whole column and retains its editor when the first result arrives.
+  if (!workbenchPresent && isMobile) {
     return (
       <div className="workbench-grid without-workbench min-h-0 min-w-0 flex-1 overflow-hidden">
         {conversation}
@@ -141,31 +176,43 @@ export function AgentSplitLayout({
       className={`agent-split-layout min-h-0 min-w-0 flex-1${workbenchOpen ? '' : ' agent-split-layout--workbench-collapsed'}${isAnimating ? ' agent-split-layout--animating' : ''}`}
       id="pipishrimp-agent-split"
       groupRef={groupRef}
+      elementRef={element}
       orientation="horizontal"
-      defaultLayout={workbenchOpen ? openLayout : SOLO_LAYOUT}
+      defaultLayout={layout}
       onLayoutChanged={handleLayoutChanged}
     >
       <ResizablePanel
         id="conversation"
+        inert={compact}
+        aria-hidden={compact}
         className="agent-split-panel agent-split-panel--conversation"
-        minSize={workbenchOpen ? '28%' : '100%'}
-        maxSize={workbenchOpen ? '55%' : '100%'}
+        minSize={compact ? '0%' : split ? min + '%' : '100%'}
+        maxSize={compact ? '0%' : split ? max + '%' : '100%'}
       >
         {conversation}
       </ResizablePanel>
-      {workbenchOpen ? <ResizableHandle withHandle /> : null}
+      {split ? <ResizableHandle withHandle /> : null}
       <ResizablePanel
         id="workbench"
         className="agent-split-panel agent-split-panel--workbench"
-        minSize={workbenchOpen ? '45%' : '0%'}
+        minSize={compact ? '100%' : split ? 100 - max + '%' : '0%'}
         maxSize={workbenchOpen ? undefined : '0%'}
         style={workbenchOpen ? undefined : { overflow: 'hidden', flexGrow: 0 }}
       >
         <div
-          className="agent-split-workbench-host h-full min-h-0"
+          className="agent-split-workbench-host flex flex-col h-full min-h-0"
           aria-hidden={workbenchOpen ? undefined : true}
           {...(!workbenchOpen ? { inert: true as unknown as boolean } : {})}
         >
+          {compact ? (
+            <button
+              type="button"
+              className="secondary-button self-start m-2"
+              onClick={onWorkbenchClose}
+            >
+              {waiting ? '返回对话处理待确认事项' : '返回对话'}
+            </button>
+          ) : null}
           {workbench}
         </div>
       </ResizablePanel>

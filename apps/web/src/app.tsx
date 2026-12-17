@@ -1,4 +1,16 @@
 import {
+  changePanel,
+  reconcilePanel,
+  resumeLabel,
+  startRun,
+  visibleWorkbench,
+  type PanelAction,
+  type WebSession,
+} from './features/agent/model/workbench-interaction';
+import { openPolicy } from './features/agent/model/workbench-open-policy';
+import { hasContent } from './features/agent/model/workbench-selection';
+import { savePanel, restorePanel, clearPanels } from './features/agent/model/workbench-storage';
+import {
   Ellipsis,
   LayoutPanelLeft,
   Menu,
@@ -12,7 +24,6 @@ import {
   X,
 } from 'lucide-react';
 import {
-  startTransition,
   useCallback,
   useEffect,
   useMemo,
@@ -124,7 +135,7 @@ import {
   streamToolTitle,
   toolRunningDetail,
 } from './features/agent/model/tool-copy';
-import { useSessionSidebarOpen } from './features/agent/hooks/use-session-sidebar-open';
+import { useWorkbenchSidebar } from './features/agent/hooks/use-session-sidebar-open';
 import {
   requestTaskNotificationPermissionOnce,
   useDocumentTitleStatus,
@@ -435,6 +446,8 @@ export function workbenchFromPersistedMessage(
       sources: [],
       followMode: 'auto',
       open: false,
+      ...(metadata.data.plan ? { plan: metadata.data.plan } : {}),
+      artifacts: artifactRefsFromAssistantBlocks(contentBlocks),
     };
   }
   const completedCount = executions.filter((execution) => execution.status === 'completed').length;
@@ -482,18 +495,9 @@ export function workbenchFromPersistedMessage(
     };
   });
   const header = workbenchHeader(executions, sourceViews);
-  const artifacts = artifactBlocks.map((block) => ({
-    artifactId: block.artifactId,
-    fileId: block.fileId,
-    fileName: block.fileName,
-    mediaType: block.mediaType,
-    fileKind: block.fileKind,
-    size: block.size,
-    status: block.status,
-    createdAt: block.createdAt,
-    ...(block.errorCode ? { errorCode: block.errorCode } : {}),
-    ...(block.lineCount !== undefined ? { lineCount: block.lineCount } : {}),
-    ...(block.characterCount !== undefined ? { characterCount: block.characterCount } : {}),
+  const artifacts = artifactRefsFromAssistantBlocks(artifactBlocks).map((a) => ({
+    ...a,
+    runId: a.runId ?? message.runId,
   }));
   return {
     runId: message.runId ?? message.id,
@@ -578,7 +582,7 @@ export function workbenchFromPersistedMessage(
     sources: sourceViews,
     ...(artifacts.length ? { artifacts } : {}),
     ...(metadata.data.plan ? { plan: metadata.data.plan } : {}),
-    open: Boolean(metadata.data.plan && !executions.length),
+    open: false,
   };
 }
 
@@ -910,6 +914,9 @@ export function applyToolEvent(
                 }
               : {}),
           ...(completedArtifactRef ? { artifactId: completedArtifactRef.artifactId } : {}),
+          ...(completedPptExport?.result.preview
+            ? { previewArtifactId: completedPptExport.result.preview.artifact.artifactId }
+            : {}),
           resultCount,
           sourceCount,
         }
@@ -1037,8 +1044,7 @@ export function applyToolEvent(
     title: header.title,
     activityStatus: cancelledEvent ? 'cancelled' : base.activityStatus,
     subtitle: header.subtitle,
-    activeView:
-      completedArtifact || event.type === 'tool.completed' ? 'tool_results' : base.activeView,
+    activeView: base.activeView,
     executions,
     sources,
     ...(completedArtifact && base.followMode === 'auto'
@@ -1237,7 +1243,11 @@ const runReducerDeps: RunReducerDeps = {
   uniquePendingInputs,
   mergeWorkbenchDeliverables,
   applyToolEvent,
-  resolveWorkbenchOpenOnToolEvent,
+  // Desktop decides after projection, when the actual results and current panel intent are known.
+  resolveWorkbenchOpenOnToolEvent: (previous, event, options) =>
+    window.matchMedia?.('(max-width: 768px)').matches
+      ? resolveWorkbenchOpenOnToolEvent(previous, event, options)
+      : false,
   collectedArtifactFromCommandResult,
   canonicalUrl,
 };
@@ -1288,30 +1298,9 @@ function updateSessionUrl(sessionId: string | null, replace = false): void {
 export type { SessionTimeGroup };
 export { groupSessionSummaries, workbenchViewFromTarget };
 
-function clearArtifactWorkbenchFocus(workbench: WorkbenchState): WorkbenchState {
-  if (workbench.focusTarget?.kind !== 'artifact') return workbench;
-  const next = { ...workbench };
-  delete next.focusTarget;
-  return next;
-}
-
-function resumeWorkbenchAutoFollow(workbench: WorkbenchState): WorkbenchState {
-  const last = workbench.executions.at(-1);
-  return {
-    ...workbench,
-    followMode: 'auto',
-    activeView: 'tool_results',
-    ...(last
-      ? {
-          focusTarget: {
-            kind: 'tool_call' as const,
-            runId: last.runId,
-            stepId: last.stepId,
-            toolCallId: last.toolCallId,
-          },
-        }
-      : {}),
-  };
+function canAutoOpen(selected: boolean) {
+  const width = document.querySelector('.main-shell')?.clientWidth || window.innerWidth;
+  return selected && width >= 860;
 }
 
 function SessionSidebarToggleButton({
@@ -1334,11 +1323,19 @@ function SessionSidebarToggleButton({
     </button>
   );
 }
+function workbenchHint(w: WorkbenchState) {
+  const view = openPolicy(w);
+  if (view === 'deliverables') return '查看文件';
+  if (view === 'tool_results') return '查看执行详情';
+}
+
 function WorkbenchOpenButton({
   disabled,
   title,
   onClick,
+  hint,
 }: {
+  hint?: string;
   disabled: boolean;
   title: string;
   onClick: () => void;
@@ -1353,7 +1350,9 @@ function WorkbenchOpenButton({
       onClick={onClick}
     >
       <PanelRight size={20} strokeWidth={2} aria-hidden="true" />
-      <span className="workbench-open-button__label">{AGENT_UI_COPY.openWorkbenchLabel}</span>
+      <span className="workbench-open-button__label">
+        {hint ?? AGENT_UI_COPY.openWorkbenchLabel}
+      </span>
     </button>
   );
 }
@@ -1367,7 +1366,9 @@ function PersistentAgentApp() {
   const [serviceState, setServiceState] = useState<ServiceState>('checking');
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
-  const [sessionStates, setSessionStatesState] = useState<Record<string, AgentUiState>>({});
+  const authGeneration = useRef(0);
+  const [panelOffsets] = useState(() => new Map<string, number>());
+  const [sessionStates, setSessionStatesState] = useState<Record<string, WebSession>>({});
   const [sessionDetailLoadingIds, setSessionDetailLoadingIds] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
@@ -1413,7 +1414,7 @@ function PersistentAgentApp() {
   const skipClearPendingOnLoginCloseRef = useRef(false);
   const [reconnectRunId, setReconnectRunId] = useState<string | null>(null);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  const { sessionSidebarOpen, toggleSessionSidebar } = useSessionSidebarOpen();
+
   const [reasoningEffort, setReasoningEffort] = useState<ReasoningEffort>('high');
   const [models, setModels] = useState<PublicModelConfig[]>([]);
   const [selectedModel, setSelectedModel] = useState('');
@@ -1435,7 +1436,7 @@ function PersistentAgentApp() {
   const disposedRef = useRef(false);
   // 每个 Run 最后成功归约的 SSE cursor。
   const runSequencesRef = useRef<Record<string, number>>({});
-  const sessionStatesRef = useRef<Record<string, AgentUiState>>({});
+  const sessionStatesRef = useRef<Record<string, WebSession>>({});
   const pendingInputsBySessionRef = useRef<Record<string, PendingUserInputView[]>>({});
   const sessionPaginationRef = useRef<Record<string, string | undefined>>({});
   const loadingOlderSessionRef = useRef<Set<string>>(new Set());
@@ -1470,10 +1471,6 @@ function PersistentAgentApp() {
     imageAttachmentCountRef.current = images;
     fileAttachmentCountRef.current = attachments.length - images;
   }, [attachments]);
-
-  useEffect(() => {
-    sessionStatesRef.current = sessionStates;
-  }, [sessionStates]);
 
   function applyPublicAgentConfig(config: Awaited<ReturnType<typeof getPublicAgentConfig>>): void {
     const selected =
@@ -1521,9 +1518,16 @@ function PersistentAgentApp() {
   }, [authUser]);
 
   function setSessionStates(
-    update: (current: Record<string, AgentUiState>) => Record<string, AgentUiState>,
+    update: (current: Record<string, WebSession>) => Record<string, WebSession>,
   ): void {
-    const next = update(sessionStatesRef.current);
+    const prev = sessionStatesRef.current;
+    const next = update(prev);
+    if (authUser && next !== prev) {
+      for (const id of Object.keys(next)) {
+        const state = next[id];
+        if (state && state.panel !== prev[id]?.panel) savePanel(authUser.id, id, state);
+      }
+    }
     sessionStatesRef.current = next;
     setSessionStatesState(next);
   }
@@ -1571,7 +1575,12 @@ function PersistentAgentApp() {
 
   function applyRunSnapshot(sessionId: string, snapshot: RunSnapshot): void {
     const target = sessionStatesRef.current[sessionId];
-    if (!target) return;
+    if (
+      !target ||
+      (target.activeRunId && target.activeRunId !== snapshot.runId) ||
+      (!target.activeRunId && target.workbench && target.workbench.runId !== snapshot.runId)
+    )
+      return;
     const cursor = runSequencesRef.current[snapshot.runId] ?? 0;
     const currentPending = pendingInputsBySessionRef.current[sessionId] ?? EMPTY_PENDING_INPUTS;
     const result = applyRunSnapshotToSession(
@@ -1583,13 +1592,19 @@ function PersistentAgentApp() {
       runReducerDeps,
     );
     if (result.skipped) return;
+    const nextSession = reconcilePanel(
+      target,
+      result.sessionState,
+      'snapshot',
+      selectedSessionIdRef.current === sessionId,
+    );
     runSequencesRef.current[snapshot.runId] = result.nextCursor;
     if (result.pendingInputs !== currentPending) {
       setSessionPendingInputs(sessionId, result.pendingInputs);
     }
     setSessionPending(sessionId, result.sessionPending);
     setSessionStates((current) =>
-      current[sessionId] ? { ...current, [sessionId]: result.sessionState } : current,
+      current[sessionId] ? { ...current, [sessionId]: nextSession } : current,
     );
     if (result.errorDetail && selectedSessionIdRef.current === sessionId) {
       setError(result.errorDetail);
@@ -1604,6 +1619,7 @@ function PersistentAgentApp() {
     }
     const target = sessionStatesRef.current[sessionId];
     if (!target) throw new Error('RUN_EVENT_TARGET_MISSING');
+    if (!target.activeRunId && target.workbench && target.workbench.runId !== event.runId) return;
     const currentPending = pendingInputsBySessionRef.current[sessionId] ?? EMPTY_PENDING_INPUTS;
     const result = applyRunEventToSession(
       sessionId,
@@ -1617,13 +1633,29 @@ function PersistentAgentApp() {
     );
     if (result.duplicate) return;
     if (result.gap) throw new Error('RUN_EVENT_SEQUENCE_GAP');
+    const update =
+      event.type === 'plan.updated'
+        ? 'plan'
+        : event.type === 'tool.completed'
+          ? 'tool'
+          : event.type === 'run.completed'
+            ? 'completed'
+            : undefined;
+    const nextSession = update
+      ? reconcilePanel(
+          target,
+          result.sessionState,
+          update,
+          canAutoOpen(selectedSessionIdRef.current === sessionId),
+        )
+      : result.sessionState;
     runSequencesRef.current[event.runId] = result.nextCursor;
     if (result.pendingInputs !== currentPending) {
       setSessionPendingInputs(sessionId, result.pendingInputs);
     }
     setSessionPending(sessionId, result.sessionPending);
     setSessionStates((current) =>
-      current[sessionId] ? { ...current, [sessionId]: result.sessionState } : current,
+      current[sessionId] ? { ...current, [sessionId]: nextSession } : current,
     );
     if (result.errorDetail && selectedSessionIdRef.current === sessionId) {
       setError(result.errorDetail);
@@ -1663,7 +1695,12 @@ function PersistentAgentApp() {
       if (!controller.signal.aborted) setReconnectRunId(runId);
     } finally {
       delete runControllersRef.current[runId];
-      if (!controller.signal.aborted) {
+      const active = sessionStatesRef.current[sessionId]?.activeRunId;
+      if (
+        !controller.signal.aborted &&
+        sessionStatesRef.current[sessionId] &&
+        (!active || active === runId)
+      ) {
         try {
           // Terminal 后数据库是最终事实；非 Terminal 断流则用 Snapshot 补齐当前可见草稿。
           if (terminalObserved) {
@@ -1737,10 +1774,11 @@ function PersistentAgentApp() {
   // 从 API 覆盖指定会话缓存，以数据库结果作为最终事实。
   // Active Run 期间禁止旧详情覆盖本地 Live Projection，改由独立 Run Observer 负责增量恢复。
   async function hydrateRunDetail(sessionId: string, runId: string): Promise<void> {
+    if (sessionStatesRef.current[sessionId]?.activeRunId === runId) return;
     const detail = await getRunDetail(runId);
     setSessionStates((current) => {
       const state = current[sessionId];
-      if (!state) return current;
+      if (!state || state.activeRunId === runId) return current;
       let hydratedWorkbench: WorkbenchState | undefined;
       const conversation = state.conversation.map((item) => {
         if (item.kind !== 'assistant' || (item.runId ?? item.workbench?.runId) !== runId)
@@ -1795,22 +1833,19 @@ function PersistentAgentApp() {
         [sessionId]: {
           ...state,
           conversation,
-          ...(detail.context ? { context: detail.context } : {}),
-          ...(hydratedWorkbench
+          ...(state.workbench?.runId === runId && detail.context
+            ? { context: detail.context }
+            : {}),
+          ...(hydratedWorkbench && state.workbench?.runId === runId
             ? {
                 workbench: mergeWorkbenchDeliverables(
                   {
                     ...hydratedWorkbench,
-                    ...(state.workbench?.runId === runId
-                      ? {
-                          open: state.workbench.open,
-                          activeView: state.workbench.activeView,
-                          followMode: state.workbench.followMode,
-                          ...(state.workbench.focusTarget
-                            ? { focusTarget: state.workbench.focusTarget }
-                            : {}),
-                        }
-                      : {}),
+                    open: state.workbench.open,
+                    activeView: state.workbench.activeView,
+                    followMode: state.workbench.followMode,
+                    activityStatus: state.workbench.activityStatus,
+                    focusTarget: state.workbench.focusTarget,
                   },
                   state.workbench,
                 ),
@@ -1843,8 +1878,15 @@ function PersistentAgentApp() {
       });
     }
     try {
+      const generation = authGeneration.current;
+      const beforeRun = sessionStatesRef.current[sessionId]?.activeRunId;
       const pageSize = 100;
       const firstPage = await getSession(sessionId, undefined, { limit: pageSize });
+      if (
+        generation !== authGeneration.current ||
+        beforeRun !== sessionStatesRef.current[sessionId]?.activeRunId
+      )
+        return;
       const session = firstPage.session;
       sessionPaginationRef.current[sessionId] = session.pagination?.nextBefore;
       setSessionNextBefore((current) => ({
@@ -1884,17 +1926,20 @@ function PersistentAgentApp() {
             item,
           ),
         );
+        // Keep older, paginated messages while refreshing the newest page after a run.
+        if (session.pagination?.nextBefore && conversation[0]?.createdAt) {
+          const oldest = conversation[0].createdAt;
+          const loadedIds = new Set(restoredConversation.map((item) => item.id));
+          restoredConversation.unshift(
+            ...currentConversation.filter(
+              (item) => item.createdAt && item.createdAt < oldest && !loadedIds.has(item.id),
+            ),
+          );
+        }
         const activeWorkbench = current[sessionId]?.workbench;
-        const restoredItem =
-          (activeWorkbench
-            ? conversation.find(
-                (item) =>
-                  item.kind === 'assistant' &&
-                  (item.workbench?.runId === activeWorkbench.runId ||
-                    item.id === activeWorkbench.runId),
-              )
-            : undefined) ??
-          [...conversation].reverse().find((item) => item.kind === 'assistant' && item.workbench);
+        const restoredItem = [...restoredConversation]
+          .reverse()
+          .find((item) => item.kind === 'assistant' && item.workbench);
         const restoredWorkbench =
           restoredItem?.kind === 'assistant' ? restoredItem.workbench : undefined;
         const sessionArtifacts = session.artifactSeries.flatMap((series) => series.versions);
@@ -1902,7 +1947,9 @@ function PersistentAgentApp() {
           .reverse()
           .find((message) => message.role === 'assistant' && message.runId)?.runId;
         const workbenchBase =
-          restoredWorkbench ??
+          (restoredWorkbench?.runId === activeWorkbench?.runId && activeWorkbench?.executions.length
+            ? activeWorkbench
+            : restoredWorkbench) ??
           (sessionArtifacts.length
             ? {
                 runId: latestAssistantRunId ?? session.id,
@@ -1925,30 +1972,34 @@ function PersistentAgentApp() {
           )
           .find((parsed) => parsed?.success && parsed.data.context)?.data?.context;
         const cachedContext = current[sessionId]?.context ?? persistedContext;
-        return {
-          ...current,
-          [sessionId]: {
-            label: session.title,
-            subtitle: '',
-            conversation: restoredConversation,
-            ...(session.activeRun ? { activeRunId: session.activeRun.runId } : { activeRunId: undefined }),
-            ...(workbenchBase
-              ? {
-                  workbench: mergeWorkbenchDeliverables(
-                    {
-                      ...workbenchBase,
-                      open: activeWorkbench?.open ?? workbenchBase.open ?? false,
-                      activeView: activeWorkbench?.activeView ?? workbenchBase.activeView,
-                    },
-                    activeWorkbench,
-                    { artifactSeries: session.artifactSeries },
-                  ),
-                }
-              : {}),
-            ...(cachedContext ? { context: cachedContext } : {}),
-            autoOpenSuppressedRunIds: current[sessionId]?.autoOpenSuppressedRunIds,
-          },
+        let loaded: WebSession = {
+          label: session.title,
+          subtitle: '',
+          conversation: restoredConversation,
+          ...(session.activeRun
+            ? { activeRunId: session.activeRun.runId }
+            : { activeRunId: undefined }),
+          ...(workbenchBase
+            ? {
+                workbench: mergeWorkbenchDeliverables(
+                  {
+                    ...workbenchBase,
+                    open: false,
+                  },
+                  activeWorkbench,
+                  { artifactSeries: session.artifactSeries },
+                ),
+              }
+            : {}),
+          ...(cachedContext ? { context: cachedContext } : {}),
+          autoOpenSuppressedRunIds: current[sessionId]?.autoOpenSuppressedRunIds,
         };
+        const previous = current[sessionId];
+        if (session.activeRun && session.activeRun.runId !== loaded.workbench?.runId)
+          loaded = startRun(loaded, session.activeRun.runId);
+        if (previous) loaded = reconcilePanel(previous, loaded, 'restore', false);
+        else if (authUser) loaded = restorePanel(authUser.id, sessionId, loaded);
+        return { ...current, [sessionId]: loaded };
       });
       if (session.activeRun) {
         setSessionPending(sessionId, true);
@@ -1957,6 +2008,9 @@ function PersistentAgentApp() {
       const latestAssistantRunId = [...session.messages]
         .reverse()
         .find((message) => message.role === 'assistant' && message.runId)?.runId;
+      const viewed = sessionStatesRef.current[sessionId]?.panel?.viewingRunId;
+      if (viewed && viewed !== latestAssistantRunId)
+        void hydrateRunDetail(sessionId, viewed).catch(() => undefined);
       if (latestAssistantRunId) {
         void hydrateRunDetail(sessionId, latestAssistantRunId).catch(() => undefined);
       }
@@ -2123,71 +2177,39 @@ function PersistentAgentApp() {
     setFindTargetMessageId(messageId);
   }
 
-  // 从内联 Tool Activity 打开并定位当前会话的 Workbench 调用详情。
-  function focusCurrentWorkbench(target: WorkbenchFocusTarget): void {
-    const sessionId = selectedSessionIdRef.current ?? selectedSessionId;
-    if (!sessionId) return;
-    void hydrateRunDetail(sessionId, target.runId).catch(() => undefined);
-    startTransition(() => {
-      setSessionStates((current) => {
-        const state = current[sessionId];
-        if (!state) return current;
-        const historicalItem = state.conversation.find(
-          (item) =>
-            item.kind === 'assistant' &&
-            (item.workbench?.runId === target.runId ||
-              item.runId === target.runId ||
-              item.id === target.runId),
-        );
-        const historical =
-          historicalItem?.kind === 'assistant' ? historicalItem.workbench : undefined;
-        const workbench = state.workbench?.runId === target.runId ? state.workbench : historical;
-        if (!workbench) return current;
-        const activeView = workbenchViewFromTarget(target.kind);
-        return {
-          ...current,
-          [sessionId]: {
-            ...state,
-            workbench: mergeWorkbenchDeliverables(
-              {
-                ...workbench,
-                open: true,
-                activeView,
-                focusTarget: target,
-                followMode: 'pinned',
-              },
-              state.workbench,
-            ),
-          },
-        };
-      });
+  function dispatchPanel(action: PanelAction, id = selectedSessionIdRef.current) {
+    if (!id) return;
+    if (action.type === 'close' && document.activeElement?.closest('.agent-split-workbench-host')) {
+      requestAnimationFrame(() =>
+        document
+          .querySelector<HTMLButtonElement>('.topbar .workbench-open-button')
+          ?.focus({ preventScroll: true }),
+      );
+    }
+    setSessionStates((current) => {
+      const s = current[id];
+      if (!s) return current;
+      return { ...current, [id]: changePanel(s, action) };
     });
+    if (action.type === 'focus' || action.type === 'open') {
+      const s = sessionStatesRef.current[id];
+      const runId = s?.panel?.viewingRunId ?? s?.workbench?.runId;
+      if (runId) void hydrateRunDetail(id, runId).catch(() => undefined);
+    }
   }
 
-  function openCurrentWorkbenchPanel(): void {
-    const sessionId = selectedSessionIdRef.current ?? selectedSessionId;
-    if (!sessionId) return;
-    startTransition(() => {
-      setSessionStates((current) => {
-        const state = current[sessionId];
-        if (!state?.workbench) return current;
-        return {
-          ...current,
-          [sessionId]: {
-            ...state,
-            workbench: { ...state.workbench, open: true },
-          },
-        };
-      });
-    });
-    const runId = sessionStatesRef.current[sessionId]?.workbench?.runId;
-    if (runId) void hydrateRunDetail(sessionId, runId).catch(() => undefined);
+  function focusCurrentWorkbench(target: WorkbenchFocusTarget) {
+    dispatchPanel({ type: 'focus', target });
+  }
+  function openCurrentWorkbenchPanel() {
+    dispatchPanel({ type: 'open' });
   }
 
   // 删除确认后的会话，并按最新列表决定恢复落点。
   async function removeSession(sessionId: string): Promise<void> {
     try {
       await deleteSession(sessionId);
+      if (authUser) clearPanels(authUser.id, sessionId);
       clearSessionDraft(draftScopeKey(sessionId));
       setSessionStates((current) => {
         const next = { ...current };
@@ -2530,13 +2552,12 @@ function PersistentAgentApp() {
         return {
           ...current,
           [targetId]: {
-            ...target,
-            activeRunId: run.runId,
+            ...startRun(target, run.runId),
             conversation: target.conversation.map((item) =>
               item.id === localUserId
                 ? { ...item, id: run.userMessageId }
                 : item.id === localAssistantId
-                  ? { ...item, id: run.assistantMessageId }
+                  ? { ...item, id: run.assistantMessageId, runId: run.runId }
                   : item,
             ),
           },
@@ -2674,13 +2695,12 @@ function PersistentAgentApp() {
         return {
           ...current,
           [sessionId]: {
-            ...target,
-            activeRunId: run.runId,
+            ...startRun(target, run.runId),
             conversation: target.conversation.map((item) =>
               prevUserId && item.id === prevUserId
                 ? { ...item, id: run.userMessageId }
                 : item.id === localAssistantId
-                  ? { ...item, id: run.assistantMessageId }
+                  ? { ...item, id: run.assistantMessageId, runId: run.runId }
                   : item,
             ),
           },
@@ -2845,7 +2865,7 @@ function PersistentAgentApp() {
   const isSharedSessionView = Boolean(
     selectedSessionId && !sessions.some((session) => session.id === selectedSessionId),
   );
-  const uiState = selectedSessionId
+  const uiState: WebSession = selectedSessionId
     ? (sessionStates[selectedSessionId] ?? {
         label: sessions.find((session) => session.id === selectedSessionId)?.title ?? '加载中…',
         subtitle: '',
@@ -2865,8 +2885,10 @@ function PersistentAgentApp() {
   const pendingInputs = selectedSessionId
     ? (pendingInputsBySession[selectedSessionId] ?? EMPTY_PENDING_INPUTS)
     : EMPTY_PENDING_INPUTS;
-  const workbenchPresent = Boolean(uiState.workbench);
-  const workbenchOpen = Boolean(uiState.workbench?.open);
+  const panelState = visibleWorkbench(uiState);
+  const workbenchPresent = hasContent(panelState);
+  const workbenchOpen = Boolean(panelState?.open && workbenchPresent);
+  const { sessionSidebarOpen, toggleSessionSidebar } = useWorkbenchSidebar(workbenchOpen);
   const hasRunningTask =
     draftPending ||
     Object.values(pendingSessions).some(Boolean) ||
@@ -2933,33 +2955,10 @@ function PersistentAgentApp() {
       if (event.key === '.' && !event.shiftKey) {
         const currentId = selectedSessionIdRef.current;
         if (!currentId) return;
-        const currentWb = sessionStatesRef.current[currentId]?.workbench;
-        if (!currentWb) return;
+        const current = sessionStatesRef.current[currentId];
+        if (!current || !hasContent(visibleWorkbench(current))) return;
         event.preventDefault();
-        startTransition(() => {
-          setSessionStates((current) => {
-            const state = current[currentId];
-            if (!state?.workbench) return current;
-            const nextOpen = !state.workbench.open;
-            return {
-              ...current,
-              [currentId]: {
-                ...state,
-                ...(!nextOpen
-                  ? {
-                      autoOpenSuppressedRunIds: [
-                        ...new Set([
-                          ...(state.autoOpenSuppressedRunIds ?? []),
-                          state.workbench.runId,
-                        ]),
-                      ],
-                    }
-                  : {}),
-                workbench: { ...state.workbench, open: nextOpen },
-              },
-            };
-          });
-        });
+        dispatchPanel({ type: visibleWorkbench(current)?.open ? 'close' : 'open' }, currentId);
         return;
       }
       if (key === 'f' && !event.shiftKey) {
@@ -2977,6 +2976,20 @@ function PersistentAgentApp() {
     return () => document.removeEventListener('keydown', handleGlobalShortcuts);
   }, [authUser, deleteTarget, findOpen, loginOpen, searchDialogOpen, settingsOpen]);
 
+  function resetSessionCache() {
+    authGeneration.current += 1;
+    Object.values(runControllersRef.current).forEach((controller) => controller.abort());
+    runControllersRef.current = {};
+    runSequencesRef.current = {};
+    pendingSessionsRef.current = {};
+    setPendingSessions({});
+    if (authUser) clearPanels(authUser.id);
+    panelOffsets.clear();
+    sessionStatesRef.current = {};
+    loadedSessionDetailsRef.current.clear();
+    setSessionStatesState({});
+  }
+
   async function handleLogout(): Promise<void> {
     if (!(await confirm(LOGOUT_CONFIRM))) return;
     try {
@@ -2989,7 +3002,7 @@ function PersistentAgentApp() {
     setAuthUser(null);
     setSessions([]);
     setSelectedSession(null);
-    setSessionStatesState({});
+    resetSessionCache();
     clearAllPendingInputs();
     updateSessionUrl(null, true);
     toast.success('已退出登录');
@@ -3002,6 +3015,7 @@ function PersistentAgentApp() {
       <Sidebar
         serviceState={serviceState}
         serviceLabel=""
+        sidebarOpen={sessionSidebarOpen}
         mobileNavOpen={mobileNavOpen}
         onClose={() => setMobileNavOpen(false)}
         sessions={sessions}
@@ -3071,7 +3085,7 @@ function PersistentAgentApp() {
           setAuthUser(null);
           setSessions([]);
           setSelectedSession(null);
-          setSessionStatesState({});
+          resetSessionCache();
           clearAllPendingInputs();
           updateSessionUrl(null, true);
           toast.success('已退出登录');
@@ -3116,22 +3130,9 @@ function PersistentAgentApp() {
         <AgentSplitLayout
           workbenchPresent={workbenchPresent}
           workbenchOpen={workbenchOpen}
-          onWorkbenchClose={() => {
-            if (!selectedSessionId) return;
-            startTransition(() => {
-              setSessionStates((current) => {
-                const state = current[selectedSessionId];
-                if (!state?.workbench) return current;
-                return {
-                  ...current,
-                  [selectedSessionId]: {
-                    ...state,
-                    workbench: { ...state.workbench, open: false },
-                  },
-                };
-              });
-            });
-          }}
+          initialView={panelState?.activeView}
+          waiting={Boolean(uiState.activeInterrupt)}
+          onWorkbenchClose={() => dispatchPanel({ type: 'close' })}
           conversation={
             <section className="conversation-column">
               <header className="topbar flex min-h-14 items-center gap-2.5 bg-surface px-5 text-text-primary max-[720px]:min-h-[58px] max-[720px]:px-4">
@@ -3154,6 +3155,13 @@ function PersistentAgentApp() {
                   </span>
                 </div>
                 <WorkbenchOpenButton
+                  hint={
+                    !workbenchOpen &&
+                    uiState.workbench &&
+                    !uiState.autoOpenSuppressedRunIds?.includes(uiState.workbench.runId)
+                      ? workbenchHint(uiState.workbench)
+                      : undefined
+                  }
                   disabled={!workbenchPresent || workbenchOpen}
                   title={
                     !workbenchPresent
@@ -3169,7 +3177,11 @@ function PersistentAgentApp() {
                 scopeKey={selectedSessionId ?? 'draft'}
                 sessionId={selectedSessionId}
                 sessionLoading={sessionContentLoading}
-                state={uiState}
+                state={
+                  uiState.workbench
+                    ? { ...uiState, workbench: { ...uiState.workbench, open: workbenchOpen } }
+                    : uiState
+                }
                 findOpen={findOpen}
                 findQuery={findQuery}
                 findTargetMessageId={findTargetMessageId}
@@ -3291,8 +3303,7 @@ function PersistentAgentApp() {
                       return {
                         ...current,
                         [sessionId]: {
-                          ...target,
-                          activeRunId: run.runId,
+                          ...startRun(target, run.runId),
                           conversation: [
                             ...target.conversation,
                             {
@@ -3404,9 +3415,14 @@ function PersistentAgentApp() {
             </section>
           }
           workbench={
-            uiState.workbench ? (
+            panelState ? (
               <WorkbenchShell
-                state={uiState.workbench}
+                key={panelState.runId}
+                offsets={panelOffsets}
+                state={panelState}
+                resumeText={resumeLabel(uiState)}
+                thisRunOnly={uiState.panel?.thisRunOnly}
+
                 onDownloadAll={
                   selectedSessionId
                     ? () => downloadSessionArtifactsBundle(selectedSessionId)
@@ -3414,101 +3430,27 @@ function PersistentAgentApp() {
                 }
                 onReviseArtifact={beginArtifactRevision}
                 onRestoreArtifact={(artifact) => void restoreArtifactVersion(artifact)}
-                onArtifactDetailClose={() => {
-                  if (!selectedSessionId) return;
-                  startTransition(() => {
-                    setSessionStates((current) => {
-                      const state = current[selectedSessionId];
-                      if (!state?.workbench) return current;
-                      return {
-                        ...current,
-                        [selectedSessionId]: {
-                          ...state,
-                          workbench: clearArtifactWorkbenchFocus(state.workbench),
-                        },
-                      };
-                    });
-                  });
-                }}
-                onViewChange={(activeView) => {
-                  if (!selectedSessionId) return;
-                  startTransition(() => {
-                    setSessionStates((current) =>
-                      current[selectedSessionId]?.workbench
-                        ? {
-                            ...current,
-                            [selectedSessionId]: {
-                              ...current[selectedSessionId],
-                              workbench: { ...current[selectedSessionId].workbench!, activeView },
-                            },
-                          }
-                        : current,
-                    );
-                  });
-                }}
-                onExecutionSelect={(tool) => {
-                  if (!selectedSessionId) return;
-                  startTransition(() => {
-                    setSessionStates((current) =>
-                      current[selectedSessionId]?.workbench
-                        ? {
-                            ...current,
-                            [selectedSessionId]: {
-                              ...current[selectedSessionId],
-                              workbench: {
-                                ...current[selectedSessionId].workbench!,
-                                followMode: 'pinned',
-                                focusTarget: {
-                                  kind: 'tool_call',
-                                  runId: tool.runId,
-                                  stepId: tool.stepId,
-                                  toolCallId: tool.toolCallId,
-                                },
-                              },
-                            },
-                          }
-                        : current,
-                    );
-                  });
-                }}
-                onResumeAutoFollow={() => {
-                  if (!selectedSessionId) return;
-                  startTransition(() => {
-                    setSessionStates((current) => {
-                      const state = current[selectedSessionId];
-                      if (!state?.workbench) return current;
-                      return {
-                        ...current,
-                        [selectedSessionId]: {
-                          ...state,
-                          workbench: resumeWorkbenchAutoFollow(state.workbench),
-                        },
-                      };
-                    });
-                  });
-                }}
-                onClose={() => {
-                  if (!selectedSessionId) return;
-                  startTransition(() => {
-                    setSessionStates((current) => {
-                      const state = current[selectedSessionId];
-                      if (!state?.workbench) return current;
-                      return {
-                        ...current,
-                        [selectedSessionId]: {
-                          ...state,
-                          autoOpenSuppressedRunIds: [
-                            ...new Set([
-                              ...(state.autoOpenSuppressedRunIds ?? []),
-                              state.workbench.runId,
-                            ]),
-                          ],
-                          workbench: { ...state.workbench, open: false },
-                        },
-                      };
-                    });
-                  });
-                }}
+                onArtifactDetailClose={() => dispatchPanel({ type: 'all' })}
+                onSelectArtifact={(artifactId) =>
+                  dispatchPanel({
+                    type: 'focus',
+                    target: { kind: 'artifact', artifactId, runId: panelState.runId },
+                  })
+                }
+                onViewChange={(view) => dispatchPanel({ type: 'tab', view })}
+                onExecutionSelect={(tool) =>
+                  dispatchPanel({
+                    type: 'focus',
+                    target: {
+                      kind: 'tool_call',
+                      runId: panelState.runId,
+                      stepId: tool.stepId,
+                      toolCallId: tool.toolCallId,
+                    },
+                  })
+                }
+                onResumeAutoFollow={() => dispatchPanel({ type: 'latest' })}
+                onClose={() => dispatchPanel({ type: 'close' })}
               />
             ) : null
           }
@@ -3593,9 +3535,9 @@ export function AppShell({ previewState }: { previewState?: AgentUiState }) {
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(Boolean(previewState?.previewSubmitting));
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  const { sessionSidebarOpen, toggleSessionSidebar } = useSessionSidebarOpen();
+
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [uiState, setUiState] = useState<AgentUiState>(previewState ?? makeFixture('empty'));
+  const [uiState, setUiState] = useState<WebSession>(previewState ?? makeFixture('empty'));
 
   useEffect(() => {
     if (previewState) return;
@@ -3609,34 +3551,14 @@ export function AppShell({ previewState }: { previewState?: AgentUiState }) {
   const composerMode =
     submitting && !uiState.activeInterrupt ? ('steer' as const) : ('new-run' as const);
 
-  // 打开 Workbench 并记录用户是否固定了当前定位。
-  function openWorkbenchPanel(): void {
-    startTransition(() => {
-      setUiState((current) => {
-        if (!current.workbench) return current;
-        return {
-          ...current,
-          workbench: { ...current.workbench, open: true },
-        };
-      });
-    });
+  function dispatchPanel(action: PanelAction) {
+    setUiState((current) => changePanel(current, action));
   }
-
-  function focusWorkbench(target: WorkbenchFocusTarget, pinned = true) {
-    setUiState((current) => {
-      if (!current.workbench || current.workbench.runId !== target.runId) return current;
-      const activeView = workbenchViewFromTarget(target.kind);
-      return {
-        ...current,
-        workbench: {
-          ...current.workbench,
-          open: true,
-          activeView,
-          focusTarget: target,
-          followMode: pinned ? 'pinned' : 'auto',
-        },
-      };
-    });
+  function openWorkbenchPanel() {
+    dispatchPanel({ type: 'open' });
+  }
+  function focusWorkbench(target: WorkbenchFocusTarget) {
+    dispatchPanel({ type: 'focus', target });
   }
 
   // 处理预览输入，追加一组不调用生产 API 的本地消息。
@@ -3673,8 +3595,10 @@ export function AppShell({ previewState }: { previewState?: AgentUiState }) {
   }
 
   const serviceLabel = SERVICE_STATE_LABELS[serviceState];
-  const workbenchPresent = Boolean(uiState.workbench);
-  const workbenchOpen = Boolean(uiState.workbench?.open);
+  const panelState = visibleWorkbench(uiState);
+  const workbenchPresent = hasContent(panelState);
+  const workbenchOpen = Boolean(panelState?.open && workbenchPresent);
+  const { sessionSidebarOpen, toggleSessionSidebar } = useWorkbenchSidebar(workbenchOpen);
   const previewWaitingForUser =
     Boolean(uiState.activeInterrupt ?? uiState.workbench?.activeInterrupt) ||
     uiState.workbench?.activityStatus === 'waiting_for_user';
@@ -3692,16 +3616,9 @@ export function AppShell({ previewState }: { previewState?: AgentUiState }) {
       if (!mod || event.altKey || event.shiftKey) return;
       if (event.key === '.') {
         event.preventDefault();
-        startTransition(() => {
-          setUiState((current) =>
-            current.workbench
-              ? {
-                  ...current,
-                  workbench: { ...current.workbench, open: !current.workbench.open },
-                }
-              : current,
-          );
-        });
+        setUiState((current) =>
+          changePanel(current, { type: visibleWorkbench(current)?.open ? 'close' : 'open' }),
+        );
       }
     };
     document.addEventListener('keydown', handlePreviewShortcuts);
@@ -3715,6 +3632,7 @@ export function AppShell({ previewState }: { previewState?: AgentUiState }) {
       <Sidebar
         serviceState={serviceState}
         serviceLabel={serviceLabel}
+        sidebarOpen={sessionSidebarOpen}
         mobileNavOpen={mobileNavOpen}
         onClose={() => setMobileNavOpen(false)}
         sessions={previewState ? PREVIEW_SIDEBAR_SESSIONS : undefined}
@@ -3735,18 +3653,9 @@ export function AppShell({ previewState }: { previewState?: AgentUiState }) {
         <AgentSplitLayout
           workbenchPresent={workbenchPresent}
           workbenchOpen={workbenchOpen}
-          onWorkbenchClose={() => {
-            startTransition(() => {
-              setUiState((current) =>
-                current.workbench
-                  ? {
-                      ...current,
-                      workbench: { ...current.workbench, open: false },
-                    }
-                  : current,
-              );
-            });
-          }}
+          initialView={panelState?.activeView}
+          waiting={Boolean(uiState.activeInterrupt)}
+          onWorkbenchClose={() => dispatchPanel({ type: 'close' })}
           conversation={
             <section className="conversation-column">
               <header className="topbar flex min-h-14 items-center gap-2.5 bg-surface px-5 text-text-primary max-[720px]:min-h-[58px] max-[720px]:px-4">
@@ -3785,7 +3694,11 @@ export function AppShell({ previewState }: { previewState?: AgentUiState }) {
               </header>
               <Conversation
                 scopeKey="preview"
-                state={uiState}
+                state={
+                  uiState.workbench
+                    ? { ...uiState, workbench: { ...uiState.workbench, open: workbenchOpen } }
+                    : uiState
+                }
                 error={error}
                 onDismissError={() => setError(null)}
                 onFocusWorkbench={(target) => focusWorkbench(target)}
@@ -3836,65 +3749,35 @@ export function AppShell({ previewState }: { previewState?: AgentUiState }) {
             </section>
           }
           workbench={
-            uiState.workbench ? (
+            panelState ? (
               <WorkbenchShell
-                state={uiState.workbench}
+                key={panelState.runId}
+                state={panelState}
+                resumeText={resumeLabel(uiState)}
+                thisRunOnly={uiState.panel?.thisRunOnly}
+
                 onDownloadAll={() => toast('预览模式不支持实际打包下载')}
-                onArtifactDetailClose={() =>
-                  startTransition(() =>
-                    setUiState((current) =>
-                      current.workbench
-                        ? {
-                            ...current,
-                            workbench: clearArtifactWorkbenchFocus(current.workbench),
-                          }
-                        : current,
-                    ),
-                  )
-                }
-                onViewChange={(activeView) =>
-                  startTransition(() =>
-                    setUiState((current) =>
-                      current.workbench
-                        ? { ...current, workbench: { ...current.workbench, activeView } }
-                        : current,
-                    ),
-                  )
-                }
-                onExecutionSelect={(tool) =>
-                  focusWorkbench({
-                    kind: 'tool_call',
-                    runId: tool.runId,
-                    stepId: tool.stepId,
-                    toolCallId: tool.toolCallId,
+                onArtifactDetailClose={() => dispatchPanel({ type: 'all' })}
+                onSelectArtifact={(artifactId) =>
+                  dispatchPanel({
+                    type: 'focus',
+                    target: { kind: 'artifact', artifactId, runId: panelState.runId },
                   })
                 }
-                onResumeAutoFollow={() => {
-                  startTransition(() => {
-                    setUiState((current) =>
-                      current.workbench
-                        ? { ...current, workbench: resumeWorkbenchAutoFollow(current.workbench) }
-                        : current,
-                    );
-                  });
-                }}
-                onClose={() =>
-                  startTransition(() =>
-                    setUiState((current) => {
-                      if (!current.workbench) return current;
-                      return {
-                        ...current,
-                        autoOpenSuppressedRunIds: [
-                          ...new Set([
-                            ...(current.autoOpenSuppressedRunIds ?? []),
-                            current.workbench.runId,
-                          ]),
-                        ],
-                        workbench: { ...current.workbench, open: false },
-                      };
-                    }),
-                  )
+                onViewChange={(view) => dispatchPanel({ type: 'tab', view })}
+                onExecutionSelect={(tool) =>
+                  dispatchPanel({
+                    type: 'focus',
+                    target: {
+                      kind: 'tool_call',
+                      runId: panelState.runId,
+                      stepId: tool.stepId,
+                      toolCallId: tool.toolCallId,
+                    },
+                  })
                 }
+                onResumeAutoFollow={() => dispatchPanel({ type: 'latest' })}
+                onClose={() => dispatchPanel({ type: 'close' })}
               />
             ) : null
           }
@@ -3908,6 +3791,7 @@ export function AppShell({ previewState }: { previewState?: AgentUiState }) {
 function Sidebar({
   serviceState,
   serviceLabel,
+  sidebarOpen,
   mobileNavOpen,
   onClose,
   sessions,
@@ -3927,6 +3811,7 @@ function Sidebar({
 }: {
   serviceState: ServiceState;
   serviceLabel: string;
+  sidebarOpen: boolean;
   mobileNavOpen: boolean;
   onClose: () => void;
   sessions?: SessionSummary[];
@@ -4039,6 +3924,7 @@ function Sidebar({
   return (
     <>
       <aside
+        inert={!sidebarOpen && !mobileNavOpen}
         className={`session-sidebar flex h-screen min-h-screen min-w-0 flex-col overflow-hidden bg-sidebar max-[720px]:fixed max-[720px]:inset-y-0 max-[720px]:left-0 max-[720px]:z-20 max-[720px]:w-[min(286px,86vw)] max-[720px]:-translate-x-[102%] max-[720px]:transition-transform ${mobileNavOpen ? 'session-sidebar--open max-[720px]:translate-x-0' : ''}`}
       >
         <div className="session-sidebar__inner flex h-full min-h-0 w-[252px] min-w-[252px] flex-col p-[22px_0_16px_14px]">

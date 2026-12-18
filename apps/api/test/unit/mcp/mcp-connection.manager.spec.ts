@@ -3,6 +3,7 @@ import type { Logger } from 'nestjs-pino';
 import {
   MCP_CATALOG_CACHE_TTL_MS,
   McpConnectionManager,
+  isTushareMcpUrl,
 } from '../../../src/mcp/mcp-connection.manager';
 import type {
   McpServerConfigRecord,
@@ -181,5 +182,14 @@ describe('McpConnectionManager SWR cache & parallel reconcile', () => {
     const next = await manager.reconcile('u1');
     expect(next.mode).toBe('synced');
     expect(mockListTools).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('isTushareMcpUrl', () => {
+  it('recognizes the official host and the xiaodefa proxy, ignoring the token', () => {
+    expect(isTushareMcpUrl('https://api.tushare.pro')).toBe(true);
+    expect(isTushareMcpUrl('https://t.xiaodefa.top/mcp?token=secret')).toBe(true);
+    expect(isTushareMcpUrl('https://example.com/mcp')).toBe(false);
+    expect(isTushareMcpUrl('not a url')).toBe(false);
   });
 });

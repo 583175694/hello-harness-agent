@@ -565,6 +565,13 @@ function filterTools(tools: ListedMcpTool[], enabled: string[] | null, disabled:
   });
 }
 
+const TUSHARE_MCP_HOSTS = new Set(['api.tushare.pro', 't.xiaodefa.top']);
+
+export function isTushareMcpUrl(url: string): boolean {
+  if (!URL.canParse(url)) return false;
+  return TUSHARE_MCP_HOSTS.has(new URL(url).hostname);
+}
+
 function toCatalogEntry(
   config: McpServerConfig,
   tool: ListedMcpTool,
@@ -579,9 +586,7 @@ function toCatalogEntry(
   return {
     publicName: publicToolName(config.serverName, tool.name),
     serverName: config.serverName,
-    ...(URL.canParse(config.url) && new URL(config.url).origin === 'https://api.tushare.pro'
-      ? { tushare: true }
-      : {}),
+    ...(isTushareMcpUrl(config.url) ? { tushare: true } : {}),
     rawName: tool.name,
     description: tool.description ?? '',
     parameters,

@@ -60,3 +60,27 @@ Tushare MCP (index_daily / trade_cal / daily_info / daily / index_member_all)
 - 协议与流式解析：`packages/agent-conversation/test/market-answer.test.ts`
 - 后端投影与收口：`apps/api/test/unit/agent-runtime/market-recap.spec.ts`、`apps/api/test/unit/agent-runtime/agent-runtime.service.spec.ts`
 - 前端图表与交互：`apps/web/src/features/agent/components/market-chart.test.tsx`
+
+## 5. TODO
+
+### P0 · 现有复盘补齐
+
+1. **成交额柱容错**：`daily_info` 缺最新交易日时，`amounts.every(Boolean)` 会整图隐藏（会话 `636a0c05-…` 缺 `20261218`）。改为有几天画几天，缺失日留空并标注未披露；`index_daily` 的 `vol` / `amount` 纳入协议，可兜底或切换指数自身量能。
+2. **补强 `modelFacts`**：压缩消除了计算幻觉，但丢掉个股中位数、涨跌停家数、涨跌区间分布、分市场成交额/换手、历史量价。后端算好再喂模型，涨跌分布图同步展示涨跌停与中位数。
+3. **前端小修**：`MarketAnswer` 分开渲染已完成正文与 `pending`，恢复 `--pending` 样式，`aria-live` 只挂在流式块上；行业图折叠态标明领涨 / 领跌，避免和展开后的排序语义不一致。
+
+### P1 · 数据源解耦
+
+现在只认 `origin === 'https://api.tushare.pro'`，再加白名单 `trade_cal` / `index_daily` / `daily_info` / `daily` / `index_member_all`。换代理 URL 或其他金融 MCP 即失效。
+
+- MCP 配置声明 `adapter`（如 `tushare`、`ifind`），不再绑死域名。
+- 字段映射拆成 `MarketDataAdapter`，各数据源映射到同一 `MarketSlice`。
+- 未声明适配器时，用行情字段特征（`trade_date` / `close` / `pct_chg`）兜底识别。
+
+### P2 · 规范内扩展 Tushare 能力
+
+专用组件继续保零幻觉和交互；长尾查询不锁死在三大指数日线。
+
+- **专用图表做厚**：`PriceCard` 支持任意 `ts_code`（个股 / ETF / 行业指数）和成交量；按需加资金流、估值分位。
+- **通用 BI Slot 兜底**：折线、柱状、堆叠、排行榜承接财报、宏观等长尾查询。
+- **Slot 插槽**：协议改为 `slots`，占位符统一 `[[slot:<id>]]`；后端 `SlotProjector` 插件化，前端按 `type` 注册表渲染。见 `docs/agent-design-issues.md` `#15`。

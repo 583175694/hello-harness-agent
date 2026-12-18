@@ -220,3 +220,63 @@ it('publishes only verified views and closes a fully sourced simple recap, not c
   expect(recap.canFinish('请复盘一下今天 A 股')).toBe(true);
   expect(recap.canFinish('复盘今日 A 股并写 PPT')).toBe(false);
 });
+
+it('parses native Tushare {code, data: {fields, items}} tables from proxy MCPs', () => {
+  const recap = project();
+  const idx = pending(
+    'index_daily',
+    {
+      code: 0,
+      msg: null,
+      data: {
+        fields: ['symbol', 'trade_date', 'close', 'pre_close', 'pct_chg'],
+        items: quotes.map((q) => ['000001.SH', q.trade_date, q.close, q.pre_close, q.pct_chg]),
+      },
+    },
+    { ts_code: '000001.SH' },
+  );
+  const info = pending('daily_info', {
+    code: 0,
+    msg: null,
+    data: {
+      fields: ['trade_date', 'symbol', 'ts_name', 'com_count', 'amount', 'vol', 'exchange'],
+      items: [
+        ['20261221', null, '上海A股', 1700, 4184.89, 384.27, 'SH'],
+        ['20261221', null, '科创板', 618, 2025.0, 38.97, 'SH'],
+        ['20261221', null, '股票', 2359, 6211.12, 423.45, 'SH'],
+        ['20261221', null, '主板', 1496, 3906.06, 364.92, 'SZ'],
+        ['20261221', null, '创业板', 1412, 3364.52, 157.18, 'SZ'],
+        ['20261221', null, '深圳市场', 2908, 7270.59, null, 'SZ'],
+      ],
+    },
+  });
+  const stocks = Array.from({ length: 1200 }, (_, i) => [600000 + i + '.SH', '20261221', i % 2 ? 1 : -1]);
+  const d = pending(
+    'daily',
+    { code: 0, msg: null, data: { fields: ['ts_code', 'trade_date', 'pct_chg'], items: stocks } },
+    { trade_date: '20261221', fields: ['ts_code', 'trade_date', 'pct_chg'] },
+  );
+  const mem = pending(
+    'index_member_all',
+    {
+      code: 0,
+      msg: null,
+      data: {
+        fields: ['ts_code', 'l1_code', 'l1_name', 'in_date', 'out_date'],
+        items: stocks.map(([code], i) => [code, '801010.SI', '行业' + (i % 6), '20200101', '']),
+      },
+    },
+    { is_new: 'Y' },
+  );
+  recap.project([idx, info, d, mem]);
+  expect(market(idx)?.series?.[0]?.code).toBe('000001.SH');
+  expect(market(info)?.turnover).toEqual([{ date: '20261221', sh: 6211.12, sz: 7270.59 }]);
+  expect(market(info)?.boards?.items.map((b) => b.code)).toEqual([
+    'SH_A',
+    'SZ_MAIN',
+    'SZ_GEM',
+    'SH_KCB',
+  ]);
+  expect(market(d)?.breadth?.up).toBe(600);
+  expect(market(mem)?.industries?.groups).toHaveLength(6);
+});

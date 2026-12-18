@@ -22,7 +22,7 @@ function date(value: unknown): value is string {
 function indices(rows: Row[], args: Row): MarketSlice | undefined {
   const series = [];
   for (const code of codes) {
-    const matches = rows.filter((r) => (r.ts_code ?? args.ts_code) === code);
+    const matches = rows.filter((r) => (r.ts_code ?? r.symbol ?? args.ts_code ?? args.symbol) === code);
     if (matches.length < 6 || matches.some((r) => !date(r.trade_date))) continue;
     const points = matches
       .sort((a, b) => String(a.trade_date).localeCompare(String(b.trade_date)))
@@ -62,13 +62,72 @@ function nonNegativeNumber(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
 }
 
+function extractRows(raw: unknown): Row[] | undefined {
+  if (Array.isArray(raw)) {
+    if (
+      !raw.length ||
+      raw.length > 10000 ||
+      raw.some((r) => !r || typeof r !== 'object' || Array.isArray(r))
+    )
+      return;
+    return raw as Row[];
+  }
+  if (raw && typeof raw === 'object') {
+    const obj = raw as Record<string, unknown>;
+    if (obj.code !== undefined && obj.code !== 0) return;
+    const inner = obj.data;
+    if (!inner || typeof inner !== 'object' || Array.isArray(inner)) return;
+    const { fields, items } = inner as Record<string, unknown>;
+    if (
+      !Array.isArray(fields) ||
+      !fields.length ||
+      fields.some((f) => typeof f !== 'string') ||
+      !Array.isArray(items) ||
+      !items.length ||
+      items.length > 10000
+    )
+      return;
+    const rows: Row[] = [];
+    for (const item of items) {
+      if (!Array.isArray(item)) return;
+      const row: Row = {};
+      for (let i = 0; i < fields.length; i++) {
+        row[fields[i] as string] = item[i];
+      }
+      rows.push(row);
+    }
+    return rows;
+  }
+  return;
+}
+
+function resolveDailyInfoCode(r: Row): string | undefined {
+  if (typeof r.ts_code === 'string' && r.ts_code) return r.ts_code;
+  const name = typeof r.ts_name === 'string' ? r.ts_name.trim() : '';
+  const ex = typeof r.exchange === 'string' ? r.exchange.trim().toUpperCase() : '';
+  if (!name) return;
+  if (ex === 'SH') {
+    if (name === '股票' || name === '上海市场') return 'SH_MARKET';
+    if (name === '上海A股') return 'SH_A';
+    if (name === '上海B股') return 'SH_B';
+    if (name === '科创板') return 'SH_KCB';
+  }
+  if (ex === 'SZ') {
+    if (name === '深圳市场' || name === '股票') return 'SZ_MARKET';
+    if (name === '主板' || name === '深市主板' || name === '深圳主板') return 'SZ_MAIN';
+    if (name === '创业板') return 'SZ_GEM';
+    if (name === '深市B股' || name === '深圳B股') return 'SZ_B';
+  }
+  return;
+}
+
 function dailyInfo(rows: Row[]): MarketSlice | undefined {
   const days = new Map<string, { sh?: number; sz?: number }>();
   const boardsByDay = new Map<string, Map<string, NonNullable<MarketSlice['boards']>['items'][number]>>();
   let duplicateMarket = false;
   for (const r of rows) {
     if (!date(r.trade_date)) continue;
-    const code = typeof r.ts_code === 'string' ? r.ts_code : undefined;
+    const code = resolveDailyInfoCode(r);
     const amount = positiveNumber(r.amount);
     if (!code || amount === undefined) continue;
     const side = code === 'SH_MARKET' ? 'sh' : code === 'SZ_MARKET' ? 'sz' : undefined;
@@ -171,7 +230,7 @@ function sampleForDay(rows: Row[], args: Row): Sample | undefined {
   if (args.ts_code || !date(args.trade_date) || rows.length >= 6000) return;
   const changes = new Map<string, number>();
   for (const r of rows) {
-    const code = r.ts_code;
+    const code = r.ts_code ?? r.symbol;
     if (typeof code !== 'string' || (r.trade_date ?? args.trade_date) !== args.trade_date) return;
     if (!/^(?:6\d{5}\.SH|[03]\d{5}\.SZ)$/.test(code)) continue;
     if (changes.has(code) || typeof r.pct_chg !== 'number' || !Number.isFinite(r.pct_chg)) return;
@@ -188,7 +247,7 @@ function industryMeans({ changes, day }: Sample, members: Row[]): MarketSlice['i
     if (
       !date(m.in_date) ||
       m.in_date > day ||
-      (m.out_date != null && (!date(m.out_date) || m.out_date <= day))
+      (m.out_date != null && m.out_date !== '' && (!date(m.out_date) || m.out_date <= day))
     )
       continue;
     if (
@@ -390,14 +449,8 @@ export class MarketRecap {
       )
         continue;
       try {
-        const data: unknown = JSON.parse(event.output);
-        if (
-          !Array.isArray(data) ||
-          !data.length ||
-          data.length > 10000 ||
-          data.some((r) => !r || typeof r !== 'object' || Array.isArray(r))
-        )
-          continue;
+        const data = extractRows(JSON.parse(event.output));
+        if (!data) continue;
         const args = (event.input ?? {}) as Row;
         const slice = this.collect(tool, data, args);
         const parsed = marketSliceSchema.safeParse(slice);
@@ -427,7 +480,7 @@ export class MarketRecap {
           tool === 'index_daily' &&
           parsed.data?.series?.length === 1 &&
           data.length <= 45 &&
-          codes.some((code) => code === args.ts_code) &&
+          codes.some((code) => code === (args.ts_code ?? args.symbol)) &&
           !args.fields;
         if (
           singleIndex ||

@@ -28,7 +28,7 @@ Tushare MCP (index_daily / trade_cal / daily_info / daily / index_member_all)
 
 扩展在 `externalToolResultSchema` 与 `assistantToolActivityBlockSchema` 上，每个工具执行只携带自身产出的轻量切片：
 
-- `series`：三大指数（`000001.SH` / `399001.SZ` / `399006.SZ`）6–21 个交易日行情点。
+- `series`：仅三大指数（`000001.SH` / `399001.SZ` / `399006.SZ`）6–21 个交易日行情点。个股代码不在枚举内，不会进入走势图。
 - `calendar`：上交所交易日历（用于核验日期连续性）。
 - `turnover`：沪深两市每日成交额（`SH_MARKET` + `SZ_MARKET`，单位亿元）。
 - `breadth`：当日沪深 A 股上涨 / 平盘 / 下跌家数。
@@ -54,6 +54,7 @@ Tushare MCP (index_daily / trade_cal / daily_info / daily / index_member_all)
 1. **旁路增强、零侵入降级**：仅当挂载 `https://api.tushare.pro` MCP 且问题涉及 A 股/指数且未要求纯文字时激活；解析异常直接忽略，绝不阻断 MCP 主流程。
 2. **上下文压缩与提前收口**：常规复盘将数千行原始行情压缩为 `modelFacts` 回传模型，降低 Token 消耗并消除模型计算幻觉；纯复盘请求在数据齐备后通过 `canFinish()` 主动结束工具循环。
 3. **当前边界**：`market` 字段与 `MarketRecap` 目前耦合在股票垂直场景，后续扩展其他内联可视化组件时应抽象为通用 Slot 插槽机制（见 `docs/agent-design-issues.md` `#15`）。
+4. **不支持个股走势**：问个股时模型仍可调用 Tushare 并用文字回答，但不会出 BI 图。走势只从 `index_daily` 抽取上述三只指数；`daily` 带 `ts_code` 时直接丢弃，不带代码时只用于全市场涨跌分布。
 
 ## 4. 测试入口
 
@@ -81,6 +82,7 @@ Tushare MCP (index_daily / trade_cal / daily_info / daily / index_member_all)
 
 专用组件继续保零幻觉和交互；长尾查询不锁死在三大指数日线。
 
-- **专用图表做厚**：`PriceCard` 支持任意 `ts_code`（个股 / ETF / 行业指数）和成交量；按需加资金流、估值分位。
+- **个股走势（当前没有）**：`series.code` 写死三只指数，`PriceCard` 标题和 Tab 也只认这三只。最小做法是把 `daily` 拆成两条路：不带 `ts_code` 继续算涨跌分布；只查一只股票且不少于 6 个交易日时，投影成一条 `series`（开高低收、涨跌幅、成交量）。协议把代码从三指数枚举放宽为任意 `ts_code`，前端用单标的走势卡，不放进三大指数切换。大盘复盘路径保持不变。ETF、行业指数可沿用同一条单标的路径。
+- **专用图表做厚**：在个股走势之上按需加资金流、估值分位。
 - **通用 BI Slot 兜底**：折线、柱状、堆叠、排行榜承接财报、宏观等长尾查询。
 - **Slot 插槽**：协议改为 `slots`，占位符统一 `[[slot:<id>]]`；后端 `SlotProjector` 插件化，前端按 `type` 注册表渲染。见 `docs/agent-design-issues.md` `#15`。

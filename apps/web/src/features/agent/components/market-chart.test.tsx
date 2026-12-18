@@ -126,6 +126,7 @@ it('streams each index in place and retains the active window through completion
   rerender(view('', start + next));
   expect(container.querySelector('.market-card')).toBeNull();
   expect(container.textContent).not.toContain('[[');
+  expect(container).toHaveTextContent('第二段');
   rerender(view(start));
   const first = container.querySelector('.market-card');
   expect(first).toHaveTextContent('上证指数');

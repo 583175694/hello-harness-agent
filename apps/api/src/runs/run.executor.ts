@@ -7,6 +7,7 @@ import { ChatService, type ChatProjectionSnapshot } from '../chat/chat.service';
 import { SessionTitleService } from '../sessions/session-title.service';
 import { ActiveRunRegistry } from './active-run.registry';
 import { RunEventHub } from './run-event-hub';
+import type { RunUploads } from '../run-storage/run-projection.archiver';
 import { RunRepository } from './run.repository';
 import { toAgentFailure } from '../shared/agent-failure.utils';
 import {
@@ -228,8 +229,10 @@ export class RunExecutor implements OnModuleDestroy {
       },
       plan: undefined,
     };
+    const uploads: RunUploads = new Map();
     let draftVersion = 0;
     let lastFlushAt = Date.now();
+    let maxCheckpointMs = 0;
     let lastFlushLength = 0;
     let stepSequence = 1;
     let compactionState: CompactionState | undefined;
@@ -406,6 +409,10 @@ export class RunExecutor implements OnModuleDestroy {
           this.logProjectionOrder(runId, published.seq, event.type, projection);
           this.events.broadcast(runId, published);
         }
+        if (event.type === 'tool.completed') {
+          const execution = projection.executions.find((item) => item.toolCallId === event.toolCallId);
+          if (execution) this.repository.stageToolOutput(runId, execution, uploads);
+        }
         await this.persistSemanticBoundary(runId, event, toolSteps, () => stepSequence++);
         const length = this.contentLength(projection);
         // Tool 生命周期等语义边界立即 Checkpoint；文本和 reasoning 增量按时间或大小批量落库。
@@ -416,6 +423,7 @@ export class RunExecutor implements OnModuleDestroy {
         ) {
           draftVersion += 1;
           // 写库前捕获不可变版本；异步事务期间产生的新 Event 只进入后续 Tail，不能混入本次水位。
+          const checkpointStartedAt = Date.now();
           const checkpoint = structuredClone(active.liveSnapshot);
           const committed = await this.repository.flush(
             runId,
@@ -426,6 +434,7 @@ export class RunExecutor implements OnModuleDestroy {
           );
           if (committed) this.events.checkpointCommitted(runId, checkpoint, draftVersion);
           lastFlushAt = Date.now();
+          maxCheckpointMs = Math.max(maxCheckpointMs, lastFlushAt - checkpointStartedAt);
           lastFlushLength = length;
         }
       }
@@ -459,7 +468,9 @@ export class RunExecutor implements OnModuleDestroy {
       if (!terminal) return;
       this.updateLiveSnapshot(active.liveSnapshot, projection, terminal.seq, 'completed');
       draftVersion += 1;
+      const terminalStartedAt = Date.now();
       const terminalCommitted = await this.repository.terminal({
+        uploads,
         runId,
         assistantMessageId: stored.assistantMessageId,
         status: 'completed',
@@ -481,7 +492,7 @@ export class RunExecutor implements OnModuleDestroy {
       this.events.checkpointCommitted(runId, active.liveSnapshot, draftVersion);
       this.events.broadcast(runId, terminal);
       this.logger.log(
-        `Run 正常结束 | Run=${shortLogId(runId)} | 会话=${shortLogId(stored.sessionId)} | EventSeq=${terminal.seq} | DraftVersion=${draftVersion} | 工具=${projection.toolCallCount} 次`,
+        `Run 正常结束 | Run=${shortLogId(runId)} | 会话=${shortLogId(stored.sessionId)} | EventSeq=${terminal.seq} | DraftVersion=${draftVersion} | 工具=${projection.toolCallCount} 次 | 最慢检查点=${maxCheckpointMs}ms | 终态提交=${Date.now() - terminalStartedAt}ms`,
         RunExecutor.name,
       );
       lifecycle.markTerminal('completed');
@@ -533,6 +544,7 @@ export class RunExecutor implements OnModuleDestroy {
       draftVersion += 1;
       try {
         const terminalCommitted = await this.repository.terminal({
+          uploads,
           runId,
           assistantMessageId: stored.assistantMessageId,
           status,

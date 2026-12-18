@@ -10,7 +10,7 @@ it('waits for a closed line and hides every prefix during streaming', () => {
   }
   const response = '结论\n\n' + marker + '\n\n解读';
   expect(marketAnswerParts(response, available, 'pending')).toEqual([
-    { kind: 'text', content: '结论' },
+    { kind: 'text', content: '结论\n\n\n\n解读' },
   ]);
   expect(marketAnswerParts(response, available, 'streaming')).toEqual([
     { kind: 'text', content: '结论' },

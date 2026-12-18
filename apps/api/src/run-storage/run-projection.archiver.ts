@@ -20,6 +20,11 @@ import {
 } from './run-object.storage';
 import { RunToolOutputRepository } from './run-tool-output.repository';
 
+// 生命周期限定为单次 Run。只保存摘要和完成信号，不保留大工具输出。
+export type RunUploads = Map<string, { sha256: string; done: Promise<boolean> }>;
+
+const jsonContentType = 'application/json; charset=utf-8';
+
 export type RunProjectionInput = {
   executions: ToolExecutionSnapshot[];
   sources: ResearchSourceSnapshot[];
@@ -34,9 +39,10 @@ function utf8Bytes(value: string): number {
 
 function truncateUtf8(value: string, maxBytes: number): string {
   if (utf8Bytes(value) <= maxBytes) return value;
-  let end = value.length;
-  while (end > 0 && utf8Bytes(value.slice(0, end)) > maxBytes) end -= 1;
-  return value.slice(0, end);
+  // Buffer.write 只写入完整的 UTF-8 字符，避免逐字符回退时反复扫描整个前缀。
+  const buffer = Buffer.allocUnsafe(maxBytes);
+  const written = buffer.write(value, 'utf8');
+  return buffer.toString('utf8', 0, written);
 }
 
 // 压缩 passage 文本时同步 quote.exact 与 position，满足 webFetchPassageSchema。
@@ -86,14 +92,33 @@ export class RunProjectionArchiver {
   trimForCheckpoint(projection: RunProjectionInput): RunProjectionInput {
     const warn = (message: string) => this.logger.warn(message, RunProjectionArchiver.name);
     // 条数上限是协议契约，必须先收敛，否则终态校验会整批失败。
-    let current = this.foldForCountLimit(projection, warn);
-    if (
-      projectionSerializedBytes(current) <= AGENT_PROTOCOL_LIMITS.researchProjectionMaxBytes
-    ) {
-      return current;
+    const current = this.foldForCountLimit(projection, warn);
+    // 每次 checkpoint 都从完整投影开始，正常裁剪无需重复告警。
+    const trimmed = enforceResearchProjectionByteLimit(current, () => {});
+    if (trimmed === current) return current;
+    const size = projectionSerializedBytes(trimmed);
+    if (size > AGENT_PROTOCOL_LIMITS.researchProjectionMaxBytes) {
+      warn(`researchProjection 裁剪后仍超限 | 当前=${size} 字节`);
     }
-    current = enforceResearchProjectionByteLimit(current, warn);
-    return this.foldForCountLimit(current, warn);
+    return this.foldForCountLimit(trimmed, warn);
+  }
+
+  // 与后续推理重叠上传。终态确认写入成功后才持久化引用。
+  stageToolOutput(runId: string, execution: ToolExecutionSnapshot, uploads: RunUploads): void {
+    if (execution.status !== 'completed' || execution.outputRef || !execution.outputPreview) return;
+    const key = RUN_TOOL_OUTPUT_KEY(runId, execution.toolCallId);
+    if (uploads.has(key)) return;
+    if (utf8Bytes(execution.outputPreview) <= AGENT_PROTOCOL_LIMITS.toolOutputInlineMaxBytes) return;
+
+    const content = Buffer.from(execution.outputPreview, 'utf8');
+    const done = this.storage
+      .putObject({ key, content, contentType: jsonContentType })
+      .then(() => true)
+      .catch(() => {
+        this.logger.warn(`工具输出预上传失败，将在终态重试 | Run=${runId.slice(0, 8)}`, RunProjectionArchiver.name);
+        return false;
+      });
+    uploads.set(key, { sha256: sha256Hex(content), done });
   }
 
   /** 终态 / 迁移：外置大 payload 并写入 tool_outputs（均在短 DB 事务外完成 I/O）。 */
@@ -102,11 +127,13 @@ export class RunProjectionArchiver {
     sessionId: string;
     projection: RunProjectionInput;
     dryRun?: boolean;
+    uploads?: RunUploads;
   }): Promise<RunProjectionInput> {
+    const startedAt = Date.now();
     const pendingToolOutputs: ToolOutputUpsertInput[] = [];
     const executions = await Promise.all(
       input.projection.executions.map((execution) =>
-        this.archiveExecution(input.runId, execution, input.dryRun, pendingToolOutputs),
+        this.archiveExecution(input.runId, execution, input.dryRun, pendingToolOutputs, input.uploads),
       ),
     );
     const sources = await Promise.all(
@@ -114,6 +141,7 @@ export class RunProjectionArchiver {
         this.archiveSource(input.runId, source, input.dryRun, pendingToolOutputs),
       ),
     );
+    const uploadedAt = Date.now();
     let trimmed: RunProjectionInput = {
       ...input.projection,
       executions,
@@ -134,6 +162,12 @@ export class RunProjectionArchiver {
       await Promise.all(
         pendingToolOutputs.map((record) => this.toolOutputs.upsert(record)),
       );
+      if (pendingToolOutputs.length) {
+        this.logger.log(
+          `工具归档完成 | Run=${input.runId.slice(0, 8)} | 对象=${pendingToolOutputs.length} | 预上传=${input.uploads?.size ?? 0} | 终态等待上传=${uploadedAt - startedAt}ms | 校验和落库=${Date.now() - uploadedAt}ms`,
+          RunProjectionArchiver.name,
+        );
+      }
     }
     return trimmed;
   }
@@ -167,6 +201,7 @@ export class RunProjectionArchiver {
     execution: ToolExecutionSnapshot,
     dryRun: boolean | undefined,
     pendingToolOutputs: ToolOutputUpsertInput[],
+    uploads?: RunUploads,
   ): Promise<ToolExecutionSnapshot> {
     if (execution.outputRef) return execution;
     const preview = execution.outputPreview ?? '';
@@ -177,23 +212,27 @@ export class RunProjectionArchiver {
 
     const storageKey = RUN_TOOL_OUTPUT_KEY(runId, execution.toolCallId);
     const content = Buffer.from(preview, 'utf8');
-    const contentType = 'application/json; charset=utf-8';
     const previewMax = AGENT_PROTOCOL_LIMITS.toolOutputPreviewMaxBytes;
 
+    const truncatedPreview = truncateUtf8(preview, previewMax);
     if (!dryRun) {
-      await this.storage.putObject({ key: storageKey, content, contentType });
+      const sha256 = sha256Hex(content);
+      const staged = uploads?.get(storageKey);
+      // 必须先等同键旧写入完成，防止它覆盖更新后的终态内容。
+      if (!staged || !(await staged.done) || staged.sha256 !== sha256) {
+        await this.storage.putObject({ key: storageKey, content, contentType: jsonContentType });
+      }
       pendingToolOutputs.push({
         runId,
         toolCallId: execution.toolCallId,
         storageKey,
-        contentType,
+        contentType: jsonContentType,
         byteSize,
-        sha256: sha256Hex(content),
-        preview: truncateUtf8(preview, previewMax),
+        sha256,
+        preview: truncatedPreview,
       });
     }
 
-    const truncatedPreview = truncateUtf8(preview, previewMax);
     return {
       ...execution,
       outputPreview: truncatedPreview,
@@ -223,17 +262,16 @@ export class RunProjectionArchiver {
 
     const storageKey = RUN_SOURCE_CONTENT_KEY(runId, source.id);
     const content = Buffer.from(payload, 'utf8');
-    const contentType = 'application/json; charset=utf-8';
     const toolCallId = sourceArchiveToolCallId(source.id);
     const previewMax = AGENT_PROTOCOL_LIMITS.toolOutputPreviewMaxBytes;
 
     if (!dryRun) {
-      await this.storage.putObject({ key: storageKey, content, contentType });
+      await this.storage.putObject({ key: storageKey, content, contentType: jsonContentType });
       pendingToolOutputs.push({
         runId,
         toolCallId,
         storageKey,
-        contentType,
+        contentType: jsonContentType,
         byteSize,
         sha256: sha256Hex(content),
         preview: truncateUtf8(source.passages[0]?.text ?? source.title, previewMax),

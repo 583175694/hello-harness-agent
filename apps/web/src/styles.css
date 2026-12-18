@@ -1749,22 +1749,21 @@ summary:focus-visible,
   background: #ececea;
 }
 .assistant-avatar {
-  border: 1px solid var(--theme-border);
-  color: var(--theme-text-primary);
-  background: var(--theme-surface);
-}
-.assistant-avatar--brand {
   width: 26px;
   height: 26px;
   margin-top: 1px;
+  padding: 0;
   border: none;
+  border-radius: 50%;
   background: transparent;
+  cursor: pointer;
+  touch-action: manipulation;
 }
-.assistant-brand-icon {
-  display: block;
-  width: 24px;
-  height: 24px;
-  object-fit: contain;
+.assistant-avatar canvas {
+  width: 50px;
+  height: 50px;
+  margin: -12px;
+  pointer-events: none;
 }
 .empty-icon--brand {
   display: grid;

@@ -117,7 +117,7 @@ import { flattenAssistantText } from '../model/conversation-blocks';
 import { AGENT_UI_BEHAVIOR, AGENT_UI_COPY, STARTER_PROMPTS } from '../config/ui.constants';
 import { getPptThemeCard, type PptStyleId } from '../config/ppt-themes';
 import { PptTemplateGallery } from './ppt-template-gallery';
-import { BrandIcon } from './brand-icon';
+import { AssistantAvatar } from './assistant-avatar';
 import {
   getFilePreview,
   getFilePreviewUrl,
@@ -691,6 +691,7 @@ const AssistantMessage = memo(
     item,
     showThinking,
     isAnimating,
+    latest,
     onFocusWorkbench,
     onRetry,
     onRegenerate,
@@ -699,6 +700,7 @@ const AssistantMessage = memo(
     item: AssistantItem;
     showThinking: boolean;
     isAnimating: boolean;
+    latest: boolean;
     onFocusWorkbench: (target: WorkbenchFocusTarget) => void;
     onRetry?: () => void;
     onRegenerate?: () => void;
@@ -724,9 +726,7 @@ const AssistantMessage = memo(
     }, [item.feedback]);
     return (
       <Message from="assistant" className="message message--assistant flex gap-3 text-text-primary">
-        <div className="message-avatar assistant-avatar assistant-avatar--brand">
-          <BrandIcon size={24} className="assistant-brand-icon" />
-        </div>
+        <AssistantAvatar latest={latest} running={!isCompletedMessage} />
         <MessageContent className="assistant-content min-w-0 flex-1 text-text-primary">
           {item.deliveryStatus === 'cancelled' ? (
             <div className="assistant-delivery-status">
@@ -952,6 +952,7 @@ const AssistantMessage = memo(
     previous.item === next.item &&
     previous.showThinking === next.showThinking &&
     previous.isAnimating === next.isAnimating &&
+    previous.latest === next.latest &&
     Boolean(previous.onRetry) === Boolean(next.onRetry) &&
     Boolean(previous.onRegenerate) === Boolean(next.onRegenerate) &&
     Boolean(previous.onFeedback) === Boolean(next.onFeedback),
@@ -2365,6 +2366,7 @@ function ConversationBody({
                                 Boolean(item.pending) ||
                                 (submitting && item.id === latestAssistantId)
                               }
+                              latest={item.id === latestAssistantId}
                               isAnimating={submitting && item.id === latestAssistantId}
                               onFocusWorkbench={handleFocusWorkbench}
                               onRetry={
@@ -2425,6 +2427,7 @@ function ConversationBody({
                               showThinking={
                                 Boolean(item.pending) || (submitting && item.id === latestAssistantId)
                               }
+                              latest={item.id === latestAssistantId}
                               isAnimating={submitting && item.id === latestAssistantId}
                               onFocusWorkbench={handleFocusWorkbench}
                               onRetry={

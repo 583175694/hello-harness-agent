@@ -1,4 +1,5 @@
 import type {
+  MarketSlice,
   AssistantContentBlock,
   BashTerminalView,
   InterruptSnapshot,
@@ -65,7 +66,13 @@ export type ToolCallStatus =
 
 export type WorkbenchFocusTarget =
   | { kind: 'activity'; runId: string; stepId?: string }
-  | { kind: 'tool_call'; runId: string; stepId: string; toolCallId: string }
+  | {
+      kind: 'tool_call';
+      marketPoint?: { code: string; date: string };
+      runId: string;
+      stepId: string;
+      toolCallId: string;
+    }
   | { kind: 'artifact'; runId: string; artifactId: string }
   | { kind: 'source'; runId: string; sourceId: string }
   | { kind: 'report'; runId: string };
@@ -112,6 +119,7 @@ export type ToolCallView = {
   elapsed: string;
   inputSummary: string;
   outputSummary?: string;
+  market?: MarketSlice;
   /** MCP / external_tool 完成后的 Host 侧结果预览（协议 outputPreview / SSE result.preview） */
   outputPreview?: string;
   outputPreviewTruncated?: boolean;

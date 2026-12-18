@@ -1,3 +1,4 @@
+import { MarketPoint } from './market-chart';
 import { runOutputs } from '../model/workbench-selection';
 import {
   ArrowUpRight,
@@ -599,6 +600,7 @@ function WorkbenchActiveView({
   }
   return (
     <ToolResultsView
+      target={state.focusTarget}
       executions={state.executions}
       sources={state.sources}
       toolIndex={toolIndex}
@@ -607,12 +609,14 @@ function WorkbenchActiveView({
 }
 
 function ToolResultsView({
+  target,
   executions,
   sources,
   toolIndex,
 }: {
   executions: ToolCallView[];
   sources: SourceView[];
+  target?: WorkbenchFocusTarget;
   toolIndex: number;
 }) {
   const selectedTool = executions[toolIndex];
@@ -652,7 +656,7 @@ function ToolResultsView({
         }
       />
       {selectedTool ? (
-        <ToolResultBody tool={selectedTool} sources={relatedSources} />
+        <ToolResultBody target={target} tool={selectedTool} sources={relatedSources} />
       ) : (
         <div className="execution-empty workbench-empty-state">
           <span className="workbench-empty-state__title">执行详情暂不可用</span>
@@ -664,10 +668,12 @@ function ToolResultsView({
 }
 
 function ToolResultBody({
+  target,
   tool,
   sources,
 }: {
   tool: ToolCallView;
+  target?: WorkbenchFocusTarget;
   sources: SourceView[];
   artifacts?: ArtifactRef[];
 }) {
@@ -691,7 +697,15 @@ function ToolResultBody({
     return <SourcesView sources={sources} compact />;
   }
   if (isMcpPublicToolName(tool.toolName)) {
-    return <McpToolResultView key={tool.toolCallId} tool={tool} />;
+    return (
+      <McpToolResultView
+        target={target}
+        key={
+          tool.toolCallId + (target?.kind === 'tool_call' ? (target.marketPoint?.date ?? '') : '')
+        }
+        tool={tool}
+      />
+    );
   }
   const isInFlight =
     tool.status === 'running' || tool.status === 'pending' || tool.status === 'waiting';
@@ -799,7 +813,13 @@ function ToolOutputPreviewSection({ tool }: { tool: ToolCallView }) {
   );
 }
 
-function McpToolResultView({ tool }: { tool: ToolCallView }) {
+function McpToolResultView({
+  tool,
+  target,
+}: {
+  tool: ToolCallView;
+  target?: WorkbenchFocusTarget;
+}) {
   const [openingFullOutput, setOpeningFullOutput] = useState(false);
   const callDescription = tool.outputSummary ?? tool.inputSummary;
   const parsedOutput = useMemo(
@@ -838,6 +858,7 @@ function McpToolResultView({ tool }: { tool: ToolCallView }) {
           {TOOL_STATUS_COPY[tool.status] ?? tool.status}
         </span>
       </div>
+      <MarketPoint tool={tool} target={target} />
       <div className="mcp-tool-result-call">
         <span className="mcp-tool-result-call__label">调用说明</span>
         <p className="mcp-tool-result-call__text" title={callDescription || undefined}>

@@ -1,4 +1,5 @@
 import type {
+  MarketSlice,
   AssistantContentBlock,
   AssistantTextBlock,
   AssistantToolActivityBlock,
@@ -193,6 +194,7 @@ export class ConversationBlockCollector {
 
   // 按 toolCallId 原位完成工具活动，保持它在文本时间线中的位置。
   completeTool(input: {
+    market?: MarketSlice;
     toolCallId: string;
     completedAt: string;
     durationMs: number;
@@ -205,6 +207,7 @@ export class ConversationBlockCollector {
   }): string {
     const block = this.requireTool(input.toolCallId);
     block.status = 'completed';
+    if (input.market) block.market = input.market;
     block.summary = input.summary;
     block.completedAt = input.completedAt;
     block.durationMs = input.durationMs;

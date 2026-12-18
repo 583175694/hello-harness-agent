@@ -8,7 +8,8 @@ import type {
 } from '@harness/agent-protocol';
 
 import type { ToolStreamEvent } from '@harness/agent-client';
-import { parseMcpPublicToolName } from '@harness/agent-protocol';
+import { marketPlainText } from './market-answer.js';
+import { collectMarket, parseMcpPublicToolName } from '@harness/agent-protocol';
 
 import {
   mcpToolBusinessSummary,
@@ -454,6 +455,9 @@ export function applyToolActivityEvent(
       return {
         ...block,
         status: 'completed',
+        ...(event.toolName === 'external_tool' && event.result.market
+          ? { market: event.result.market }
+          : {}),
         summary: toolActivityCompletedSummary(event, block.summary ?? ''),
         completedAt: event.completedAt,
         durationMs: event.durationMs,
@@ -480,10 +484,12 @@ export function applyToolActivityEvent(
 
 // 拼接 assistant 的纯文本块，用于复制和下一轮上下文等非 UI 场景。
 export function flattenAssistantText(blocks: AssistantContentBlock[]): string {
-  return blocks
+  const text = blocks
     .filter((block): block is AssistantTextBlock => block.type === 'text')
     .map((block) => block.content)
     .join('');
+  const slices = blocks.flatMap(b=>b.type==='tool_activity'&&b.market?[{market:b.market}]:[]);
+  return slices.length ? marketPlainText(text,collectMarket(slices).charts):text;
 }
 
 // 将持久化块复制为前端可安全更新的独立对象。

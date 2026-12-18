@@ -1,0 +1,77 @@
+import { marketChartTitles, type MarketChartId } from '@harness/agent-protocol';
+
+type Part = { kind: 'text'; content: string } | { kind: 'chart'; id: MarketChartId };
+const prefix = '[[chart:';
+
+// Markers are standalone lines. A trailing partial line cannot be mounted until
+// newline or end of stream. Never reinterpret a fenced example as a chart.
+export function marketAnswerParts(
+  text: string,
+  allowed: ReadonlySet<MarketChartId>,
+  phase: 'pending' | 'streaming' | 'complete' | 'stopped' | 'process',
+): Part[] {
+  const parts: Part[] = [];
+  const seen = new Set<MarketChartId>();
+  const lines = text.split(/\r?\n/);
+  let buffer: string[] = [];
+  let fence = '';
+  function flush() {
+    const content = buffer.join('\n').trimEnd();
+    if (content.trim()) parts.push({ kind: 'text', content });
+    buffer = [];
+  }
+  for (const [i, line] of lines.entries()) {
+    const delimiter = /^ {0,3}([`]{3,}|~{3,})(.*)$/.exec(line);
+    if (fence || delimiter) {
+      if (delimiter) {
+        const token = delimiter[1]!;
+        if (!fence) fence = token;
+        else if (token.startsWith(fence) && !delimiter[2]?.trim()) fence = '';
+      }
+      buffer.push(line);
+      continue;
+    }
+    if (/^(?: {4}|\t)/.test(line)) {
+      buffer.push(line);
+      continue;
+    }
+    const trimmed = line.trim();
+    const tail = i === lines.length - 1;
+    if (trimmed.startsWith(prefix)) {
+      if (phase === 'pending') break;
+      if (tail && phase === 'streaming') break;
+      const id = /^\[\[chart:([\w.-]+)\]\]$/.exec(trimmed)?.[1] as MarketChartId | undefined;
+      if (!id && trimmed.includes(']]')) buffer.push(line.replace(/\[\[chart:[^\]]*\]\]/g, ''));
+      if (id && phase !== 'process' && allowed.has(id) && !seen.has(id)) {
+        flush();
+        parts.push({ kind: 'chart', id });
+        seen.add(id);
+      }
+      continue;
+    }
+    if (
+      tail &&
+      trimmed &&
+      prefix.startsWith(trimmed) &&
+      (phase !== 'complete' || trimmed.startsWith('[['))
+    )
+      break;
+    // Misplaced inline references have no block boundary. Strip just the token,
+    // leaving prose and literal code examples intact.
+    if (line.includes('[[') && !line.includes('`')) {
+      const clean = line.replace(/\[\[chart:[^\]]*\]\]/g, '');
+      buffer.push(clean.replace(/\[\[chart:[^\]]*\]?$/, ''));
+    } else buffer.push(line);
+  }
+  flush();
+  if (phase === 'complete' && text.trim() && !seen.size && allowed.has('overview'))
+    parts.push({ kind: 'chart', id: 'overview' });
+  return parts;
+}
+
+export function marketPlainText(text: string, allowed: ReadonlySet<MarketChartId>) {
+  if (!text.includes('[[')) return text;
+  return marketAnswerParts(text, allowed, 'stopped')
+    .map((part) => (part.kind === 'text' ? part.content : '【' + marketChartTitles[part.id] + '】'))
+    .join('\n');
+}

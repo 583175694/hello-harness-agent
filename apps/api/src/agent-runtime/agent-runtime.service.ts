@@ -68,6 +68,7 @@ import type {
   MemoryContextInput,
 } from '../context-engineering/context-engineering.types';
 import { type PlanSnapshot } from '@harness/agent-protocol';
+import { MarketRecap } from './market-recap';
 import { PlanHandler } from './plan.handler';
 import { builtinToolDefinitions } from '../tools/builtin-tool-definitions';
 import { SkillRegistryService } from '../skills/skill-registry.service';
@@ -239,6 +240,9 @@ export class AgentRuntimeService {
     let modelRounds = 0;
     // 以 Run 初始输入为基线；用户后续 intervention 会更新最新 user 文本，供工具读取。
     let initialUserTurnMessage = this.extractRecentUserTexts(messages).last;
+    const marketQuestion = initialUserTurnMessage;
+    const marketRecap = MarketRecap.create(input.mcpSnapshot, marketQuestion);
+    if (marketRecap) messages.push({ role: 'system', content: marketRecap.hint });
     let compactionState: CompactionState | undefined;
     // reasoning-only 只允许单向切换一次到无工具、无思考的最终回答恢复阶段。
     let finalizationRecoveryAttempted = false;
@@ -589,7 +593,12 @@ export class AgentRuntimeService {
               markFirstToken('text');
               textDeltas.push(event.delta);
               textBlockSequence = event.blockSequence;
-              if (event.phase !== undefined) textPhase = event.phase;
+              // A tools-enabled round may still turn out to be a preamble, including
+              // providers that stream no phase at all. Only commit once it is known.
+              const phase = marketRecap && event.phase !== 'commentary'
+                ? finalResponseOnly ? 'final_answer' : 'pending'
+                : event.phase;
+              if (phase !== undefined) textPhase = phase;
               visibleContent += event.delta;
               yield {
                 type: 'text.delta',
@@ -597,7 +606,7 @@ export class AgentRuntimeService {
                 roundId,
                 roundSequence: modelRounds,
                 blockSequence: event.blockSequence,
-                ...(event.phase !== undefined ? { phase: event.phase } : {}),
+                ...(phase !== undefined ? { phase } : {}),
               };
             } else if (event.type === 'text.phase.completed') {
               textBlockSequence = event.blockSequence;
@@ -1503,8 +1512,9 @@ export class AgentRuntimeService {
         roundMessages === messages
           ? messages
           : [...roundMessages, structuredClone(assistantToolCallMessage)];
-      yield* emitPendingToolEventsInCallOrder(pendingToolResults);
       sortPendingToolResultsByCallOrder(pendingToolResults, normalizedCalls);
+      marketRecap?.project(pendingToolResults);
+      yield* emitPendingToolEventsInCallOrder(pendingToolResults);
       const trimmedToolResults = this.context
         ? await this.context.trimToolResults(
             toolResultBudgetMessages,
@@ -1561,6 +1571,10 @@ export class AgentRuntimeService {
         `工具批次完成 | 会话=${shortLogId(input.sessionId)} | 轮次=${modelRounds} | 工具=${pendingToolResults.length} 个 | 失败=${pendingToolResults.filter((item) => item.summary.status !== 'succeeded').length}${parallelDispatchedCount > 0 ? ` | 并行=${parallelDispatchedCount} 个` : ''} | 批内耗时=${formatLogDuration(batchWallMs)} | 工具累计=${formatLogDuration(runTrace.segmentMs('工具') ?? 0)}`,
         AgentRuntimeService.name,
       );
+      if (
+        marketRecap && marketQuestion === initialUserTurnMessage &&
+        !currentPlan && !explicitNames.length && marketRecap.canFinish(marketQuestion)
+      ) enterFinalAnswer();
       // assistant Tool Calls 与全部 Tool Messages 已由消费者按顺序提交，之后才允许控制策略等待。
       const batchCommittedWait = this.reachLifecycle(input, 'tool_batch_committed', {
         roundId,
@@ -1586,12 +1600,16 @@ export class AgentRuntimeService {
       if (turnUpdate.enterFinalAnswer) enterFinalAnswer();
 
       // 整批 assistant Tool Calls 已逐一配对后，再追加一次无工具最终回答约束。
+      const chartInstruction = marketRecap?.chartInstruction();
+      if (chartInstruction) messages.push({ role: 'system', content: chartInstruction });
       if (finalResponseOnly && !finalInstructionAdded) {
         finalInstructionAdded = true;
         messages.push({
           role: 'system',
           content:
-            '工具调用阶段已经结束。请仅依据已有材料直接完成回答，必要时说明资料限制；不得继续调用工具，也不得输出任何工具调用协议或控制标记。',
+            marketRecap?.hasChartCatalog
+              ? '工具阶段结束。仅用已有材料回答，按最新图表目录在各分析段落下插入相关图表标记，不要调用工具。'
+              : '工具调用阶段已经结束。请仅依据已有材料直接完成回答，必要时说明资料限制；不得继续调用工具，也不得输出任何工具调用协议或控制标记。',
         });
       }
     }

@@ -65,7 +65,7 @@ import { ENV_KEYS } from '../bootstrap/env.constants';
 import { AgentRuntimeService } from '../agent-runtime/agent-runtime.service';
 import { ResearchProjectionCollector } from '../projection/research-projection.collector';
 import { ConversationBlockCollector } from '../projection/conversation-block.collector';
-import { describeLogError, formatLogDuration, shortLogId } from '../shared/logging.utils';
+import { formatLogDuration, shortLogId } from '../shared/logging.utils';
 import { CHAT_SYSTEM_PROMPT } from './chat.constants';
 import type { ModelMessage, UserContentBlock } from '../model/model-adapter';
 import type { ReasoningEffort } from '@harness/agent-protocol';
@@ -1157,6 +1157,7 @@ export class ChatService {
               )
             : undefined;
         const blockId = conversation.completeTool({
+          market: event.market,
           toolCallId: event.toolCallId,
           completedAt: event.completedAt,
           durationMs: event.durationMs,
@@ -1601,7 +1602,9 @@ export class ChatService {
             input: summarizeExternalToolInput(event.input),
             completedAt: event.completedAt,
             durationMs: event.durationMs,
-            result: externalOutputPreview,
+            result: event.market
+              ? { ...externalOutputPreview, market: event.market }
+              : externalOutputPreview,
             roundId: event.roundId,
             roundSequence: event.roundSequence,
             blockSequence: event.blockSequence,

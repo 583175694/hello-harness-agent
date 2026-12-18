@@ -1,4 +1,5 @@
 import type {
+  MarketSlice,
   BashTerminalCommandInput,
   ClarificationRequest,
   ModelRoundObservation,
@@ -105,6 +106,7 @@ export type AgentRuntimeEvent =
     }
   | {
       type: 'tool.completed';
+      market?: MarketSlice;
       toolCallId: string;
       toolName: string;
       input: unknown;

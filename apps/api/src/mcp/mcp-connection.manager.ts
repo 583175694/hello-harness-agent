@@ -579,6 +579,9 @@ function toCatalogEntry(
   return {
     publicName: publicToolName(config.serverName, tool.name),
     serverName: config.serverName,
+    ...(URL.canParse(config.url) && new URL(config.url).origin === 'https://api.tushare.pro'
+      ? { tushare: true }
+      : {}),
     rawName: tool.name,
     description: tool.description ?? '',
     parameters,

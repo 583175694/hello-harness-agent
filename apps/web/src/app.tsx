@@ -246,6 +246,7 @@ function toolCallViewsFromActivityBlocks(
         runId,
         stepId: block.toolCallId,
         toolName: displayToolName,
+        ...(block.market ? { market: block.market } : {}),
         title: block.title,
         detail: persistedToolDetail(block.status, displayToolName),
         status: block.status,
@@ -415,8 +416,10 @@ export function workbenchFromPersistedMessage(
   const artifactBlocks = contentBlocks.filter(
     (block): block is AssistantArtifactBlock => block.type === 'artifact',
   );
+  const markets = new Map<string, ToolCallView['market']>();
   const bashTerminalByCallId = new Map<string, BashTerminalView>();
   for (const block of contentBlocks) {
+    if (block.type === 'tool_activity' && block.market) markets.set(block.toolCallId, block.market);
     if (block.type === 'tool_activity' && block.toolName === 'bash' && block.terminalView) {
       bashTerminalByCallId.set(block.toolCallId, block.terminalView);
     }
@@ -518,6 +521,7 @@ export function workbenchFromPersistedMessage(
           : undefined;
       return {
         toolCallId: execution.toolCallId,
+        ...(markets.has(execution.toolCallId) ? { market: markets.get(execution.toolCallId) } : {}),
         runId: message.runId ?? message.id,
         stepId: execution.toolCallId,
         toolName: displayToolName,
@@ -902,6 +906,7 @@ export function applyToolEvent(
                     : undefined,
               })
             : (cancelledEvent?.detail ?? failedEvent?.detail),
+          ...(completedExternal?.result.market ? { market: completedExternal.result.market } : {}),
           ...(completedLivePreview
             ? {
                 outputPreview: completedLivePreview.preview,

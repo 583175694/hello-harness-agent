@@ -1860,3 +1860,98 @@ describe('AgentRuntimeService model-led tool boundary', () => {
     expect(flakyCalls).toHaveLength(2);
   });
 });
+
+it('streams a simple completed market recap in the final phase with the validated chart catalog', async () => {
+  const quotes = Array.from({ length: 21 }, (_, i) => ({
+    trade_date: String(20261201 + i),
+    close: 101 + i,
+    pre_close: 100 + i,
+    pct_chg: 100 / (100 + i),
+  }));
+  const changes = Array.from({ length: 1200 }, (_, i) => ({
+    ts_code: 600000 + i + '.SH',
+    pct_chg: i % 2 ? 1 : -1,
+  }));
+  const prefix = 'mcp__quotes__';
+  const results: Record<string, unknown> = {
+    index_daily: ['000001.SH', '399001.SZ', '399006.SZ'].flatMap((ts_code) =>
+      quotes.map((q) => ({ ...q, ts_code })),
+    ),
+    daily_info: quotes.flatMap((q) =>
+      ['SH_MARKET', 'SZ_MARKET'].map((ts_code) => ({
+        ts_code,
+        trade_date: q.trade_date,
+        amount: 10,
+      })),
+    ),
+    daily: changes,
+    index_member_all: changes.map(({ ts_code }, i) => ({
+      ts_code,
+      l1_code: '801010.SI',
+      l1_name: '行业' + (i % 6),
+      in_date: '20200101',
+      out_date: null,
+    })),
+  };
+  const model = modelFromRounds([
+    [
+      { type: 'text.delta', delta: '正在核验', blockSequence: 0 },
+      {
+        type: 'tool_calls.completed',
+        calls: Object.keys(results).map((raw) => ({
+          id: raw,
+          name: prefix + raw,
+          arguments: JSON.stringify({ trade_date: '20261221' }),
+        })),
+      },
+      { type: 'round.completed', finishReason: 'tool_calls' },
+    ],
+    [
+      { type: 'text.delta', delta: '指数表现\n\n[[chart:overview]]\n', blockSequence: 0 },
+      { type: 'round.completed', finishReason: 'stop' },
+    ],
+  ]);
+  const tools = registry({
+    execute: vi.fn(async (name: string) => ({
+      status: 'succeeded' as const,
+      output: JSON.stringify(results[name.slice(prefix.length)]),
+    })),
+  });
+  const events = [];
+  for await (const event of agentRuntime(model, tools).run({
+    userId: 'user',
+    sessionId: 'session',
+    messageId: 'm',
+    model: 'test',
+    systemPrompt: 'test',
+    messages: [{ role: 'user', content: '请复盘一下今天A股' }],
+    mcpSnapshot: {
+      catalogGeneration: 1,
+      serverInstructions: [],
+      latchedServerNames: ['quotes'],
+      serverIcons: [],
+      serverToolPolicy: [],
+      entries: Object.keys(results).map((rawName) => ({
+        rawName,
+        serverName: 'quotes',
+        tushare: true,
+        publicName: prefix + rawName,
+        description: '',
+        parameters: {},
+        boundGeneration: 1,
+        defaultApproval: 'auto_execute' as const,
+        toolCallTimeoutMs: 5000,
+      })),
+    },
+  }))
+    events.push(event);
+  expect(events.filter((e) => e.type === 'text.delta').map((e) => e.phase)).toEqual([
+    'pending',
+    'final_answer',
+  ]);
+  const last = model.streamRound.mock.calls.at(-1)![0] as ModelRoundInput;
+  expect(last.tools?.length ?? 0).toBe(0);
+  expect(
+    last.messages.some((m) => m.role === 'system' && m.content.includes('[[chart:industries]]')),
+  ).toBe(true);
+});

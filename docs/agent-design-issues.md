@@ -335,3 +335,22 @@
 
 **方案**  
 待定（后续调研动画制作的技术路径与产品形态，逐步补齐动画生成能力）。
+
+---
+
+### #15 · 扩展性 — 对话内联组件（BI 图表 / 3D 等）抽象为统一 Slot 插槽机制
+
+**现象**  
+当前股票 BI 图表采用“后端旁路清洗 + `[[chart:xxx]]` 占位符 + 前端组件渲染”的三步链路，但协议字段（`market?: MarketSlice`）、后端运行期（`MarketRecap`）和前端入口（`conversation.tsx` 中特判 `marketTools`）均与股票场景直接耦合。后续若扩展其他内联可视化组件（如通用图表、3D 视图、地图、交互看板），每新增一类都要修改协议与主流程。
+
+**证据**
+
+- `packages/agent-protocol/src/tools/external-tool.contracts.ts` 与 `packages/agent-protocol/src/index.ts`：硬编码 `market: marketSliceSchema.optional()`。
+- `apps/api/src/agent-runtime/agent-runtime.service.ts`：直接实例化并调用 `MarketRecap`。
+- `apps/web/src/features/agent/components/conversation.tsx`：按 `marketTools` 分支切换 `<MarketAnswer />`。
+
+**方案**  
+待定（建议在接入第 2 类内联可视化组件时统一抽象）：借鉴 **Slot（插槽）** 机制解耦主流程与具体组件：
+1. **协议层**：工具结果与消息块统一扩展为通用 `slots?: Array<{ id, type, title, payload }>`，占位符统一为 `[[slot:<id>]]`；流式解析器只负责防闪烁、跳过代码块与纯文本降级。
+2. **后端插件化**：将 `MarketRecap` 抽象为可注册的 `SlotProjector` 插件，Runtime 统一调度，新增可视化能力只需注册新插件。
+3. **前端注册表**：`conversation.tsx` 统一走插槽渲染逻辑，按 `slot.type` 从组件注册表查表渲染，未命中或校验失败时安全降级。

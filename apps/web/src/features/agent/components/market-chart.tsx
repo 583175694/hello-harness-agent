@@ -48,24 +48,33 @@ export function MarketAnswer({
 }) {
   const market = useMemo(() => collect(executions), [executions]);
   const phase = stopped ? 'stopped' : complete ? 'complete' : 'streaming';
-  const parts = marketAnswerParts(text, market.charts, phase);
-  if (pending) parts.push(...marketAnswerParts(pending, market.charts, 'pending'));
+  const finalParts = marketAnswerParts(text, market.charts, phase);
+  const pendingParts = pending ? marketAnswerParts(pending, market.charts, 'pending') : [];
   return (
     <>
-      {parts.map((part, i) =>
+      {finalParts.map((part, i) =>
         part.kind === 'text' ? (
-          <div
-            key={'text-' + i}
-            className="assistant-text-block"
-            aria-live={pending ? 'polite' : undefined}
-          >
-            <MessageResponse isAnimating={isAnimating && i === parts.length - 1}>
+          <div key={'text-' + i} className="assistant-text-block">
+            <MessageResponse isAnimating={isAnimating && !pendingParts.length && i === finalParts.length - 1}>
               {part.content}
             </MessageResponse>
           </div>
         ) : (
           <MarketChart key={part.id} chart={part.id} market={market} onFocus={onFocus} />
         ),
+      )}
+      {pendingParts.map((part, i) =>
+        part.kind === 'text' ? (
+          <div
+            key={'pending-' + i}
+            className="assistant-text-block assistant-text-block--pending"
+            aria-live="polite"
+          >
+            <MessageResponse isAnimating={isAnimating && i === pendingParts.length - 1}>
+              {part.content}
+            </MessageResponse>
+          </div>
+        ) : null,
       )}
     </>
   );
@@ -84,7 +93,9 @@ const MarketChart = memo(function MarketChart({
     chart === 'overview' ? market.series : market.series.filter((s) => s.code === chart);
   return (
     <div className="market-recap" data-chart={chart}>
-      {chart === 'breadth' && market.breadth ? (
+      {chart === 'boards' && market.boards ? (
+        <Boards boards={market.boards} />
+      ) : chart === 'breadth' && market.breadth ? (
         <Breadth breadth={market.breadth} />
       ) : chart === 'industries' && market.industries ? (
         <Industries industries={market.industries} />
@@ -106,7 +117,9 @@ function PriceCard({ market, onFocus }: { market: Market; onFocus: Focus }) {
   const size = series.points.length > period ? period : 5;
   const { base, data } = marketWindow(series, size)!;
   const amounts = data.map((p) => market.turnover.get(p.trade_date));
-  const canShow = amounts.every(Boolean);
+  const validAmounts = amounts.filter(Boolean).length;
+  const canShow = validAmounts >= Math.max(2, data.length - 1);
+  const missingLatestAmount = canShow && !amounts.at(-1);
   const show = bars && canShow;
   const selected = Math.min(hover ?? size - 1, size - 1);
   const point = data[selected]!;
@@ -210,13 +223,18 @@ function PriceCard({ market, onFocus }: { market: Market; onFocus: Focus }) {
               {'\u2002'}区间 {pct(point.change)}
             </div>
             {show && amount && <div>沪深成交 {format(amount.sh + amount.sz)} 亿元</div>}
+            {point.amount !== undefined && (
+              <div>指数成交 {format(point.amount / 1e5)} 亿元</div>
+            )}
           </div>
         )}
       </div>
       <div className="market-foot">
         <span title={'区间基准为 ' + base.trade_date + ' 收盘'}>
           {market.date!.slice(0, 4)}/{short(market.date!)} 收盘 · 区间 {pct(data.at(-1)!.change)}
-          {show ? ' · 柱为沪深股票成交额（含 B 股）' : ''}
+          {show
+            ? ' · 柱为沪深股票成交额（含 B 股' + (missingLatestAmount ? '，最新日待披露' : '') + '）'
+            : ''}
         </span>
         <button type="button" onClick={() => open(selected)}>
           查看行情明细 <ChevronRight size={14} />
@@ -359,7 +377,10 @@ function Plot({
         );
       })}
       {totals.map((value, i) => {
-        const h = (value / Math.max(...totals)) * 38;
+        const maxTotal = Math.max(...totals);
+        if (!value || !maxTotal) return null;
+        const prev = i ? totals[i - 1]! : 0;
+        const h = (value / maxTotal) * 38;
         const width = count === 5 ? 54 : 24;
         return (
           <rect
@@ -369,7 +390,7 @@ function Plot({
             width={width}
             height={h}
             rx={1}
-            fill={tone(i ? value - totals[i - 1]! : 0)}
+            fill={tone(prev ? value - prev : 0)}
             opacity=".46"
           />
         );
@@ -400,12 +421,68 @@ function Plot({
   );
 }
 
+function Boards({ boards }: { boards: NonNullable<Market['boards']> }) {
+  const total = boards.items.reduce((sum, item) => sum + item.amount, 0);
+  const max = Math.max(0.01, ...boards.items.map((item) => item.amount));
+  return (
+    <div className="market-boards">
+      <div className="market-boards-head">
+        <strong>分板块成交与估值结构</strong>
+        <small>
+          {boards.date.slice(0, 4)}/{short(boards.date)} · 合计 {format(total)} 亿元
+        </small>
+      </div>
+      <div className="market-boards-list">
+        {boards.items.map((item) => (
+          <div key={item.code} className="market-boards-row">
+            <span className="market-boards-name">{item.name}</span>
+            <i>
+              <i style={{ width: (item.amount / max) * 100 + '%' }} />
+            </i>
+            <b className="market-boards-val">{format(item.amount)}亿</b>
+            <span className="market-boards-meta">
+              {item.pe !== undefined ? 'PE ' + item.pe.toFixed(1) : ''}
+              {item.pe !== undefined && item.tr !== undefined ? ' · ' : ''}
+              {item.tr !== undefined ? '换手 ' + item.tr.toFixed(2) + '%' : ''}
+            </span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function Breadth({ breadth }: { breadth: NonNullable<Market['breadth']> }) {
   const total = breadth.up + breadth.flat + breadth.down;
+  const maxBucket = breadth.buckets
+    ? Math.max(1, ...breadth.buckets.map((b) => b.count))
+    : 1;
   return (
     <div className="market-breadth">
       <strong>沪深 A 股涨跌分布</strong>{' '}
       <small>有行情样本 {total.toLocaleString('en-US')} 只</small>
+      {(breadth.median !== undefined ||
+        breadth.limitUp !== undefined ||
+        breadth.limitDown !== undefined) && (
+        <div className="market-breadth-stats">
+          {breadth.median !== undefined && (
+            <span>
+              中位数{' '}
+              <b style={{ color: tone(breadth.median) }}>{pct(breadth.median)}</b>
+            </span>
+          )}
+          {breadth.limitUp !== undefined && (
+            <span>
+              涨≥9.5% <b style={{ color: tone(1) }}>{breadth.limitUp}</b>
+            </span>
+          )}
+          {breadth.limitDown !== undefined && (
+            <span>
+              跌≤-9.5% <b style={{ color: tone(-1) }}>{breadth.limitDown}</b>
+            </span>
+          )}
+        </div>
+      )}
       <div>
         <b style={{ color: tone(1) }}>上涨 {breadth.up.toLocaleString('en-US')}</b>
         <span>平盘 {breadth.flat}</span>
@@ -416,6 +493,28 @@ function Breadth({ breadth }: { breadth: NonNullable<Market['breadth']> }) {
           <i key={i} style={{ flex: n, background: tone(1 - i) }} />
         ))}
       </div>
+      {breadth.buckets && breadth.buckets.length > 0 && (
+        <div className="market-breadth-bins" aria-label="个股涨跌幅区间分布">
+          {breadth.buckets.map((b) => {
+            const color =
+              b.tone === 'rise' ? tone(1) : b.tone === 'fall' ? tone(-1) : tone(0);
+            return (
+              <div key={b.label} className="market-breadth-bin">
+                <span className="market-breadth-bin-count">{b.count}</span>
+                <div className="market-breadth-bin-track">
+                  <i
+                    style={{
+                      height: Math.max(b.count ? 6 : 0, (b.count / maxBucket) * 100) + '%',
+                      background: color,
+                    }}
+                  />
+                </div>
+                <span className="market-breadth-bin-label">{b.label}</span>
+              </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }
@@ -478,6 +577,7 @@ export function MarketPoint({
           ['收盘', row.close],
           ['昨收', row.pre_close],
           ['涨跌幅', row.pct_chg + '%'],
+          ['成交额', row.amount !== undefined ? format(row.amount / 1e5) + ' 亿' : undefined],
         ].map(
           ([key, value]) =>
             value != null && (

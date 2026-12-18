@@ -156,11 +156,13 @@
   background: #14181d55;
 }
 .market-breadth,
+.market-boards,
 .market-industry {
   margin: 4px 0 8px;
   font-size: 15px;
 }
 .market-breadth small,
+.market-boards small,
 .market-source small {
   color: var(--theme-text-muted);
   font-size: 12px;
@@ -172,6 +174,93 @@
   margin-top: 10px;
   font-size: 13px;
   color: var(--theme-text-secondary);
+}
+.market-breadth .market-breadth-stats {
+  justify-content: flex-start;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+  font-size: 12.5px;
+}
+.market-breadth .market-breadth-bins {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 12px;
+  align-items: end;
+}
+.market-breadth-bin {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+.market-breadth-bin-count {
+  font-size: 11px;
+  color: var(--theme-text-secondary);
+}
+.market-breadth-bin-track {
+  width: 100%;
+  height: 44px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+.market-breadth-bin-track i {
+  width: min(26px, 72%);
+  border-radius: 3px 3px 1px 1px;
+  opacity: 0.82;
+}
+.market-breadth-bin-label {
+  font-size: 11px;
+  color: var(--theme-text-muted);
+  white-space: nowrap;
+}
+.market-boards-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.market-boards-list {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  margin-top: 12px;
+  font-size: 13px;
+}
+.market-boards-row {
+  display: grid;
+  grid-template-columns: 5.5em 1fr 6.2em auto;
+  align-items: center;
+  gap: 10px;
+}
+.market-boards-name {
+  color: var(--theme-text-primary);
+  white-space: nowrap;
+}
+.market-boards-row i {
+  height: 8px;
+  border-radius: 3px;
+  display: block;
+  background: var(--theme-surface-subtle);
+}
+.market-boards-row i i {
+  background: var(--theme-text-secondary);
+  opacity: 0.65;
+}
+.market-boards-val {
+  text-align: right;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.market-boards-meta {
+  font-size: 12px;
+  color: var(--theme-text-muted);
+  white-space: nowrap;
+  min-width: 10em;
+  text-align: right;
 }
 .market-breadth i,
 .market-industry i {

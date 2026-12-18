@@ -11,12 +11,29 @@ const quote = z.object({
   open: positive.optional(),
   high: positive.optional(),
   low: positive.optional(),
+  vol: z.number().finite().nonnegative().optional(),
+  amount: z.number().finite().nonnegative().optional(),
 });
 export const indexSeriesSchema = z.object({
   code: z.enum(['000001.SH', '399001.SZ', '399006.SZ']),
   points: z.array(quote).min(6).max(21),
 });
 export type IndexSeries = z.infer<typeof indexSeriesSchema>;
+
+const breadthBucketSchema = z.object({
+  label: z.string().min(1).max(16),
+  count,
+  tone: z.enum(['rise', 'flat', 'fall']),
+});
+
+const boardItemSchema = z.object({
+  code: z.string().min(1).max(20),
+  name: z.string().min(1).max(24),
+  amount: positive,
+  pe: z.number().finite().positive().optional(),
+  tr: z.number().finite().nonnegative().optional(),
+  count: count.optional(),
+});
 
 // Each slice belongs to its enclosing external tool execution. Never send constituent rows.
 export const marketSliceSchema = z.object({
@@ -26,7 +43,24 @@ export const marketSliceSchema = z.object({
     .array(z.object({ date, sh: positive, sz: positive }))
     .max(42)
     .optional(),
-  breadth: z.object({ date, up: count, flat: count, down: count }).optional(),
+  boards: z
+    .object({
+      date,
+      items: z.array(boardItemSchema).min(2).max(12),
+    })
+    .optional(),
+  breadth: z
+    .object({
+      date,
+      up: count,
+      flat: count,
+      down: count,
+      median: z.number().finite().optional(),
+      limitUp: count.optional(),
+      limitDown: count.optional(),
+      buckets: z.array(breadthBucketSchema).max(10).optional(),
+    })
+    .optional(),
   industries: z
     .object({
       date,
@@ -66,6 +100,7 @@ export const marketChartTitles = {
   '000001.SH': '上证指数走势',
   '399001.SZ': '深证成指走势',
   '399006.SZ': '创业板指走势',
+  boards: '分板块成交与估值结构',
   breadth: '沪深 A 股涨跌分布',
   industries: '申万一级行业样本等权涨跌幅',
 } as const;
@@ -114,9 +149,15 @@ export function collectMarket<T extends { market?: MarketSlice }>(executions: re
   });
   const breadth = slices.findLast((m) => m.breadth?.date === date)?.breadth;
   const industries = slices.findLast((m) => m.industries?.date === date)?.industries;
+  const boards = slices
+    .map((m) => m.boards)
+    .filter((b): b is NonNullable<MarketSlice['boards']> => Boolean(b && (!date || b.date <= date)))
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .at(-1);
   const charts = new Set<MarketChartId>();
   if (series.length) charts.add('overview');
   for (const s of series) charts.add(s.code);
+  if (boards && boards.items.length >= 2) charts.add('boards');
   if (breadth) {
     charts.add('breadth');
     if (
@@ -127,5 +168,5 @@ export function collectMarket<T extends { market?: MarketSlice }>(executions: re
     )
       charts.add('industries');
   }
-  return { series, turnover, breadth, industries, date, charts };
+  return { series, turnover, boards, breadth, industries, date, charts };
 }

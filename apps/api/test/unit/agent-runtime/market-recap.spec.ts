@@ -115,15 +115,23 @@ describe('Tushare recap', () => {
       expect(p.candidate.content).toBe('raw');
     }
   });
-  it('pairs only stock-market totals by date', () => {
+  it('pairs stock-market totals by date and extracts latest board structure', () => {
     const p = pending('daily_info', [
-      { ts_code: 'SH_A', amount: 3, trade_date: day },
+      { ts_code: 'SH_A', ts_name: '沪市主板', amount: 3000, pe: 14.2, tr: 1.1, trade_date: day },
+      { ts_code: 'SZ_GEM', ts_name: '创业板', amount: 2500, pe: 32.5, tr: 3.4, trade_date: day },
       { ts_code: 'SH_MARKET', amount: 5, trade_date: day },
       { ts_code: 'SZ_MARKET', amount: 6, trade_date: day },
       { ts_code: 'SZ_MARKET', amount: 9, trade_date: '20261216' },
     ]);
     project().project([p]);
     expect(market(p)?.turnover).toEqual([{ date: day, sh: 5, sz: 6 }]);
+    expect(market(p)?.boards).toEqual({
+      date: day,
+      items: [
+        { code: 'SH_A', name: '沪市主板', amount: 3000, pe: 14.2, tr: 1.1 },
+        { code: 'SZ_GEM', name: '创业板', amount: 2500, pe: 32.5, tr: 3.4 },
+      ],
+    });
   });
   it.each([true, false])(
     'aggregates before preview truncation in either order (members first %s)',
@@ -152,7 +160,16 @@ describe('Tushare recap', () => {
       const instance = project();
       instance.project([first ? m : d]);
       instance.project([first ? d : m]);
-      expect(market(d)?.breadth).toEqual({ date: day, up: 2500, down: 2500, flat: 0 });
+      expect(market(d)?.breadth).toMatchObject({
+        date: day,
+        up: 2500,
+        down: 2500,
+        flat: 0,
+        median: 0.5,
+        limitUp: 0,
+        limitDown: 0,
+      });
+      expect(market(d)?.breadth?.buckets).toHaveLength(7);
       expect(market(first ? d : m)?.industries?.groups).toEqual([
         { name: '行业', change: 0.5, count: 5000 },
       ]);

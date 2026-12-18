@@ -45,24 +45,125 @@ function indices(rows: Row[], args: Row): MarketSlice | undefined {
   return series.length ? { series } : undefined;
 }
 
-function turnover(rows: Row[]): MarketSlice | undefined {
+const boardLabels: Record<string, string> = {
+  SH_A: '沪市主板',
+  SH_KCB: '科创板',
+  SZ_MAIN: '深市主板',
+  SZ_GEM: '创业板',
+  SH_B: '沪市B股',
+  SZ_B: '深市B股',
+};
+
+function positiveNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined;
+}
+
+function nonNegativeNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
+function dailyInfo(rows: Row[]): MarketSlice | undefined {
   const days = new Map<string, { sh?: number; sz?: number }>();
+  const boardsByDay = new Map<string, Map<string, NonNullable<MarketSlice['boards']>['items'][number]>>();
+  let duplicateMarket = false;
   for (const r of rows) {
-    const side = r.ts_code === 'SH_MARKET' ? 'sh' : r.ts_code === 'SZ_MARKET' ? 'sz' : undefined;
-    if (!side || !date(r.trade_date) || typeof r.amount !== 'number' || r.amount <= 0) continue;
-    const pair = days.get(r.trade_date) ?? {};
-    if (pair[side] !== undefined) return;
-    pair[side] = r.amount;
-    days.set(r.trade_date, pair);
+    if (!date(r.trade_date)) continue;
+    const code = typeof r.ts_code === 'string' ? r.ts_code : undefined;
+    const amount = positiveNumber(r.amount);
+    if (!code || amount === undefined) continue;
+    const side = code === 'SH_MARKET' ? 'sh' : code === 'SZ_MARKET' ? 'sz' : undefined;
+    if (side) {
+      const pair = days.get(r.trade_date) ?? {};
+      if (pair[side] !== undefined) {
+        duplicateMarket = true;
+      } else {
+        pair[side] = amount;
+        days.set(r.trade_date, pair);
+      }
+      continue;
+    }
+    if (code in boardLabels) {
+      const dayBoards = boardsByDay.get(r.trade_date) ?? new Map();
+      if (!dayBoards.has(code)) {
+        const pe = positiveNumber(r.pe);
+        const tr = nonNegativeNumber(r.tr);
+        const count =
+          typeof r.com_count === 'number' && Number.isInteger(r.com_count) && r.com_count >= 0
+            ? r.com_count
+            : undefined;
+        dayBoards.set(code, {
+          code,
+          name:
+            typeof r.ts_name === 'string' && r.ts_name.trim() && r.ts_name.trim().length <= 24
+              ? r.ts_name.trim()
+              : boardLabels[code]!,
+          amount,
+          ...(pe !== undefined ? { pe } : {}),
+          ...(tr !== undefined ? { tr } : {}),
+          ...(count !== undefined ? { count } : {}),
+        });
+        boardsByDay.set(r.trade_date, dayBoards);
+      }
+    }
   }
-  const values = [...days.keys()]
-    .sort()
-    .slice(-42)
-    .flatMap((date) => {
-      const { sh, sz } = days.get(date)!;
-      return sh && sz ? [{ date, sh, sz }] : [];
-    });
-  return values.length ? { turnover: values } : undefined;
+  const turnoverValues = duplicateMarket
+    ? []
+    : [...days.keys()]
+        .sort()
+        .slice(-42)
+        .flatMap((d) => {
+          const { sh, sz } = days.get(d)!;
+          return sh && sz ? [{ date: d, sh, sz }] : [];
+        });
+  const latestBoardDate = [...boardsByDay.keys()].sort().at(-1);
+  const boardItems = latestBoardDate
+    ? [...boardsByDay.get(latestBoardDate)!.values()].sort((a, b) => b.amount - a.amount)
+    : [];
+  const boards =
+    latestBoardDate && boardItems.length >= 2 ? { date: latestBoardDate, items: boardItems } : undefined;
+  if (!turnoverValues.length && !boards) return;
+  return {
+    ...(turnoverValues.length ? { turnover: turnoverValues } : {}),
+    ...(boards ? { boards } : {}),
+  };
+}
+
+function buildBreadth({ day, changes }: Sample): NonNullable<MarketSlice['breadth']> {
+  const values = [...changes.values()].sort((a, b) => a - b);
+  let up = 0;
+  let flat = 0;
+  let down = 0;
+  let limitUp = 0;
+  let limitDown = 0;
+  const counts = [0, 0, 0, 0, 0, 0, 0];
+  for (const v of values) {
+    if (v > 0) up++;
+    else if (v < 0) down++;
+    else flat++;
+    if (v >= 9.5) limitUp++;
+    if (v <= -9.5) limitDown++;
+    if (v <= -7) counts[0]!++;
+    else if (v <= -3) counts[1]!++;
+    else if (v < 0) counts[2]!++;
+    else if (v === 0) counts[3]!++;
+    else if (v < 3) counts[4]!++;
+    else if (v < 7) counts[5]!++;
+    else counts[6]!++;
+  }
+  const mid = values.length >> 1;
+  const rawMedian =
+    values.length % 2 === 1 ? values[mid]! : (values[mid - 1]! + values[mid]!) / 2;
+  const median = Number(rawMedian.toFixed(2));
+  const buckets: NonNullable<NonNullable<MarketSlice['breadth']>['buckets']> = [
+    { label: '≤-7%', count: counts[0]!, tone: 'fall' },
+    { label: '-7~-3%', count: counts[1]!, tone: 'fall' },
+    { label: '-3~0%', count: counts[2]!, tone: 'fall' },
+    { label: '0%', count: counts[3]!, tone: 'flat' },
+    { label: '0~3%', count: counts[4]!, tone: 'rise' },
+    { label: '3~7%', count: counts[5]!, tone: 'rise' },
+    { label: '≥7%', count: counts[6]!, tone: 'rise' },
+  ];
+  return { date: day, up, flat, down, median, limitUp, limitDown, buckets };
 }
 
 type Sample = { day: string; changes: Map<string, number> };
@@ -114,6 +215,9 @@ function industryMeans({ changes, day }: Sample, members: Row[]): MarketSlice['i
 }
 
 function modelFacts(market: MarketSlice) {
+  const hasRichQuote = market.series?.some((s) =>
+    s.points.some((p) => p.open !== undefined || p.high !== undefined || p.amount !== undefined),
+  );
   const indices = market.series?.map((s) => ({
     code: s.code,
     latest: s.points.at(-1),
@@ -133,7 +237,19 @@ function modelFacts(market: MarketSlice) {
         },
       ];
     }),
-    closes: s.points.map((p) => [p.trade_date, p.close, p.pct_chg]),
+    closes: s.points.map((p) =>
+      hasRichQuote
+        ? [
+            p.trade_date,
+            p.open ?? null,
+            p.high ?? null,
+            p.low ?? null,
+            p.close,
+            p.pct_chg,
+            p.amount !== undefined ? Number((p.amount / 1e5).toFixed(2)) : null,
+          ]
+        : [p.trade_date, p.close, p.pct_chg],
+    ),
   }));
   const turnover = market.turnover?.map(({ date, sh, sz }) => ({
     date,
@@ -144,10 +260,22 @@ function modelFacts(market: MarketSlice) {
   return {
     indices,
     turnover,
+    boards: market.boards,
     breadth: market.breadth,
     industries: market.industries,
-    ...(indices ? { columns: 'closes 每行依次为日期、收盘、日涨跌幅百分数' } : {}),
-    ...(turnover ? { unit: '亿元，沪深股票含B股' } : {}),
+    ...(indices
+      ? {
+          columns: hasRichQuote
+            ? 'closes 每行依次为日期、开盘、最高、最低、收盘、日涨跌幅(%)、指数成交额(亿元)'
+            : 'closes 每行依次为日期、收盘、日涨跌幅百分数',
+        }
+      : {}),
+    ...(turnover || market.boards
+      ? { unit: '成交额单位亿元，turnover 为沪深股票含B股，boards 为分板块结构（pe 为市盈率，tr 为换手率%）' }
+      : {}),
+    ...(market.breadth?.median !== undefined
+      ? { breadthNote: 'median 为样本个股中位数涨跌幅(%)，limitUp/limitDown 为涨跌幅≥9.5%/≤-9.5%家数' }
+      : {}),
     ...(market.industries ? { method: '申万一级样本等权平均，单位%' } : {}),
   };
 }
@@ -198,7 +326,7 @@ export class MarketRecap {
       '当前回答可用的行情图表（截至 ' + date + '，此目录替代此前目录）：',
       catalog,
       '只在最终正文中插图。先给结论，再按主题分节。每一节在对应分析段落后另起一行原样写一个目录中的双括号标记，前后各空一行，不要复制标记后的名称。标记是图表排版的一部分，不写在代码块、表格、列表、执行说明或思考中。',
-      '综合复盘用 overview 一张可切换指数图。若分节分析不同指数，每节用该指数代码的独立图，省略 overview。市场涨跌家数和行业强弱各用对应的图。只选与本节有关且目录中存在的图，每张一次。避免在正文重复行情表格和完整排名。',
+      '综合复盘用 overview 一张可切换指数图。若分节分析不同指数，每节用该指数代码的独立图，省略 overview。成交额/板块结构、市场涨跌家数和行业强弱各用对应的图（如 boards、breadth、industries）。只选与本节有关且目录中存在的图，每张一次。避免在正文重复行情表格和完整排名。',
     ].join('\n');
   }
 
@@ -344,14 +472,12 @@ export class MarketRecap {
       case 'index_daily':
         return indices(rows, args);
       case 'daily_info':
-        return turnover(rows);
+        return dailyInfo(rows);
       case 'daily': {
         const sample = sampleForDay(rows, args);
         if (!sample) return;
         this.sample = sample;
-        const breadth = { date: sample.day, up: 0, down: 0, flat: 0 };
-        for (const value of sample.changes.values())
-          breadth[value > 0 ? 'up' : value < 0 ? 'down' : 'flat']++;
+        const breadth = buildBreadth(sample);
         return {
           breadth,
           ...(this.members ? { industries: industryMeans(sample, this.members) } : {}),

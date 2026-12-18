@@ -143,3 +143,56 @@ it('streams each index in place and retains the active window through completion
     'text',
   ]);
 });
+
+it('shows turnover bars when only the latest session is pending and renders boards & breadth bins', () => {
+  const partialMoney: ToolCallView = {
+    ...tool,
+    toolCallId: 'money-partial',
+    stepId: 'money-partial',
+    market: {
+      turnover: points.slice(0, -1).map((p) => ({ date: p.trade_date, sh: 10, sz: 20 })),
+      boards: {
+        date: '20261220',
+        items: [
+          { code: 'SH_A', name: '沪市主板', amount: 5200, pe: 14.5, tr: 1.2 },
+          { code: 'SZ_GEM', name: '创业板', amount: 4100, pe: 33.1, tr: 3.6 },
+        ],
+      },
+      breadth: {
+        date: '20261221',
+        up: 1800,
+        flat: 200,
+        down: 3000,
+        median: -0.65,
+        limitUp: 42,
+        limitDown: 11,
+        buckets: [
+          { label: '≤-7%', count: 60, tone: 'fall' },
+          { label: '-7~-3%', count: 540, tone: 'fall' },
+          { label: '-3~0%', count: 2400, tone: 'fall' },
+          { label: '0%', count: 200, tone: 'flat' },
+          { label: '0~3%', count: 1400, tone: 'rise' },
+          { label: '3~7%', count: 320, tone: 'rise' },
+          { label: '≥7%', count: 80, tone: 'rise' },
+        ],
+      },
+    },
+  };
+  render(
+    <MarketAnswer
+      text={'[[chart:overview]]\n\n[[chart:boards]]\n\n[[chart:breadth]]'}
+      pending=""
+      complete
+      stopped={false}
+      isAnimating={false}
+      executions={[tool, partialMoney]}
+      onFocus={vi.fn()}
+    />,
+  );
+  expect(screen.getByLabelText('显示成交额')).toBeInTheDocument();
+  expect(screen.getByText(/最新日待披露/)).toBeInTheDocument();
+  expect(screen.getByText('分板块成交与估值结构')).toBeInTheDocument();
+  expect(screen.getByText('沪市主板')).toBeInTheDocument();
+  expect(screen.getByText('-0.65%')).toBeInTheDocument();
+  expect(screen.getByLabelText('个股涨跌幅区间分布')).toBeInTheDocument();
+});

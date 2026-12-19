@@ -128,12 +128,15 @@ private extension PreviewChatShellView {
         VStack(spacing: 0) {
             serviceChrome
             Group {
-                if store.session.conversation.isEmpty {
+                if store.session.sessionDetailLoading {
+                    ProgressView("正在加载会话…")
+                } else if store.session.conversation.isEmpty {
                     emptyConversationView
                 } else {
                     ScrollViewReader { proxy in
                         conversationScrollView(proxy: proxy)
                     }
+                    .id(store.session.scenarioId)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -148,11 +151,13 @@ private extension PreviewChatShellView {
         if !serviceBannerDismissed && store.session.chrome.serviceState != "ready" {
             ServiceBannerView(
                 serviceState: store.session.chrome.serviceState,
-                onRetry: { serviceBannerDismissed = false },
+                onRetry: { store.onNetworkRestored() },
                 onDismiss: { serviceBannerDismissed = true }
             )
         }
-        if store.session.chrome.serviceState == "ready" {
+        let loginPromptVisible = store.coreEngineActive && !preferences.isLoggedIn
+        if store.session.chrome.serviceState == "ready",
+           !(loginPromptVisible && store.session.problemTitle == "UNAUTHORIZED") {
             ProblemDetailsCardView(
                 title: store.session.problemTitle,
                 detail: store.session.problemDetail
@@ -242,6 +247,8 @@ private extension PreviewChatShellView {
                     )
                 }
             )
+            .disabled(store.session.sessionDetailLoading)
+            .id(preferences.authProfile?.phone)
         }
         .background {
             GeometryReader { proxy in
@@ -436,7 +443,7 @@ private extension PreviewChatShellView {
                 }
                 .disabled(store.session.loadingOlderMessages)
             }
-            ForEach(Array(store.session.conversation.enumerated()), id: \.offset) { _, item in
+            ForEach(store.session.conversation) { item in
                 conversationRow(item)
             }
             Color.clear
@@ -468,6 +475,8 @@ private extension PreviewChatShellView {
     func conversationRow(_ item: ConversationItem) -> some View {
         ConversationTurnRowView(
             item: item,
+            waitingForUser: store.session.conversation.last?.id == item.id &&
+                (store.session.composer.clarification != nil || store.session.composer.toolApproval != nil),
             previewReduceMotion: preferences.reduceMotion,
             onOpenWorkbenchStep: openWorkbenchStep,
             onOpenArtifact: openArtifact,

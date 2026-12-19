@@ -142,16 +142,35 @@ internal class SessionEngineController(
         )
     }
 
-    suspend fun selectSession(sessionId: String) {
+    suspend fun selectSession(sessionId: String): Result<Unit> {
         if (selectedSessionId != sessionId) {
             resetWorkbenchChrome()
+            composerRevisionContext = null
+            cancelLiveUiCoalesce()
         }
         selectedSessionId = sessionId
-        // docs/45 §5.7：已加载过的会话须立即从 cache 投影，不能等 loadSessionDetail 早退。
-        if (loadedSessions.contains(sessionId)) {
+        // A newly created run may be waiting for input before any detail page was loaded.
+        if (loadedSessions.contains(sessionId) || sessionId in pendingSessions) {
             publishActiveSessionFromCache(sessionId)
+            return Result.success(Unit)
         }
-        loadSessionDetail(sessionId, force = false)
+        publishActive(loadingSession(sessionId))
+        return loadSessionDetail(sessionId, force = false)
+    }
+
+    private fun loadingSession(sessionId: String): MobileActiveSessionSnapshot =
+        landingSnapshot(selectedId = sessionId).copy(
+            sessionId = sessionId,
+            title = summaries.firstOrNull { it.id == sessionId }?.title ?: "会话",
+            isLanding = false,
+            sessionDetailLoading = true,
+        )
+
+    private fun finishLoading(sessionId: String) {
+        val current = _activeSnapshot.value ?: return
+        if (current.sessionId == sessionId && current.sessionDetailLoading && !current.composerSubmitting) {
+            publishActive(current.copy(sessionDetailLoading = false))
+        }
     }
 
     suspend fun loadSessionDetail(
@@ -168,10 +187,8 @@ internal class SessionEngineController(
             }
             detailInFlight.add(sessionId)
             val hadCache = _activeSnapshot.value?.sessionId == sessionId && _activeSnapshot.value?.conversation?.isNotEmpty() == true
-            if (!hadCache) {
-                publishActive(
-                    (_activeSnapshot.value ?: emptyLanding()).copy(sessionDetailLoading = true),
-                )
+            if (!hadCache && selectedSessionId == sessionId && sessionId !in pendingSessions) {
+                publishActive(loadingSession(sessionId))
             }
             try {
                 val detail = sessionsClient.getSession(sessionId, limit = 100).session
@@ -226,6 +243,7 @@ internal class SessionEngineController(
                 throw failure
             } finally {
                 detailInFlight.remove(sessionId)
+                finishLoading(sessionId)
             }
             Unit
         }
@@ -375,6 +393,8 @@ internal class SessionEngineController(
             pendingAttachments.clear(sessionId)
         }
         selectedSessionId = null
+        cancelLiveUiCoalesce()
+        composerRevisionContext = null
         resetWorkbenchChrome()
         publishActive(landingSnapshot(selectedId = null))
     }
@@ -572,10 +592,8 @@ internal class SessionEngineController(
             } else {
                 summaries.add(updated)
             }
+            // Metadata edits must not replace paged messages or a pending interrupt.
             publishSnapshot()
-            if (selectedSessionId == sessionId) {
-                loadSessionDetail(sessionId, force = true)
-            }
             Unit
         }
 
@@ -595,9 +613,7 @@ internal class SessionEngineController(
             if (selectedSessionId == sessionId) {
                 val next = SessionSnapshotProjector.sortSummaries(summaries).firstOrNull()
                 if (next != null) {
-                    selectedSessionId = next.id
-                    loadedSessions.remove(next.id)
-                    loadSessionDetail(next.id, force = true)
+                    selectSession(next.id)
                 } else {
                     beginNewConversation()
                 }
@@ -631,9 +647,10 @@ internal class SessionEngineController(
             return
         }
         val current = _activeSnapshot.value
-        if (current?.sessionId == selected && current.conversation.isNotEmpty()) {
+        if (current?.sessionId == selected) {
             publishActive(
                 current.copy(
+                    title = summaries.firstOrNull { it.id == selected }?.title ?: current.title,
                     drawerSessions =
                         SessionSnapshotProjector.drawerRows(
                             summaries = summaries,
@@ -699,6 +716,10 @@ internal class SessionEngineController(
             summaries.removeAll { it.id == created.id }
             summaries.add(created)
             sessionId = created.id
+            if (selectedSessionId != null) {
+                publishSnapshot()
+                error("会话已切换，请在原会话重试")
+            }
             selectedSessionId = sessionId
             loadedSessions.remove(sessionId)
             publishConversationFromCache(sessionId)
@@ -755,7 +776,7 @@ internal class SessionEngineController(
                     )
                 } catch (failure: Throwable) {
                     pendingSessions.remove(sessionId)
-                    publishCreateRunFailure(sessionId, trimmed, failure, optimisticUserAttachments)
+                    if (selectedSessionId == sessionId) publishCreateRunFailure(sessionId, trimmed, failure, optimisticUserAttachments)
                     runCatching { loadSessionDetail(sessionId, force = true) }
                     throw failure
                 }
@@ -949,7 +970,7 @@ internal class SessionEngineController(
     }
 
     private fun publishActiveSessionFromCache(sessionId: String) {
-        val messages = sessionMessages[sessionId] ?: return
+        val messages = sessionMessages[sessionId].orEmpty()
         val summary = summaries.find { it.id == sessionId }
         val live =
             liveRunBySession[sessionId]
@@ -1031,6 +1052,8 @@ internal class SessionEngineController(
                 (sessionLive != null && !runReducer.isTerminal(sessionLive.deliveryStatus))
         return snapshot.copy(
             composerPlan = plan,
+            composerClarification = sessionLive?.composerClarification,
+            composerToolApproval = sessionLive?.composerToolApproval,
             showPlanOverlay = PlanProjector.shouldShowPlanOverlay(plan, runActive),
         )
     }
@@ -1057,7 +1080,7 @@ internal class SessionEngineController(
                 val liveAssistant = liveConversation.lastOrNull { it.kind == "assistant" }
                 val prior = _activeSnapshot.value
                 val withConversation =
-                    if (assistantLiveRichness(liveAssistant) >= assistantLiveRichness(detailAssistant)) {
+                    if (liveAssistant?.id != detailAssistant?.id || assistantLiveRichness(liveAssistant) >= assistantLiveRichness(detailAssistant)) {
                         projected.copy(conversation = mergeLiveConversation(projected.conversation, live))
                     } else {
                         projected
@@ -1452,7 +1475,7 @@ internal class SessionEngineController(
                 delay(33)
                 val latest = pendingLiveUi ?: return@launch
                 pendingLiveUi = null
-                publishLiveRunNow(latest, submitting = false)
+                if (selectedSessionId == latest.sessionId) publishLiveRunNow(latest, submitting = false)
             }
     }
 
@@ -1547,28 +1570,23 @@ internal class SessionEngineController(
         live: LiveRunState,
     ): List<com.harness.mobile.core.api.MobileConversationLine> {
         val liveConversation = runReducer.toConversation(live)
-        if (current.size >= 2) {
-            val user = current[current.lastIndex - 1]
-            val assistant = current.last()
-            if (user.kind == "user" && user.content == live.userText && assistant.kind == "assistant") {
-                val liveUser = liveConversation.firstOrNull { it.kind == "user" }
-                val mergedUser =
-                    when {
-                        liveUser == null -> user
-                        liveUser.attachments.isEmpty() && user.attachments.isNotEmpty() ->
-                            liveUser.copy(attachments = user.attachments)
-                        else -> liveUser
-                    }
-                val liveAssistant = liveConversation.lastOrNull()
-                val mergedAssistant = if (liveAssistant != null && liveAssistant.process.isEmpty() && assistant.process.isNotEmpty()) {
-                    liveAssistant.copy(process = assistant.process)
-                } else {
-                    liveAssistant
-                }
-                return current.dropLast(2) + listOf(mergedUser) + listOfNotNull(mergedAssistant)
+        // A partial history page may already contain one or both live messages.
+        // Match by message id so repeated prompts remain distinct turns.
+        val merged = current.toMutableList()
+        for (update in liveConversation) {
+            val index = merged.indexOfLast { it.id == update.id }
+            if (index < 0) {
+                merged.add(update)
+                continue
+            }
+            val prior = merged[index]
+            merged[index] = when {
+                prior.kind == "user" && update.attachments.isEmpty() -> update.copy(attachments = prior.attachments)
+                prior.kind == "assistant" && update.process.isEmpty() -> update.copy(process = prior.process)
+                else -> update
             }
         }
-        return current + liveConversation
+        return merged
     }
 
     private fun publishActive(snapshot: MobileActiveSessionSnapshot) {

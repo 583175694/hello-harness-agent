@@ -12,6 +12,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
@@ -47,8 +48,9 @@ class HarnessEngineBridge(
                     engine.activeSnapshot,
                     engine.connectionState,
                     engine.lastProblem,
-                ) { snapshot, connection, problem ->
-                    CoreEngineViewState(snapshot, connection, problem)
+                    engine.publicConfig.map { it?.toComposerModelOptions().orEmpty() },
+                ) { snapshot, connection, problem, models ->
+                    CoreEngineViewState(snapshot, connection, problem, models)
                 }.collect { state ->
                     onUpdate(state)
                 }
@@ -182,17 +184,6 @@ class HarnessEngineBridge(
 
     fun deleteSession(sessionId: String) {
         scope.launch { engine.deleteSession(sessionId) }
-    }
-
-    fun fetchComposerModelOptions(onComplete: (List<ComposerModelOptionBridge>) -> Unit) {
-        scope.launch {
-            var config: PublicAgentConfig? = engine.publicConfig.value
-            if (config == null) {
-                engine.refreshPublicConfig()
-                config = engine.publicConfig.value
-            }
-            onComplete(config?.toComposerModelOptions() ?: emptyList())
-        }
     }
 
     fun listSkills(
@@ -397,7 +388,7 @@ class HarnessEngineBridge(
 }
 
 private fun PublicAgentConfig.toComposerModelOptions(): List<ComposerModelOptionBridge> =
-    models.map { model ->
+    models.sortedByDescending { it.id == defaultModel }.map { model ->
         val levels =
             if (model.reasoning.supported && model.reasoning.levels.isNotEmpty()) {
                 model.reasoning.levels
@@ -415,4 +406,5 @@ data class CoreEngineViewState(
     val snapshot: MobileActiveSessionSnapshot?,
     val connection: ConnectionState,
     val problem: ProblemDetails?,
+    val models: List<ComposerModelOptionBridge>,
 )

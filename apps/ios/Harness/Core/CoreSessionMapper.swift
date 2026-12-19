@@ -184,6 +184,7 @@ enum CoreSessionMapper {
             ),
             composer: composer,
             workbench: WorkbenchSnapshotMapper.toUi(snapshot?.workbench),
+            sessionDetailLoading: snapshot?.sessionDetailLoading == true && snapshot?.composerSubmitting != true,
             canLoadOlderMessages: snapshot?.canLoadOlderMessages ?? false,
             loadingOlderMessages: snapshot?.loadingOlderMessages ?? false,
             canLoadOlderSessionSummaries: snapshot?.canLoadOlderSessionSummaries ?? false,

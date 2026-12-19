@@ -3,6 +3,7 @@ import UIKit
 
 struct ConversationTurnRowView: View {
     let item: ConversationItem
+    var waitingForUser = false
     var previewReduceMotion: Bool = false
     var onOpenWorkbenchStep: ((String) -> Void)? = nil
     var onOpenArtifact: ((ArtifactItem) -> Void)? = nil
@@ -26,6 +27,7 @@ struct ConversationTurnRowView: View {
                 markdownContent: markdown,
                 process: process,
                 artifacts: artifacts,
+                waitingForUser: waitingForUser,
                 previewReduceMotion: previewReduceMotion,
                 onOpenWorkbenchStep: onOpenWorkbenchStep,
                 onOpenArtifact: onOpenArtifact
@@ -165,6 +167,7 @@ struct AssistantMessageBubbleView: View {
     let markdownContent: String?
     let process: [ProcessBlock]
     var artifacts: [ArtifactItem] = []
+    var waitingForUser = false
     var previewReduceMotion: Bool = false
     var onOpenWorkbenchStep: ((String) -> Void)? = nil
     var onOpenArtifact: ((ArtifactItem) -> Void)? = nil
@@ -223,7 +226,7 @@ struct AssistantMessageBubbleView: View {
             if hasProcess || runInProgress {
                 AssistantProcessTimelineView(
                     blocks: process,
-                    running: runInProgress,
+                    running: runInProgress && !waitingForUser,
                     finalOutputVisible: assistantFinalOutputVisible,
                     onOpenWorkbench: onOpenWorkbenchStep,
                     previewReduceMotion: previewReduceMotion
@@ -247,7 +250,7 @@ struct AssistantMessageBubbleView: View {
                     }
                 }
                 if !hasVisibleProcess && !hasVisibleOutput {
-                    Text("正在思考")
+                    Text(waitingForUser ? "等待你的回复" : "正在思考")
                         .font(.system(size: contentFontSize))
                 }
             } else {

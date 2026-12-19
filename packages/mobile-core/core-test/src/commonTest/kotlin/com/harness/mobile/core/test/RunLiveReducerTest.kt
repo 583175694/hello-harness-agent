@@ -6,6 +6,7 @@ import com.harness.mobile.core.api.RunSnapshot
 import com.harness.mobile.core.api.RunStreamEvent
 import com.harness.mobile.core.api.SessionActiveRun
 import com.harness.mobile.core.api.SessionDetail
+import com.harness.mobile.core.engine.LiveRunState
 import com.harness.mobile.core.engine.RunLiveReducer
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -16,6 +17,33 @@ import kotlin.test.assertTrue
 
 class RunLiveReducerTest {
     private val reducer = RunLiveReducer()
+
+    @Test
+    fun weatherClarificationAppearsAndResolvesFromEventsWithoutReload() {
+        var state = LiveRunState("s1", "r1", "u1", "a1", "今天天气咋样")
+        fun emit(type: String, payload: kotlinx.serialization.json.JsonObject) {
+            val event = RunStreamEvent(seq = state.cursor + 1, sessionId = "s1", runId = "r1", type = type, payload = payload)
+            state = reducer.applyEvent(state, event).state
+        }
+        emit("run.waiting_for_user", buildJsonObject {
+            putJsonObject("interrupt") {
+                put("interruptId", "i1")
+                put("kind", "clarification")
+                put("status", "pending")
+                putJsonObject("payload") { put("question", "你在哪个城市？") }
+            }
+        })
+        assertEquals("你在哪个城市？", state.composerClarification?.question)
+        emit("interrupt.resolved", buildJsonObject { put("interruptId", "i1") })
+        assertEquals(null, state.composerClarification)
+        emit("message.delta", buildJsonObject {
+            put("messageId", "a1")
+            put("blockId", "text-1")
+            put("delta", "深圳天气")
+            put("phase", "final_answer")
+        })
+        assertEquals("深圳天气", reducer.toConversation(state).last().finalText)
+    }
 
     @Test
     fun messageDeltaAppendsFinalText() {

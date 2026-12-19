@@ -56,6 +56,7 @@
 
 ## 4. 文档导航索引
 
+- **改进建议**：[Agent 对标分析与待办清单](./56-agent-gap-todolist.md)
 - **总纲与结构**：[00-agent-core-roadmap.md](./00-agent-core-roadmap.md)、[00-desktop-client-roadmap.md](./00-desktop-client-roadmap.md)、[18-project-structure.md](./18-project-structure.md)、[agent-design-issues.md](./agent-design-issues.md)、[interview-knowledge.md](./interview-knowledge.md)
 - **内核与协议**：[03](./03-context-engineering.md)、[05](./05-tooling-execution.md)、[11](./11-api-protocol.md)、[23](./23-web-fetch-tool.md)、[26](./26-connection-durable-agent-loop.md)、[27](./27-reasoning-context-transcript.md)、[28](./28-release-control-and-hardening.md)、[29](./29-agent-task-semantics.md)、[42](./42-agent-data-persistence-and-cutover.md)
 - **能力与端侧**：[19](./19-agent-frontend.md)、[30](./30-c1-file-multimodal-foundation.md)、[31](./31-c2-artifact-and-report-generation.md)、[33](./33-c3-agent-sandbox-cloud-execution.md)、[35](./35-c4-mcp-client.md)、[40](./40-c6-skills.md)、[41](./41-c7-user-memory.md)、[43](./43-native-mobile-clients-architecture.md)、[49](./49-android-internal-release.md)、[50](./50-otel-phoenix-trajectory.md)、[51](./51-image-search-and-media-cache.md)、[52](./52-token-usage-ledger.md)、[53](./53-ai-ppt-v2-architecture.md)、[54](./54-auth-and-admin.md)

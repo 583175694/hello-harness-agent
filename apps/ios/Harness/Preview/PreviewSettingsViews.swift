@@ -48,6 +48,7 @@ struct PreviewSettingsRootView: View {
 
                     settingsGroup(sectionLabel: "Agent") {
                         settingsNavRowButton(title: "记忆", action: onOpenMemory)
+                        #if PREVIEW_PORT
                         settingsNavRowButton(title: "MCP 服务器", showDividerAfter: true, action: onOpenMcp)
                         Button(action: onOpenPreviewScenarios) {
                             settingsNavRowLabel(title: "演示场景", trailing: nil)
@@ -55,6 +56,9 @@ struct PreviewSettingsRootView: View {
                                 .frame(minHeight: settingsRowMinHeight)
                         }
                         .buttonStyle(HarnessPressScaleButtonStyle())
+                        #else
+                        settingsNavRowButton(title: "MCP 服务器", action: onOpenMcp)
+                        #endif
                     }
 
                 }

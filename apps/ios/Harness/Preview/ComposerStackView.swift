@@ -22,6 +22,7 @@ struct ComposerStackView: View {
     var sessionKey: String = ""
     var onSendComposerText: ((String, String?, String?, [String], @escaping (Bool) -> Void) -> Void)? = nil
     @State private var draft: String = ""
+    @State private var activeDraftKey = ""
     @State private var draftsBySession: [String: String] = [:]
     @State private var pendingLandingMaterialization = false
     @State private var measuredLineCount = 1
@@ -45,17 +46,21 @@ struct ComposerStackView: View {
     private static let maxAttachmentBytes = 20 * 1024 * 1024
 
     private var modelChipLabel: String {
-        let catalog = modelCatalog.isEmpty ? ComposerCatalogDefaults.previewModels : modelCatalog
-        let label = catalog.first(where: { $0.id == selectedModelId })?.label ?? selectedModelId
+        guard let label = modelCatalog.first(where: { $0.id == selectedModelId })?.label else {
+            return "默认模型"
+        }
         return "\(label) · \(ComposerModelMenuLabels.reasoningShortLabel(reasoningEffort))"
     }
 
     /// 服务端目录到达后把本地初始（或旧 fixture）模型对齐到可用项，避免提交 `CONFLICT`。
     private func reconcileModelSelection(_ catalog: [ComposerModelOption]) {
-        let models = catalog.isEmpty ? ComposerCatalogDefaults.previewModels : catalog
-        guard let first = models.first else { return }
-        if models.contains(where: { $0.id == selectedModelId }) {
-            let allowed = models.first(where: { $0.id == selectedModelId })?.reasoningOptions ?? []
+        guard let first = catalog.first else {
+            modelOpen = false
+            selectedModelId = ""
+            return
+        }
+        if catalog.contains(where: { $0.id == selectedModelId }) {
+            let allowed = catalog.first(where: { $0.id == selectedModelId })?.reasoningOptions ?? []
             if !allowed.contains(reasoningEffort), let last = allowed.last {
                 reasoningEffort = last
             }
@@ -143,6 +148,8 @@ struct ComposerStackView: View {
             }
         }
         .onChange(of: sessionKey) { oldKey, newKey in
+            activeDraftKey = newKey
+            clarificationAnswer = ""
             let transition = ComposerDraftSessionTransition.resolve(
                 oldKey: oldKey,
                 newKey: newKey,
@@ -161,10 +168,14 @@ struct ComposerStackView: View {
             draft = seed
             onClearComposerRevisionSeed()
         }
+        .onChange(of: state.clarification) { _, _ in
+            clarificationAnswer = ""
+        }
         .onChange(of: modelCatalog) { _, catalog in
             reconcileModelSelection(catalog)
         }
         .onAppear {
+            activeDraftKey = sessionKey
             reconcileModelSelection(modelCatalog)
         }
         .onChange(of: overlayOpen) { _, open in
@@ -319,7 +330,7 @@ struct ComposerStackView: View {
     }
 
     private var modelSheet: some View {
-        let count = max((modelCatalog.isEmpty ? ComposerCatalogDefaults.previewModels : modelCatalog).count, 1)
+        let count = max(modelCatalog.count, 1)
         let sheetHeight = min(max(CGFloat(count) * 48 + 124, 220), 420)
         return ComposerModelMenuSheetView(
             selectedModelId: $selectedModelId,
@@ -332,7 +343,7 @@ struct ComposerStackView: View {
     }
 
     private var skillSheet: some View {
-        let skills = skillPickerNames.isEmpty ? ComposerCatalogDefaults.previewSkills : skillPickerNames
+        let skills = skillPickerNames
         let atCapacity = state.selectedSkills.count >= Self.maxComposerSkills
         let sheetHeight = min(max(CGFloat(skills.count) * 66 + 76, 220), 420)
         return VStack(spacing: 12) {
@@ -348,9 +359,12 @@ struct ComposerStackView: View {
             .padding(.horizontal, 20)
             ScrollView {
                 VStack(spacing: 8) {
+                    if skills.isEmpty {
+                        Text("暂无可用 Skill").foregroundStyle(HarnessColors.muted)
+                    }
                     ForEach(skills, id: \.self) { raw in
                         let name = raw.hasPrefix("/") ? String(raw.dropFirst()) : raw
-                        let desc = ComposerCatalogDefaults.skillDescription(for: name)
+                        let desc = useCoreAttachments ? "" : ComposerCatalogDefaults.skillDescription(for: name)
                         let selected = state.selectedSkills.contains(name)
                         let enabled = selected || !atCapacity
                         Button {
@@ -524,12 +538,18 @@ struct ComposerStackView: View {
             return
         }
         if let onSendComposerText {
-            onSendComposerText(draft, selectedModelId, reasoningEffort, state.selectedSkills) { accepted in
-                if accepted {
-                    draft = ""
-                    if !sessionKey.isEmpty { draftsBySession.removeValue(forKey: sessionKey) }
-                    if closeExpanded { expandedEditorOpen = false }
+            let model = modelCatalog.first { $0.id == selectedModelId }
+            let effort = model?.reasoningOptions.contains(reasoningEffort) == true ? reasoningEffort : nil
+            let sentText = draft
+            let sentKey = sessionKey
+            onSendComposerText(sentText, model?.id, effort, state.selectedSkills) { accepted in
+                guard accepted else { return }
+                if draftsBySession[sentKey] == sentText {
+                    draftsBySession.removeValue(forKey: sentKey)
                 }
+                guard activeDraftKey == sentKey, draft == sentText else { return }
+                draft = ""
+                if closeExpanded { expandedEditorOpen = false }
             }
         } else {
             onPreviewAction(
@@ -610,7 +630,7 @@ struct ComposerStackView: View {
                 HStack(spacing: 12) {
                     if state.composerTextMode != "clarification" {
                         Button {
-                            modelOpen = true
+                            modelOpen = !modelCatalog.isEmpty
                         } label: {
                             HStack(spacing: 3) {
                                 Text(modelChipLabel)
@@ -723,7 +743,7 @@ struct ComposerStackView: View {
 
                 if showModel {
                     Button {
-                        modelOpen = true
+                        modelOpen = !modelCatalog.isEmpty
                     } label: {
                         HStack(spacing: 3) {
                             Text(modelChipLabel)

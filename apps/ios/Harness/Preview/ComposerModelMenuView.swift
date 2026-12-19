@@ -56,11 +56,11 @@ struct ComposerModelMenuSheetView: View {
     var onDismiss: () -> Void = {}
 
     private var models: [ComposerModelOption] {
-        catalog.isEmpty ? ComposerCatalogDefaults.previewModels : catalog
+        catalog
     }
 
-    private var activeModel: ComposerModelOption {
-        models.first(where: { $0.id == selectedModelId }) ?? models[0]
+    private var activeModel: ComposerModelOption? {
+        models.first(where: { $0.id == selectedModelId }) ?? models.first
     }
 
     var body: some View {
@@ -102,7 +102,7 @@ struct ComposerModelMenuSheetView: View {
                 .padding(.bottom, 10)
 
             HarnessSlidingSegmentedControl(
-                options: activeModel.reasoningOptions,
+                options: activeModel?.reasoningOptions ?? [],
                 selection: $reasoningEffort,
                 label: ComposerModelMenuLabels.reasoningShortLabel
             )

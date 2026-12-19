@@ -34,7 +34,7 @@ protocol AgentSessionPort: AnyObject {
     func addComposerSkill(_ skill: String)
     func uploadComposerAttachment(fileName: String, data: Data, mediaType: String) async throws
     func removeComposerAttachment(fileId: String)
-    func respondClarification(_ answer: String) async
+    func respondClarification(_ answer: String) async -> Bool
     func approveToolCalls() async
     func rejectToolCalls() async
     func cancelActiveRun() async
@@ -73,7 +73,7 @@ extension AgentSessionPort {
     func removeComposerSkill(_ skill: String) {}
     func uploadComposerAttachment(fileName: String, data: Data, mediaType: String) async throws {}
     func removeComposerAttachment(fileId: String) {}
-    func respondClarification(_ answer: String) async {}
+    func respondClarification(_ answer: String) async -> Bool { false }
     func approveToolCalls() async {}
     func rejectToolCalls() async {}
     func cancelActiveRun() async {}

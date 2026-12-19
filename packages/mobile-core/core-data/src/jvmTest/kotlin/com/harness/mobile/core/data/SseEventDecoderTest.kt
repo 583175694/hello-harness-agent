@@ -1,5 +1,10 @@
 package com.harness.mobile.core.data
 
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.withTimeout
 import io.ktor.utils.io.ByteChannel
 import io.ktor.utils.io.close
 import io.ktor.utils.io.writeFully
@@ -11,6 +16,26 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class SseEventDecoderTest {
+    @Test
+    fun httpDeliversClarificationBeforeServerClosesStream() = runBlocking {
+        val channel = ByteChannel(autoFlush = true)
+        val client = HttpClient(MockEngine { respond(channel) })
+        val received = CompletableDeferred<String>()
+        val reader = launch {
+            openRunEventStreamWithKtor(client, "https://example.test/events", null, null) {
+                received.complete(it.type)
+            }
+        }
+        try {
+            channel.writeFully(frame(1, "city").replace("reasoning.delta", "run.waiting_for_user").encodeToByteArray())
+            assertEquals("run.waiting_for_user", withTimeout(5000) { received.await() })
+        } finally {
+            channel.close()
+            reader.join()
+            client.close()
+        }
+    }
+
     @Test
     fun threeChunksDeliverBeforeTheThirdWrite() = runBlocking {
         val channel = ByteChannel(autoFlush = true)

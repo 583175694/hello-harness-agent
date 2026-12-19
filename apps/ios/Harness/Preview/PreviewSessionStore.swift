@@ -22,9 +22,7 @@ final class PreviewSessionStore {
     var composerModelCatalog: [ComposerModelOption] {
         #if CORE_PORT
         if let core = port as? CoreAgentSessionPort {
-            return core.composerModelOptions.isEmpty
-                ? ComposerCatalogDefaults.previewModels
-                : core.composerModelOptions
+            return core.composerModelOptions
         }
         #endif
         return ComposerCatalogDefaults.previewModels
@@ -32,7 +30,7 @@ final class PreviewSessionStore {
 
     var skillPickerNames: [String] {
         #if CORE_PORT
-        if let core = port as? CoreAgentSessionPort, !core.skillPickerNames.isEmpty {
+        if let core = port as? CoreAgentSessionPort {
             return core.skillPickerNames
         }
         #endif
@@ -60,10 +58,10 @@ final class PreviewSessionStore {
             session = corePort.sessionState
             drawerSessions = session.sessionDrawer.sessions
             Task {
+                await corePort.beginNewConversation()
                 await corePort.refreshReadiness()
                 await corePort.refreshPublicConfig()
                 await corePort.refreshSessionList()
-                await corePort.beginNewConversation()
             }
         } else if let first = fixtures.first {
             load(fileName: first.fileName)
@@ -88,23 +86,15 @@ final class PreviewSessionStore {
         }
     }
 
-    func refreshDrawerSessions() {
+    func refreshDrawerSessions() async {
+        guard !drawerRefreshing else { return }
         drawerRefreshing = true
+        defer { drawerRefreshing = false }
         #if CORE_PORT
-        if port is CoreAgentSessionPort {
-            Task {
-                await port.refreshSessionList()
-                drawerSessions = session.sessionDrawer.sessions
-                drawerRefreshing = false
-            }
-            return
-        }
+        await port.refreshSessionList()
+        #else
+        drawerSessions = session.sessionDrawer.sessions
         #endif
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
-            guard let self else { return }
-            self.drawerSessions = self.session.sessionDrawer.sessions
-            self.drawerRefreshing = false
-        }
     }
 
     func selectSession(id: String) {
@@ -167,6 +157,7 @@ final class PreviewSessionStore {
     }
 
     var isInDraftMode: Bool {
+        if coreEngineActive { return session.scenarioId == ComposerDraftSessionTransition.landingSessionKey }
         guard let active = drawerSessions.first(where: { $0.active }) else { return false }
         return active.id.hasPrefix("draft-")
     }
@@ -304,6 +295,7 @@ final class PreviewSessionStore {
         guard port is CoreAgentSessionPort else { return }
         Task {
             await port.onAppForeground()
+            await port.refreshPublicConfig()
         }
         #endif
     }
@@ -314,6 +306,7 @@ final class PreviewSessionStore {
         Task {
             await port.refreshReadiness()
             await port.onAppForeground()
+            await port.refreshPublicConfig()
         }
         #endif
     }
@@ -371,6 +364,8 @@ final class PreviewSessionStore {
         return .failure(NSError(domain: "HarnessReader", code: 1, userInfo: [NSLocalizedDescriptionKey: "缺少 artifactId / fileId"]))
     }
 
+    private var answeringClarification = false
+
     func applyPreviewAction(_ action: PreviewUiAction) {
         #if CORE_PORT
         if port is CoreAgentSessionPort {
@@ -383,7 +378,12 @@ final class PreviewSessionStore {
                 case .sendComposerText(let text, let modelId, let reasoning, let skillNames):
                     await port.submitComposerText(text, modelId: modelId, reasoningEffort: reasoning, skillNames: skillNames)
                 case .submitClarification(let answer):
-                    await port.respondClarification(answer)
+                    guard !answeringClarification else { return }
+                    answeringClarification = true
+                    defer { answeringClarification = false }
+                    if !(await port.respondClarification(answer)) {
+                        composerSubmitError = "回答提交失败，请重试"
+                    }
                 case .approveTools:
                     await port.approveToolCalls()
                 case .rejectTools:
@@ -416,6 +416,9 @@ final class PreviewSessionStore {
         #if CORE_PORT
         if let core = port as? CoreAgentSessionPort {
             Task {
+                if core.composerModelOptions.isEmpty {
+                    await core.refreshPublicConfig()
+                }
                 let ok = await core.submitComposerText(
                     text,
                     modelId: modelId,

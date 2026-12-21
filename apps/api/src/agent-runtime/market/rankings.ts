@@ -77,6 +77,13 @@ export function dailyRankings(data: Dataset, args: Row, query: string) {
     const total = sum(top);
     return {
       valid: sorted.length,
+      directionCounts: top.every((r) => r.change !== null)
+        ? {
+            up: top.filter((r) => r.change! > 0).length,
+            flat: top.filter((r) => r.change === 0).length,
+            down: top.filter((r) => r.change! < 0).length,
+          }
+        : undefined,
       totalYi: total === null ? null : round(total),
       sharePct: total !== null && denominator ? percent(total, denominator) : null,
       meanChangePct: top.every((r) => r.change !== null)
@@ -104,7 +111,7 @@ export function dailyRankings(data: Dataset, args: Row, query: string) {
     requested: count,
     denominatorYi: denominator === null ? null : round(denominator),
     note:
-      '金额已换算为亿元，占比为同一股票样本成交额的百分比。直接引用，不再换算或改用 daily_info。空值表示不可计算。' +
+      '金额已换算为亿元，占比为同一股票样本成交额的百分比。榜内涨平跌家数直接引用 directionCounts，金额不再换算或改用 daily_info。空值表示不可计算。' +
       (partial ? '仅部分数据，不能宣称全市场排名。' : ''),
     columns: ['rank', 'ts_code', 'close', 'pct_chg', 'amountYi', 'sharePct'],
     turnover: turnover ? board('amount', /成交额最低|成交额最小/.test(query) ? -1 : 1) : undefined,

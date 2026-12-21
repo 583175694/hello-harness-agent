@@ -275,3 +275,14 @@ describe("standalone charts", () => {
     expect(screen.getByText("同比 +10.00%")).toBeInTheDocument();
   });
 });
+
+it('switches breadth and verified closing limits together',()=>{
+ const breadth={date:'20261221',up:4389,flat:81,down:745,verified:{up:92,down:18}};
+ const fullBreadth={...breadth,up:4714,flat:84,down:777,verified:{up:92,down:19}};
+ render(<MarketAnswer text="涨跌分布" complete stopped={false} pending="" isAnimating={false} onFocus={vi.fn()} executions={[{...tool,market:{breadth,fullBreadth}}]}/>);
+ expect(screen.getByText(/5,575/)).toBeInTheDocument();
+ expect(screen.getByText('19')).toBeInTheDocument();
+ fireEvent.click(screen.getByRole('button',{name:'沪深'}));
+ expect(screen.getByText(/5,215/)).toBeInTheDocument();
+ expect(screen.getByText('18')).toBeInTheDocument();
+});

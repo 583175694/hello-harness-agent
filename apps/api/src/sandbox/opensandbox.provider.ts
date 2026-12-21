@@ -20,7 +20,9 @@ import type {
 type OpenSandboxHandle = Awaited<ReturnType<typeof Sandbox.create>>;
 
 function joinLogs(messages: ReadonlyArray<{ text: string }> | undefined): string {
-  return (messages ?? []).map((message) => message.text).join('');
+  return (messages ?? []).map(({ text }, i) =>
+    i && !messages?.[i - 1]?.text.endsWith('\n') ? '\n' + text : text,
+  ).join('');
 }
 
 function secondsFromMs(ms: number): number {
@@ -32,10 +34,18 @@ function wrapProviderError(error: unknown): SandboxError {
   return sandboxUnavailable(redactProviderError(error), true, isSandboxNotFoundError(error));
 }
 
+// Preserve heredocs and defer all expansion to the inner bash.
+function shellArgument(value: string) {
+  return "'" + value.replaceAll("'", `'"'"'`) + "'";
+}
+
 function buildShellCommand(input: SandboxCommandInput): string {
   const envEntries = input.env ?? {};
+  if (Object.keys(envEntries).some((key) => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(key))) {
+    throw new Error('Invalid environment variable name');
+  }
   const exports = Object.entries(envEntries)
-    .map(([key, value]) => `export ${key}=${JSON.stringify(value)}`)
+    .map(([key, value]) => `export ${key}=${shellArgument(value)}`)
     .join('; ');
   const body = exports ? `${exports}; ${input.command}` : input.command;
   return body;
@@ -55,7 +65,7 @@ export class OpenSandboxSession implements SandboxSession {
     const run = async (): Promise<SandboxCommandResult> => {
       try {
         const raw = await this.handle.commands.run(
-          `bash -c ${JSON.stringify(buildShellCommand(input))}`,
+          `bash -c ${shellArgument(buildShellCommand(input))}`,
           {
             workingDirectory: input.cwd,
             timeoutSeconds: secondsFromMs(input.timeoutMs),
@@ -178,6 +188,13 @@ export class OpenSandboxSession implements SandboxSession {
   }
 }
 
+// Docker Engine cannot resolve local build tags combined with an image ID.
+// Only unwrap this project's loopback development image, never a registry digest.
+export function sandboxImageReference(domain: string | undefined, image: string) {
+  if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(domain ?? '')) return image;
+  return /^harness-sandbox-browser:local@(sha256:[a-f0-9]{64})$/.exec(image)?.[1] ?? image;
+}
+
 export class OpenSandboxProvider implements SandboxProvider {
   constructor(private readonly config: SandboxRuntimeConfig) {}
 
@@ -218,7 +235,7 @@ export class OpenSandboxProvider implements SandboxProvider {
           protocol: 'http',
           useServerProxy: true,
         },
-        image: input.image,
+        image: sandboxImageReference(this.config.domain, input.image),
         timeoutSeconds: secondsFromMs(input.ttlMs),
         networkPolicy: { defaultAction: 'deny', egress: [] },
         metadata: input.metadata,

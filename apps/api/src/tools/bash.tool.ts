@@ -3,6 +3,7 @@ import type { ZodType } from 'zod';
 import {
   AGENT_ERROR_CODES,
   AGENT_TOOL_NAMES,
+  EXECUTE_COMMAND_COMMAND_MAX,
   bashBackgroundResultSchema,
   bashInputSchema,
   bashRunResultSchema,
@@ -100,7 +101,7 @@ export class BashTool implements AgentTool<BashInput, BashToolSuccess> {
         type: 'object',
         additionalProperties: false,
         properties: {
-          command: { type: 'string', minLength: 1 },
+          command: { type: 'string', minLength: 1, maxLength: EXECUTE_COMMAND_COMMAND_MAX },
           description: { type: 'string', minLength: 1 },
           workdir: { type: 'string' },
           timeoutMs: { type: 'number', minimum: 1000, maximum: 600000 },

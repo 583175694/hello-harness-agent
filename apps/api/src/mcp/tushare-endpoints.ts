@@ -62,7 +62,7 @@ export function tushareArguments(
     delete args.ts_code;
   }
   if (
-    ['daily', 'index_member_all'].includes(entry.rawName) &&
+    ['daily', 'index_member_all','stk_limit'].includes(entry.rawName) &&
     Array.isArray(args.fields) &&
     args.fields.includes('symbol')
   ) {

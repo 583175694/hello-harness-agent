@@ -68,7 +68,22 @@ function priceWindows(data: Dataset, args: Row, isIndex: boolean) {
         },
       ];
     });
-    return { code, windows };
+    if (isIndex) return { code, windows };
+    const start = dates[0]!;
+    const firstClose = points.get(start)!;
+    const lastClose = points.get(end)!;
+    return {
+      code,
+      windows,
+      interval: {
+        start,
+        end,
+        firstClose,
+        lastClose,
+        observations: dates.length,
+        closeToClosePct: Number(((lastClose / firstClose - 1) * 100).toFixed(4)),
+      },
+    };
   });
 }
 
@@ -119,15 +134,43 @@ export function projectModel(
     (tool === 'index_daily' || tool === 'daily') && data.length >= 6
       ? priceWindows(data, args, tool === 'index_daily')
       : undefined;
-  const { turnover, dailyRanks, ...rest } = stats;
+  const { turnover, dailyRanks, breadth, fullBreadth, financials, ...rest } = stats;
+  function scoped(b: NonNullable<Statistics['breadth']>, scope: string) {
+    const { date, up, flat, down, median, verified } = b;
+    return { scope, date, count: up + flat + down, up, flat, down, median, verified };
+  }
   const facts = {
     ...rest,
+    ...(rest.rankedLimits && {
+      rankedLimitsNote:
+        '仅 rankedLimits.up/down 中的代码分别收盘涨停/跌停，neither 均未封板，不得根据涨幅或板块猜测。',
+    }),
+    ...(financials && {
+      reportSummary: financials.map(({ metric, points }) => ({
+        metric,
+        periods: points.length,
+        annualAndLatest: points
+          .filter((p, i) => p.date.endsWith('1231') || i === points.length - 1)
+          .slice(-12),
+      })),
+      reportNote:
+        '年度及最新合并报表，已按报告期去重。revenue 营收、profit 归母净利润、cash 经营现金流净额均为年初至报告期末累计亿元，debt 为期末资产负债率%，yoy 为同报告期同比%。',
+    }),
+    ...(breadth && { breadth: scoped(breadth, '沪深A股') }),
+    ...(fullBreadth && { fullBreadth: scoped(fullBreadth, '沪深北A股') }),
+    ...(fullBreadth?.verified && breadth?.verified && {
+      beijingLimits: {
+        scope: '仅北交所收盘涨跌停',
+        up: fullBreadth.verified.up - breadth.verified.up,
+        down: fullBreadth.verified.down - breadth.verified.down,
+      },
+    }),
     has_more: data.hasMore,
     ...(tool === 'moneyflow' && { netFlow: moneyflow(data, args) }),
     ...(prices && {
       [tool === 'index_daily' ? 'indices' : 'prices']: prices,
       windowNote:
-        '按返回的日线记录计算，未核验缺日或复权。days 为记录间隔数，returnPct 为收盘价变化百分比。',
+        '按返回的日线记录计算，未核验缺日或复权。days 为间隔数，近 N 日用 N+1 个收盘价，直接引用 returnPct。interval 按首末收盘比较。',
     }),
     ...(turnover && {
       turnoverDays: turnover.length,
@@ -141,10 +184,25 @@ export function projectModel(
     ...marketTotals(stats),
     ...(stats.breadth && {
       breadthNote:
-        '沪深A股样本，median 为涨跌幅中位数(%)，limitUp/limitDown 为涨跌幅≥9.5%/≤-9.5%家数，并非实际涨跌停。',
+        'breadth 仅沪深，含北交所时只用 fullBreadth。仅 verified.up/down 是收盘涨跌停家数，缺失时不可推断。',
     }),
     ...(stats.industries && { method: '申万一级已匹配样本等权平均，单位%' }),
   };
+  if (tool === 'stk_limit' && !args.symbol && !args.ts_code && args.trade_date) {
+    return {
+      endpoint: tool,
+      mode: 'aggregate',
+      rows: data.length,
+      ...facts,
+      fields: [],
+      items: [],
+      includedRows: 0,
+      summaryOnly: true,
+      note: breadth?.verified
+        ? '已按同日收盘价与涨跌停价逐股核验。'
+        : '尚未核验完整，请补查同日 daily 的 ts_code、trade_date、close、pct_chg，禁止按涨跌幅估算。',
+    };
+  }
   if (
     dailyRanks &&
     'columns' in dailyRanks &&
@@ -281,7 +339,12 @@ export function* smallerMarketViews(content: string, query: string) {
   }
   if (view.mode === 'ranked') {
     const { endpoint, rows, rankings, has_more, warnings } = view;
-    yield encode({ endpoint, rows, rankings, has_more, warnings });
+    const scopes = {
+      breadth: view.breadth,
+      fullBreadth: view.fullBreadth,
+      breadthNote: view.breadthNote,
+    };
+    yield encode({ endpoint, rows, rankings, has_more, warnings, ...scopes });
     for (const limit of [5, 3, 1, 0]) {
       const clipped = {
         ...rankings,
@@ -292,7 +355,7 @@ export function* smallerMarketViews(content: string, query: string) {
         if (rankings[key])
           clipped[key] = { ...rankings[key], rows: rankings[key].rows.slice(0, limit) };
       }
-      yield encode({ endpoint, rows, rankings: clipped, has_more, warnings });
+      yield encode({ endpoint, rows, rankings: clipped, has_more, warnings, ...scopes });
     }
   }
   const reduced = {
@@ -316,6 +379,8 @@ export function* smallerMarketViews(content: string, query: string) {
     indices,
     prices,
     breadth,
+    fullBreadth,
+    breadthNote,
   } = view;
   yield encode({
     endpoint,
@@ -328,6 +393,8 @@ export function* smallerMarketViews(content: string, query: string) {
     indices,
     prices,
     breadth,
+    fullBreadth,
+    breadthNote,
     summaryOnly: true,
     note: reduced.note,
   });

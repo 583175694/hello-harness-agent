@@ -5,6 +5,10 @@ const apiRequire = createRequire(path.resolve(__dirname, '../apps/api/package.js
 const { Sandbox } = apiRequire('@alibaba-group/opensandbox');
 
 async function main() {
+  // Match the provider's loopback-only local build ID handling.
+  const configured = process.env.SANDBOX_IMAGE;
+  const local = /^(127\.0\.0\.1|localhost)(:\d+)?$/.test(process.env.SANDBOX_DOMAIN ?? '');
+  const pinned = /^harness-sandbox-browser:local@(sha256:[a-f0-9]{64})$/.exec(configured);
   const sandbox = await Sandbox.create({
     connectionConfig: {
       domain: process.env.SANDBOX_DOMAIN,
@@ -12,7 +16,7 @@ async function main() {
       protocol: 'http',
       useServerProxy: true,
     },
-    image: process.env.SANDBOX_IMAGE,
+    image: local && pinned ? pinned[1] : configured,
     timeoutSeconds: 120,
     networkPolicy: { defaultAction: 'deny', egress: [] },
     metadata: { purpose: 'hello-harness-deployment-smoke' },

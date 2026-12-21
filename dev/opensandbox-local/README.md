@@ -44,10 +44,10 @@ SANDBOX_API_KEY=<与 sandbox.toml [server].api_key 相同>
 SANDBOX_IMAGE=python:3.12-slim@sha256:2f17fc044b579bab302c2e8054d3a686e2cb9a83de48e70534b94cd8ebbe06a9
 ```
 
-**Browser 镜像（C3-D）** 将 `SANDBOX_IMAGE` 换为本地 tag + 镜像 ID digest（OpenSandbox 用 Docker 拉取同名 tag）：
+**Browser 镜像（C3-D）** 将 `SANDBOX_IMAGE` 换为本地 tag + 镜像 ID digest（本地回环地址使用固定的 Docker 镜像 ID 创建容器，远程仓库引用保持不变）：
 
 ```env
-SANDBOX_IMAGE=harness-sandbox-browser:local@sha256:<build 后 docker image inspect 的 sha256>
+SANDBOX_IMAGE=harness-sandbox-browser:local@sha256:<镜像 ID 的 64 位十六进制值>
 ```
 
 Chromium 建议 Docker Desktop **内存 3–4GiB**（默认 2GiB 易 OOM）。

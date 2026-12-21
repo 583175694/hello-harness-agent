@@ -57,6 +57,18 @@ const board = z.object({
 });
 const metric = z.enum(['revenue', 'profit', 'cash', 'debt']);
 
+const breadthSchema = z.object({
+  date,
+  verified: z.object({ up: count, down: count }).optional(),
+  up: count,
+  flat: count,
+  down: count,
+  median: z.number().finite().optional(),
+  limitUp: count.optional(),
+  limitDown: count.optional(),
+  buckets: z.array(breadthBucketSchema).max(10).optional(),
+});
+
 // Each slice belongs to its enclosing external tool execution. Never send constituent rows.
 export const marketSliceSchema = z.object({
   stock: z
@@ -135,18 +147,8 @@ export const marketSliceSchema = z.object({
       items: z.array(boardItemSchema).min(2).max(12),
     })
     .optional(),
-  breadth: z
-    .object({
-      date,
-      up: count,
-      flat: count,
-      down: count,
-      median: z.number().finite().optional(),
-      limitUp: count.optional(),
-      limitDown: count.optional(),
-      buckets: z.array(breadthBucketSchema).max(10).optional(),
-    })
-    .optional(),
+  breadth: breadthSchema.optional(),
+  fullBreadth: breadthSchema.optional(),
   industries: z
     .object({
       date,
@@ -242,7 +244,8 @@ export function collectMarket<T extends { market?: MarketSlice }>(executions: re
     }
     return [s];
   });
-  const breadth = slices.findLast((m) => m.breadth?.date === date)?.breadth;
+  const distribution = slices.findLast((m) => m.breadth?.date === date);
+  const { breadth, fullBreadth } = distribution ?? {};
   const industries = slices.findLast((m) => m.industries?.date === date)?.industries;
   const boards = slices
     .map((m) => m.boards)
@@ -287,6 +290,7 @@ export function collectMarket<T extends { market?: MarketSlice }>(executions: re
     turnover,
     boards,
     breadth,
+    fullBreadth,
     industries,
     date,
     charts,

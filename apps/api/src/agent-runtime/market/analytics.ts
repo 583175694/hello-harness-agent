@@ -2,8 +2,12 @@ import type { dailyRankings } from './rankings';
 import type { MarketSlice } from '@harness/agent-protocol';
 import { select, type Dataset, type Row } from './dataset';
 
-export type Statistics = Pick<MarketSlice, 'turnover' | 'boards' | 'breadth' | 'industries'> & {
+export type Statistics = Pick<
+  MarketSlice,
+  'turnover' | 'boards' | 'breadth' | 'fullBreadth' | 'industries' | 'financials'
+> & {
   dailyRanks?: ReturnType<typeof dailyRankings>;
+  rankedLimits?: { board: string; up: string[]; down: string[]; neither: string[] }[];
   incompleteJoin?: boolean;
   coverage?: { matched: number; total: number };
 };
@@ -122,7 +126,10 @@ function dailyInfo(rows: Iterable<Row>): Statistics | undefined {
   };
 }
 
-function buildBreadth({ day, changes }: Sample): NonNullable<MarketSlice['breadth']> {
+function buildBreadth({
+  day,
+  changes,
+}: Pick<Sample, 'day' | 'changes'>): NonNullable<MarketSlice['breadth']> {
   const values = [...changes.values()].sort((a, b) => a - b);
   let up = 0;
   let flat = 0;
@@ -159,19 +166,69 @@ function buildBreadth({ day, changes }: Sample): NonNullable<MarketSlice['breadt
   return { date: day, up, flat, down, median, limitUp, limitDown, buckets };
 }
 
-type Sample = { day: string; changes: Map<string, number> };
+type Sample = {
+  day: string;
+  changes: Map<string, number>;
+  all: Map<string, number>;
+  closes: Map<string, number>;
+};
+type Limits = { day: string; prices: Map<string, [number, number]> };
+function limitsForDay(data: Dataset, args: Row): Limits | undefined {
+  if (
+    !date(args.trade_date) ||
+    args.ts_code ||
+    args.symbol ||
+    args.limit ||
+    args.offset ||
+    data.hasMore
+  )
+    return;
+  const prices = new Map<string, [number, number]>();
+  for (const r of select(data, ['ts_code', 'symbol', 'trade_date', 'up_limit', 'down_limit'])) {
+    const code = r.ts_code ?? r.symbol;
+    if (
+      typeof code !== 'string' ||
+      (r.trade_date ?? args.trade_date) !== args.trade_date ||
+      prices.has(code)
+    )
+      return;
+    const high = positiveNumber(r.up_limit),
+      low = positiveNumber(r.down_limit);
+    if (high && low && high > low) prices.set(code, [high, low]);
+  }
+  return { day: args.trade_date, prices };
+}
+function verifiedCounts(codes: Map<string, number>, sample: Sample, limits?: Limits) {
+  if (!limits || limits.day !== sample.day) return;
+  let up = 0,
+    down = 0;
+  for (const code of codes.keys()) {
+    const close = sample.closes.get(code),
+      pair = limits.prices.get(code);
+    if (!close || !pair) return;
+    if (close === pair[0]) up++;
+    if (close === pair[1]) down++;
+  }
+  return { up, down };
+}
 function sampleForDay(data: Dataset, args: Row): Sample | undefined {
   if (args.ts_code || args.symbol || !date(args.trade_date)) return;
   const changes = new Map<string, number>();
-  for (const r of select(data, ['ts_code', 'symbol', 'trade_date', 'pct_chg'])) {
+  const all = new Map<string, number>(),
+    closes = new Map<string, number>();
+  for (const r of select(data, ['ts_code', 'symbol', 'trade_date', 'pct_chg', 'close'])) {
     const code = r.ts_code ?? r.symbol;
     if (typeof code !== 'string' || (r.trade_date ?? args.trade_date) !== args.trade_date) return;
-    if (!/^(?:6\d{5}\.SH|[03]\d{5}\.SZ)$/.test(code)) continue;
-    if (changes.has(code) || typeof r.pct_chg !== 'number' || !Number.isFinite(r.pct_chg)) return;
-    changes.set(code, r.pct_chg);
+    const shsz = /^(?:6\d{5}\.SH|[03]\d{5}\.SZ)$/.test(code);
+    if (!shsz && !/^\d{6}\.BJ$/.test(code)) continue;
+    if (all.has(code) || typeof r.pct_chg !== 'number' || !Number.isFinite(r.pct_chg)) return;
+    all.set(code, r.pct_chg);
+    if (shsz) changes.set(code, r.pct_chg);
+    const close = positiveNumber(r.close);
+    if (close) closes.set(code, close);
   }
   // The caption always reports the sample size. A partial page cannot establish full coverage.
-  return changes.size > 0 ? { day: args.trade_date, changes } : undefined;
+  return changes.size > 0 ? { day: args.trade_date, changes, all, closes } : undefined;
 }
 
 function industryMeans({ changes, day }: Sample, members: Row[]): Statistics | undefined {
@@ -209,9 +266,112 @@ function industryMeans({ changes, day }: Sample, members: Row[]): Statistics | u
   return { coverage, industries: { date: day, groups } };
 }
 
+type Report = NonNullable<MarketSlice['financials']>[number];
+const number = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+
+function financials(tool: string, data: Dataset, args: Row): Statistics {
+  const symbol = (i: number) =>
+    data.get(i, 'ts_code') ?? data.get(i, 'symbol') ?? args.ts_code ?? args.symbol;
+  const code = symbol(0);
+  if (typeof code !== 'string' || !/^\d{6}\.(SH|SZ|BJ)$/.test(code)) return {};
+  for (let i = 1; i < data.length; i++) if (symbol(i) !== code) return {};
+  // Keep one consolidated version per period. Never mix single-quarter statements.
+  const versions = new Map<string, { i: number; key: string }>();
+  for (let i = 0; i < data.length; i++) {
+    const end = data.get(i, 'end_date');
+    const type = data.get(i, 'report_type');
+    if (!date(end) || !/(0331|0630|0930|1231)$/.test(end) || (type != null && String(type) !== '1'))
+      continue;
+    const ann = data.get(i, 'f_ann_date') ?? data.get(i, 'ann_date');
+    const key = (date(ann) ? ann : '') + String(data.get(i, 'update_flag') ?? '');
+    if (!versions.has(end) || key > versions.get(end)!.key) versions.set(end, { i, key });
+  }
+  const reports: Report[] = [];
+  const add = (metric: Report['metric'], field: string) => {
+    const values = new Map<string, number>();
+    for (const end of [...versions.keys()].sort()) {
+      const i = versions.get(end)!.i;
+      const value = data.get(i, field);
+      if (!number(value)) continue;
+      if (metric === 'debt') {
+        const assets = data.get(i, 'total_assets');
+        if (number(assets) && assets > 0) values.set(end, (value / assets) * 100);
+      } else values.set(end, value / 1e8);
+    }
+    const points = [...values].slice(-40).map(([date, value]) => {
+      const prior = values.get(String(Number(date) - 10000));
+      return {
+        date,
+        value: Number(value.toFixed(6)),
+        yoy:
+          metric !== 'debt' && prior !== undefined && prior > 0
+            ? Number(((value / prior - 1) * 100).toFixed(4))
+            : undefined,
+      };
+    });
+    if (points.length >= 2) reports.push({ code, metric, points });
+  };
+  if (tool === 'income') {
+    add('revenue', data.fields.includes('revenue') ? 'revenue' : 'total_revenue');
+    add('profit', 'n_income_attr_p');
+  }
+  if (tool === 'balancesheet') add('debt', 'total_liab');
+  if (tool === 'cashflow') add('cash', 'n_cashflow_act');
+  return reports.length ? { financials: reports } : {};
+}
+
 // One instance per server per run. Keep only the columns needed by the join.
 export class MarketAnalytics {
   private sample?: Sample;
+  private limits?: Limits;
+  private rankedCodes: { board: string; codes: string[] }[] = [];
+
+  // Keep just the codes from each requested list for a later stk_limit response.
+  rememberRankings(ranks: Statistics['dailyRanks']) {
+    this.rankedCodes = [];
+    if (!ranks || ranks.partial || ranks.warning) return;
+    for (const board of ['turnover', 'gainers', 'losers'] as const) {
+      const rows = ranks[board]?.rows;
+      if (rows) this.rankedCodes.push({ board, codes: rows.map((row) => String(row[1])) });
+    }
+  }
+
+  private verifyRankings(sample: Sample) {
+    const limits = this.limits;
+    if (!limits || limits.day !== sample.day || this.samplePartial || !this.rankedCodes.length)
+      return;
+    const result: NonNullable<Statistics['rankedLimits']> = [];
+    for (const { board, codes } of this.rankedCodes) {
+      const up: string[] = [],
+        down: string[] = [],
+        neither: string[] = [];
+      for (const code of codes) {
+        const close = sample.closes.get(code),
+          pair = limits.prices.get(code);
+        if (!close || !pair) return;
+        if (close === pair[0]) up.push(code);
+        else if (close === pair[1]) down.push(code);
+        else neither.push(code);
+      }
+      result.push({ board, up, down, neither });
+    }
+    return result;
+  }
+  private distributions(): Statistics {
+    const sample = this.sample;
+    if (!sample) return {};
+    const build = (changes: Map<string, number>) => {
+      const verified = this.samplePartial
+        ? undefined
+        : verifiedCounts(changes, sample, this.limits);
+      return { ...buildBreadth({ day: sample.day, changes }), ...(verified && { verified }) };
+    };
+    return {
+      breadth: build(sample.changes),
+      rankedLimits: this.verifyRankings(sample),
+      ...(sample.all.size > sample.changes.size && { fullBreadth: build(sample.all) }),
+    };
+  }
   private members?: Row[];
   private samplePartial = false;
   private membersPartial = false;
@@ -224,6 +384,8 @@ export class MarketAnalytics {
   }
 
   calculate(tool: string, data: Dataset, args: Row): Statistics {
+    if (['income', 'balancesheet', 'cashflow'].includes(tool) && !data.hasMore && !args.offset)
+      return financials(tool, data, args);
     if (tool === 'daily_info')
       return (
         dailyInfo(
@@ -240,14 +402,22 @@ export class MarketAnalytics {
           ]),
         ) ?? {}
       );
+    if (tool === 'stk_limit') {
+      if (args.ts_code || args.symbol) return {};
+      this.limits = limitsForDay(data, args);
+      return this.limits && this.limits.day === this.sample?.day && !this.samplePartial
+        ? this.distributions()
+        : {};
+    }
     if (tool === 'daily') {
       if (!args.ts_code && !args.symbol) this.sample = undefined;
       const sample = sampleForDay(data, args);
       if (!sample) return {};
       this.sample = sample;
-      this.samplePartial = data.hasMore === true;
+      this.samplePartial =
+        data.hasMore === true || !!args.limit || !!args.offset || data.length >= 6000;
       return {
-        breadth: buildBreadth(sample),
+        ...this.distributions(),
         ...this.join(),
       };
     }

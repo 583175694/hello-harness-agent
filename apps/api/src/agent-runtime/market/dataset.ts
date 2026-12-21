@@ -84,3 +84,33 @@ export function dataWarnings(tool: string, data: Dataset) {
   }
   return warnings;
 }
+
+// A single explicit date range may be narrower than the tool's MA warm-up interval.
+export function requestedRange(query: string) {
+  const matches = [
+    ...query.matchAll(
+      /(?<!\d)(\d{4})[年./-]?(\d{1,2})[月./-]?(\d{1,2})日?\s*(?:至|到|~|～|—|-)\s*(?:(\d{4})[年./-]?)?(\d{1,2})[月./-]?(\d{1,2})日?(?!\d)/g,
+    ),
+  ];
+  if (matches.length !== 1) return;
+  const [, year, m, d, endYear, m2, d2] = matches[0]!;
+  const start = year! + m!.padStart(2, '0') + d!.padStart(2, '0');
+  const end = (endYear ?? year!) + m2!.padStart(2, '0') + d2!.padStart(2, '0');
+  if (start <= end) return { start, end };
+}
+
+export function dateView(data: Dataset, range: { start: string; end: string }): Dataset {
+  const indices: number[] = [];
+  for (let i = 0; i < data.length; i++) {
+    const day = data.get(i, 'trade_date');
+    if (typeof day !== 'string') return data;
+    if (day >= range.start && day <= range.end) indices.push(i);
+  }
+  if (indices.length === data.length) return data;
+  return {
+    ...data,
+    length: indices.length,
+    get: (i, k) => data.get(indices[i]!, k),
+    values: (i) => data.values(indices[i]!),
+  };
+}

@@ -107,7 +107,7 @@ const MarketChart = memo(function MarketChart({
       ) : chart === 'boards' && market.boards ? (
         <Boards boards={market.boards} turnover={market.turnover.get(market.boards.date)} />
       ) : chart === 'breadth' && market.breadth ? (
-        <Breadth breadth={market.breadth} />
+        <Breadth breadth={market.breadth} full={market.fullBreadth} />
       ) : chart === 'industries' && market.industries ? (
         <Industries industries={market.industries} />
       ) : (
@@ -463,16 +463,21 @@ function Boards({ boards, turnover }: { boards: NonNullable<Market['boards']>; t
   );
 }
 
-function Breadth({ breadth }: { breadth: NonNullable<Market['breadth']> }) {
+function Breadth({breadth:shsz,full}: {breadth:NonNullable<Market['breadth']>;full?:Market['fullBreadth']}) {
+  const [includeBJ,setIncludeBJ]=useState(true);
+  const breadth=includeBJ && full ? full : shsz;
   const total = breadth.up + breadth.flat + breadth.down;
   const maxBucket = breadth.buckets
     ? Math.max(1, ...breadth.buckets.map((b) => b.count))
     : 1;
   return (
     <div className="market-breadth">
-      <strong>沪深 A 股涨跌分布</strong>{' '}
+      {full && <div className="security-tabs" style={{width:"fit-content",marginBottom:8}}>
+      <button type="button" aria-pressed={includeBJ} onClick={()=>setIncludeBJ(true)}>沪深北</button>
+      <button type="button" aria-pressed={!includeBJ} onClick={()=>setIncludeBJ(false)}>沪深</button></div>}
+      <strong>{breadth===full?'沪深北':'沪深'} A 股涨跌分布</strong>{' '}
       <small>有行情样本 {total.toLocaleString('en-US')} 只</small>
-      {(breadth.median !== undefined ||
+      {(breadth.verified || breadth.median !== undefined ||
         breadth.limitUp !== undefined ||
         breadth.limitDown !== undefined) && (
         <div className="market-breadth-stats">
@@ -482,12 +487,13 @@ function Breadth({ breadth }: { breadth: NonNullable<Market['breadth']> }) {
               <b style={{ color: tone(breadth.median) }}>{pct(breadth.median)}</b>
             </span>
           )}
-          {breadth.limitUp !== undefined && (
+          {breadth.verified && <><span>收盘涨停 <b style={{color:tone(1)}}>{breadth.verified.up}</b></span><span>收盘跌停 <b style={{color:tone(-1)}}>{breadth.verified.down}</b></span></>}
+          {!breadth.verified && breadth.limitUp !== undefined && (
             <span>
               涨≥9.5% <b style={{ color: tone(1) }}>{breadth.limitUp}</b>
             </span>
           )}
-          {breadth.limitDown !== undefined && (
+          {!breadth.verified && breadth.limitDown !== undefined && (
             <span>
               跌≤-9.5% <b style={{ color: tone(-1) }}>{breadth.limitDown}</b>
             </span>

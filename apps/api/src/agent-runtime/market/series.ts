@@ -92,10 +92,41 @@ export function moneyflow(data: Dataset, args: Row) {
   const values = days.map((d) => records.get(d)!);
   const sum = (a: number[]) => Number(a.reduce((x, y) => x + y, 0).toFixed(6));
   const inYi = (v: number) => Number((v / 1e4).toFixed(6));
+  let cumulative = 0;
+  let peak = -Infinity,
+    peakDate = '',
+    trough = Infinity,
+    troughDate = '';
+  const monthly = new Map<string, number[]>();
+  for (const day of days) {
+    cumulative += records.get(day)!;
+    if (cumulative > peak) {
+      peak = cumulative;
+      peakDate = day;
+    }
+    if (cumulative < trough) {
+      trough = cumulative;
+      troughDate = day;
+    }
+    const month = day.slice(0, 6);
+    const group = monthly.get(month) ?? [];
+    group.push(records.get(day)!);
+    monthly.set(month, group);
+  }
   return {
+    cumulativePeak: { date: peakDate, sumYi: inYi(peak) },
+    cumulativeTrough: { date: troughDate, sumYi: inYi(trough) },
+    monthly: [...monthly].slice(-12).map(([month, group]) => ({
+      month,
+      days: group.length,
+      sumYi: inYi(sum(group)),
+      positiveDays: group.filter((v) => v > 0).length,
+      negativeDays: group.filter((v) => v < 0).length,
+    })),
     symbol,
     field: 'net_mf_amount',
-    scope: '本次返回的全部记录，sum 单位万元，sumYi 和 meanYi 单位亿元，直接引用。',
+    scope:
+      '本次返回的全部记录，sum 单位万元，sumYi 和 meanYi 单位亿元，直接引用。monthly 按查询范围内实际记录分月，最多最近12个月，首尾月可能不完整。',
     start: days[0],
     end: days.at(-1),
     days: days.length,

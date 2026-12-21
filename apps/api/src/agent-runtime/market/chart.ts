@@ -39,8 +39,14 @@ export function projectChart(
   data: Dataset,
   args: Row,
   stats: Statistics,
+  range?: { start: string; end: string },
 ): MarketSlice | undefined {
-  if (data.hasMore || args.offset) return;
+  if (
+    data.hasMore ||
+    args.offset ||
+    (tool === 'daily' && args.limit && !args.ts_code && !args.symbol)
+  )
+    return;
   if (tool === 'stock_basic' && data.length <= 150 && data.fields.includes('name')) {
     return marketSliceSchema.safeParse({
       names: Array.from({ length: data.length }, (_, i) => [
@@ -50,6 +56,7 @@ export function projectChart(
     }).data;
   }
   let chart: MarketSlice | undefined;
+  if (stats.financials) return marketSliceSchema.safeParse({ financials: stats.financials }).data;
   if (tool === 'index_daily') {
     chart = indices(
       [
@@ -100,11 +107,12 @@ export function projectChart(
         ...(boards && { boards }),
         ...(turnover && { turnover }),
         ...(validBreadth && { breadth }),
+        ...(validBreadth && stats.fullBreadth && { fullBreadth: stats.fullBreadth }),
         ...(industries && coverage?.matched === coverage?.total && { industries }),
       };
     }
   }
-  const security = securityChart(tool, data, args);
+  const security = securityChart(tool, data, args, range);
   const ranks = stats.dailyRanks;
   const rankings =
     ranks && !ranks.partial && (ranks.turnover || ranks.gainers || ranks.losers)

@@ -431,6 +431,28 @@ describe('Tushare data coverage', () => {
     new TushareResultProcessor({ ...snapshot, entries: [entry] }).project([p], query);
     return JSON.parse(p.candidate.content).output;
   }
+  it('uses updated consolidated figures and consistent units for annual and latest cash flow', () => {
+    const a = {
+      ts_code: '600001.SH',
+      end_date: '20251231',
+      report_type: '1',
+      n_cashflow_act: 1e8,
+      c_paid_goods_s: 2e8,
+    };
+    const b = { ...a, end_date: '20260930', update_flag: '1', n_cashflow_act: 3e8 };
+    const view = process('cashflow', [a, b, { ...b, update_flag: '0', n_cashflow_act: 4e8 }]);
+    expect(view.items[0][view.fields.indexOf('c_paid_goods_s_yi')]).toBe(2);
+    expect(view.reportSummary).toEqual([
+      {
+        metric: 'cash',
+        periods: 2,
+        annualAndLatest: [
+          { date: a.end_date, value: 1 },
+          { date: b.end_date, value: 3 },
+        ],
+      },
+    ]);
+  });
   it('keeps versions and requested columns in wide financial statements', () => {
     const rows = Array.from({ length: 40 }, (_, i) => ({
       end_date: '20251231',
@@ -468,6 +490,10 @@ describe('Tushare data coverage', () => {
     })).reverse();
     const view = process('moneyflow', rows, '大单净流入');
     expect(view.netFlow).toMatchObject({ days: 117, sum: 0, positiveDays: 58, negativeDays: 58 });
+    expect(view.netFlow.monthly.reduce((s: number, m: { days: number }) => s + m.days, 0)).toBe(
+      117,
+    );
+    expect(view.netFlow.cumulativePeak.sumYi).toBe(0);
     expect(view.netFlow.windows[0].sum).toBe(280);
     expect(view.items).toHaveLength(117);
     expect(view.fields).toContain('buy_lg_amount_yi');
@@ -531,6 +557,7 @@ describe('daily ranking scope and amount conversion', () => {
     expect(r.gainers.rows[0].slice(0, 5)).toEqual([1, '920097.BJ', 16.49, 22.2387, 7.22]);
     expect(r.losers.rows[0][4]).toBe(13.38);
     expect(r.turnover.totalYi).toBe(25.38);
+    expect(r.turnover.directionCounts).toEqual({ up: 1, flat: 0, down: 1 });
     expect(r.gainers.sharePct).toBeCloseTo((100 * 1922105.35286) / 3259867.86385, 4);
     const small = rank(rows.map((r) => ({ ...r, amount: 490 }))).rankings;
     expect(small.turnover.totalYi).toBe(0.01);
@@ -640,3 +667,73 @@ describe('independent financial charts', () => {
     expect(catalog).toContain('[[chart:rankings]]');
   });
 });
+
+it('keeps warm-up candles out of the requested interval and retains the first MA', () => {
+  const data = quotes.map((q) => ({
+    ...q,
+    ts_code: '600519.SH',
+    open: q.close,
+    low: q.close,
+    high: q.close,
+  }));
+  const p = pending('daily', data);
+  const query = '个股日线2026年12月6日至12月15日';
+  new TushareResultProcessor(snapshot).project([p], query, MarketRecap.create(snapshot, query));
+  expect(market(p)?.stock?.points).toHaveLength(10);
+  expect(market(p)?.stock?.points[0]).toMatchObject({ date: '20261206', ma5: 104 });
+  expect(JSON.parse(p.candidate.content).output).toMatchObject({ rows: 10, sourceRows: 21 });
+});
+it.each([
+  [true, day],
+  [false, day],
+  [false, Number(day)],
+] as const)(
+  'joins close prices to limits without inferring from percentages (limits first %s, date %j)',
+  (first, tradeDate) => {
+    const provider = {
+      ...snapshot,
+      entries: [
+        ...snapshot.entries,
+        { ...snapshot.entries[0]!, rawName: 'stk_limit', publicName: 'mcp__quotes__stk_limit' },
+      ],
+    };
+    const proc = new TushareResultProcessor(provider);
+    const args = { trade_date: tradeDate };
+    const d = pending(
+      'daily',
+      [
+        { ts_code: '600001.SH', trade_date: day, pct_chg: 10, close: 11 },
+        { ts_code: '920097.BJ', pct_chg: -30, close: 7 },
+      ],
+      args,
+    );
+    const l = pending(
+      'stk_limit',
+      [
+        { ts_code: '600001.SH', up_limit: 12, down_limit: 8 },
+        { ts_code: '920097.BJ', up_limit: 13, down_limit: 7 },
+      ],
+      args,
+    );
+    const batch = first ? [l, d] : [d, l];
+    proc.project(batch, '成交额和涨跌幅排名');
+    const result = JSON.parse(batch[1]!.candidate.content).output;
+    expect(result.breadth).toMatchObject({ count: 1, verified: { up: 0, down: 0 } });
+    expect(result.fullBreadth).toMatchObject({ count: 2, verified: { up: 0, down: 1 } });
+    expect(result.beijingLimits).toMatchObject({ up: 0, down: 1 });
+    expect(result.breadth.limitUp).toBeUndefined();
+    expect(result.rankedLimits).toContainEqual({
+      board: 'gainers',
+      up: [],
+      down: ['920097.BJ'],
+      neither: ['600001.SH'],
+    });
+    const partial = pending(
+      'stk_limit',
+      [{ ts_code: '600001.SH', up_limit: 12, down_limit: 8 }],
+      args,
+    );
+    proc.project([partial], '涨跌停');
+    expect(JSON.parse(partial.candidate.content).output.fullBreadth.verified).toBeUndefined();
+  },
+);

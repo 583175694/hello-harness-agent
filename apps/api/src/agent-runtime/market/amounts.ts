@@ -35,6 +35,7 @@ const inYuan: Record<string, string[]> = {
   cashflow: [
     'n_cashflow_act',
     'c_fr_sale_sg',
+    'c_paid_goods_s',
     'c_inf_fr_operate_a',
     'st_cash_out_act',
     'n_cashflow_inv_act',
@@ -69,14 +70,18 @@ export function amountView(tool: string, fields: string[], items: unknown[][]) {
 export function marketTotals(stats: Statistics) {
   const { boards, turnover, breadth } = stats;
   const facts: Row = {};
-  if (breadth) {
-    const n = breadth.up + breadth.flat + breadth.down;
-    facts.breadthShares = {
-      scope: '沪深A股样本',
+  for (const [key, b, scope] of [
+    ['breadthShares', breadth, '沪深A股样本'],
+    ['fullBreadthShares', stats.fullBreadth, '沪深北A股样本'],
+  ] as const) {
+    if (!b) continue;
+    const n = b.up + b.flat + b.down;
+    facts[key] = {
+      scope,
       count: n,
-      upPct: percent(breadth.up, n),
-      flatPct: percent(breadth.flat, n),
-      downPct: percent(breadth.down, n),
+      upPct: percent(b.up, n),
+      flatPct: percent(b.flat, n),
+      downPct: percent(b.down, n),
     };
   }
   if (turnover?.length) {

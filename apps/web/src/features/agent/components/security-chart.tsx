@@ -482,6 +482,7 @@ export function RankingCard({
             <span>
               {names.get(code) ?? code}
               {names.has(code) && <small>{code}</small>}
+              <small className="rank-mobile-price">收盘 {fmt(close)}</small>
             </span>
             <i>
               <i

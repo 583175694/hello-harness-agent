@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { assistantContentBlockSchema, externalToolResultSchema } from '@harness/agent-protocol';
+import { TushareResultProcessor } from '../../../src/agent-runtime/market/tushare-result-processor';
 import { MarketRecap } from '../../../src/agent-runtime/market-recap';
 import type { PendingToolResult } from '../../../src/agent-runtime/pending-tool-result';
 import { ConversationBlockCollector } from '../../../src/projection/conversation-block.collector';
@@ -24,7 +25,15 @@ const snapshot = {
     }),
   ),
 };
-const project = () => MarketRecap.create(snapshot, 'A 股复盘')!;
+function project() {
+  const recap = MarketRecap.create(snapshot, 'A 股复盘')!;
+  const processor = new TushareResultProcessor(snapshot);
+  return {
+    project: (batch: PendingToolResult[]) => processor.project(batch, 'A 股复盘', recap),
+    chartInstruction: () => recap.chartInstruction(),
+    canFinish: (query: string) => recap.canFinish(query),
+  };
+}
 const day = '20261217';
 function pending(tool: string, data: unknown, input: unknown = {}) {
   const toolName = 'mcp__quotes__' + tool;
@@ -112,7 +121,8 @@ describe('Tushare recap', () => {
     project().project(batch);
     for (const p of batch) {
       expect(market(p)).toBeUndefined();
-      expect(p.candidate.content).toBe('raw');
+      if (p === batch.at(-1)) expect(p.candidate.content).toBe('raw');
+      else expect(JSON.parse(p.candidate.content).output.mode).toBe('compact');
     }
   });
   it('pairs stock-market totals by date and extracts latest board structure', () => {
@@ -124,7 +134,7 @@ describe('Tushare recap', () => {
       { ts_code: 'SZ_MARKET', amount: 9, trade_date: '20261216' },
     ]);
     project().project([p]);
-    expect(market(p)?.turnover).toEqual([{ date: day, sh: 5, sz: 6 }]);
+    expect(market(p)?.turnover).toEqual([{ date: day, sh: 5, sz: 6, totalYi: 11 }]);
     expect(market(p)?.boards).toEqual({
       date: day,
       items: [
@@ -173,10 +183,10 @@ describe('Tushare recap', () => {
       expect(market(first ? d : m)?.industries?.groups).toEqual([
         { name: '行业', change: 0.5, count: 5000 },
       ]);
-      expect(d.candidate.content.length).toBeLessThan(1000);
+      expect(d.candidate.content.length).toBeLessThan(1250);
       expect(
         JSON.stringify(d.event?.type === 'tool.completed' && d.event.output).length,
-      ).toBeGreaterThan(131072);
+      ).toBeLessThan(1024);
     },
   );
 });
@@ -250,7 +260,11 @@ it('parses native Tushare {code, data: {fields, items}} tables from proxy MCPs',
       ],
     },
   });
-  const stocks = Array.from({ length: 1200 }, (_, i) => [600000 + i + '.SH', '20261221', i % 2 ? 1 : -1]);
+  const stocks = Array.from({ length: 1200 }, (_, i) => [
+    600000 + i + '.SH',
+    '20261221',
+    i % 2 ? 1 : -1,
+  ]);
   const d = pending(
     'daily',
     { code: 0, msg: null, data: { fields: ['ts_code', 'trade_date', 'pct_chg'], items: stocks } },
@@ -270,7 +284,9 @@ it('parses native Tushare {code, data: {fields, items}} tables from proxy MCPs',
   );
   recap.project([idx, info, d, mem]);
   expect(market(idx)?.series?.[0]?.code).toBe('000001.SH');
-  expect(market(info)?.turnover).toEqual([{ date: '20261221', sh: 6211.12, sz: 7270.59 }]);
+  expect(market(info)?.turnover).toEqual([
+    { date: '20261221', sh: 6211.12, sz: 7270.59, totalYi: 13481.71 },
+  ]);
   expect(market(info)?.boards?.items.map((b) => b.code)).toEqual([
     'SH_A',
     'SZ_MAIN',
@@ -279,4 +295,348 @@ it('parses native Tushare {code, data: {fields, items}} tables from proxy MCPs',
   ]);
   expect(market(d)?.breadth?.up).toBe(600);
   expect(market(mem)?.industries?.groups).toHaveLength(6);
+});
+
+describe('independent Tushare result views', () => {
+  it.each(['daily', 'daily_basic', 'moneyflow', 'income', 'index_daily'])(
+    'retains long %s histories without an index tool or chart intent',
+    (rawName) => {
+      const entry = { ...snapshot.entries[0]!, rawName, publicName: 'mcp__quotes__' + rawName };
+      const data = Array.from({ length: 61 }, (_, i) => ({
+        trade_date: new Date(Date.UTC(2026, 1, i + 1))
+          .toISOString()
+          .slice(0, 10)
+          .replaceAll('-', ''),
+        close: 100 + i,
+        amount: i,
+        vol: i * 2,
+        pe: null,
+        net_mf_amount: -i,
+      }));
+      const p = pending(rawName, data, { ts_code: '600519.SH' });
+      new TushareResultProcessor({ ...snapshot, entries: [entry] }).project([p], '只要文字');
+      expect(market(p)).toBeUndefined();
+      const result = JSON.parse(p.candidate.content);
+      expect(result.untrustedToolData).toBe(true);
+      expect(result.output.includedRows).toBe(61);
+      const expected = { ...data[60]! };
+      if (rawName === 'daily' || rawName === 'index_daily') expected.amount /= 1e5;
+      if (rawName === 'moneyflow') expected.net_mf_amount /= 1e4;
+      expect(result.output.items[60]).toEqual(Object.values(expected));
+      if (rawName === 'daily')
+        expect(result.output.prices[0].windows.at(-1)).toMatchObject({ days: 60, returnPct: 60 });
+    },
+  );
+
+  it('does not shorten the model history to match the chart', () => {
+    const history = [
+      ...quotes,
+      { trade_date: '20261222', pre_close: 121, close: 122, pct_chg: 100 / 121 },
+    ];
+    const p = pending('index_daily', history, { ts_code: '000001.SH' });
+    project().project([p]);
+    expect(market(p)?.series?.[0]?.points).toHaveLength(21);
+    expect(JSON.parse(p.candidate.content).output.items).toHaveLength(22);
+  });
+
+  it('passes through unsupported, unrelated and malformed results', () => {
+    const batch = [
+      pending('other', [{ close: 1 }]),
+      pending('daily', { code: -1, msg: 'denied' }),
+      pending('daily', { code: 0, data: { fields: ['a', 'b'], items: [[1]] } }),
+      pending('daily', { code: 0, data: { fields: ['a', 'a'], items: [[1, 2]] } }),
+    ];
+    const before = structuredClone(batch);
+    project().project(batch);
+    expect(batch).toEqual(before);
+    const other = pending('daily', quotes);
+    new TushareResultProcessor({
+      ...snapshot,
+      entries: snapshot.entries.map((e) => ({ ...e, tushare: false })),
+    }).project([other]);
+    expect(other.candidate.content).toBe('raw');
+  });
+
+  it('reports partial industry coverage to the model without publishing an incomplete chart', () => {
+    const rows = Array.from({ length: 1200 }, (_, i) => ({
+      ts_code: 600000 + i + '.SH',
+      pct_chg: i,
+      amount: i * 5,
+    }));
+    const daily = pending('daily', rows, { trade_date: day });
+    const members = pending(
+      'index_member_all',
+      rows.slice(0, 1100).map(({ ts_code }) => ({
+        ts_code,
+        l1_name: '行业',
+        l1_code: '801010.SI',
+        in_date: '20200101',
+      })),
+    );
+    new TushareResultProcessor(snapshot).project(
+      [daily, members],
+      '成交额排名',
+      MarketRecap.create(snapshot, 'A股复盘'),
+    );
+    expect(JSON.parse(daily.candidate.content).output.rankings.turnover.rows[0][1]).toBe(
+      rows.at(-1)!.ts_code,
+    );
+    expect(JSON.parse(members.candidate.content).output.coverage).toEqual({
+      matched: 1100,
+      total: 1200,
+    });
+    expect(market(members)).toBeUndefined();
+  });
+});
+
+it('isolates industry joins across authorized Tushare servers', () => {
+  const other = {
+    ...snapshot.entries.find((e) => e.rawName === 'index_member_all')!,
+    serverName: 'other',
+    publicName: 'mcp__other__index_member_all',
+  };
+  const processor = new TushareResultProcessor({
+    ...snapshot,
+    entries: [...snapshot.entries, other],
+  });
+  const d = pending('daily', [{ ts_code: '600001.SH', pct_chg: 2 }], { trade_date: day });
+  const rows = [
+    { ts_code: '600001.SH', l1_code: '801010.SI', l1_name: '行业', in_date: '20200101' },
+  ];
+  const m = pending('index_member_all', rows);
+  if (m.event?.type === 'tool.completed') m.event.toolName = other.publicName;
+  const local = pending('index_member_all', rows);
+  processor.project([d, m, local]);
+  expect(JSON.parse(m.candidate.content).output.industries).toBeUndefined();
+  expect(JSON.parse(local.candidate.content).output.industries.groups[0].change).toBe(2);
+});
+
+it('applies turnover limits only to charts and drops duplicate days independently', () => {
+  const days = Array.from({ length: 65 }, (_, i) =>
+    new Date(Date.UTC(2026, 1, i + 1)).toISOString().slice(0, 10).replaceAll('-', ''),
+  );
+  const rows = days.flatMap((trade_date) =>
+    ['SH_MARKET', 'SZ_MARKET'].map((ts_code) => ({ trade_date, ts_code, amount: 2 })),
+  );
+  const p = pending('daily_info', [...rows, rows.at(-1)]);
+  project().project([p]);
+  expect(market(p)?.turnover).toHaveLength(42);
+  expect(JSON.parse(p.candidate.content).output.turnover).toHaveLength(64);
+});
+
+describe('Tushare data coverage', () => {
+  function process(tool: string, rows: unknown, query = '') {
+    const p = pending(tool, rows);
+    const entry = { ...snapshot.entries[0]!, rawName: tool, publicName: 'mcp__quotes__' + tool };
+    new TushareResultProcessor({ ...snapshot, entries: [entry] }).project([p], query);
+    return JSON.parse(p.candidate.content).output;
+  }
+  it('keeps versions and requested columns in wide financial statements', () => {
+    const rows = Array.from({ length: 40 }, (_, i) => ({
+      end_date: '20251231',
+      report_type: '1',
+      update_flag: i % 2,
+      n_income_attr_p: i,
+      rd_exp: i + 1,
+      unused: 'x'.repeat(500),
+    }));
+    const view = process('income', rows, '对比研发支出');
+    expect(view.fields).toEqual([
+      'end_date',
+      'report_type',
+      'update_flag',
+      'n_income_attr_p_yi',
+      'rd_exp_yi',
+    ]);
+    expect(view.items).toEqual(
+      rows.map((r) => [
+        r.end_date,
+        r.report_type,
+        r.update_flag,
+        r.n_income_attr_p / 1e8,
+        r.rd_exp / 1e8,
+      ]),
+    );
+  });
+  it('computes money flow before reducing columns and rejects duplicate dates', () => {
+    const rows = Array.from({ length: 117 }, (_, i) => ({
+      symbol: '600519.SH',
+      trade_date: new Date(Date.UTC(2026, 0, i + 1)).toISOString().slice(0, 10).replaceAll('-', ''),
+      net_mf_amount: i - 58,
+      buy_lg_amount: 5,
+      other: 'x'.repeat(200),
+    })).reverse();
+    const view = process('moneyflow', rows, '大单净流入');
+    expect(view.netFlow).toMatchObject({ days: 117, sum: 0, positiveDays: 58, negativeDays: 58 });
+    expect(view.netFlow.windows[0].sum).toBe(280);
+    expect(view.items).toHaveLength(117);
+    expect(view.fields).toContain('buy_lg_amount_yi');
+    expect(view.netFlow.windows[0].sumYi).toBe(0.028);
+    expect(process('moneyflow', [rows[0], ...rows]).netFlow.sum).toBeUndefined();
+  });
+  it('maps SH_STAR into the same board for the model and chart', () => {
+    const p = pending('daily_info', [
+      { trade_date: day, ts_code: 'SH_STAR', amount: 2025 },
+      { trade_date: day, ts_code: 'SZ_MAIN', amount: 100 },
+    ]);
+    project().project([p]);
+    const boards = JSON.parse(p.candidate.content).output.boards;
+    expect(market(p)?.boards).toEqual(boards);
+    expect(boards.items[0]).toMatchObject({ code: 'SH_KCB', name: '科创板', amount: 2025 });
+  });
+  it.each([true, false])('propagates pagination across joins, members first %s', (first) => {
+    const stocks = Array.from({ length: 1200 }, (_, i) => ({
+      ts_code: 600000 + i + '.SH',
+      pct_chg: i % 2,
+    }));
+    const d = pending('daily', stocks, { trade_date: day });
+    const m = pending('index_member_all', {
+      code: 0,
+      data: {
+        has_more: true,
+        fields: ['symbol', 'l1_code', 'l1_name', 'in_date'],
+        items: stocks.map((r) => [r.ts_code, '801010.SI', '行业', '20200101']),
+      },
+    });
+    const run = project();
+    run.project([first ? m : d]);
+    run.project([first ? d : m]);
+    expect(JSON.parse(m.candidate.content).output.has_more).toBe(true);
+    const last = first ? d : m;
+    expect(JSON.parse(last.candidate.content).output).toMatchObject({
+      coverage: { matched: 1200, total: 1200 },
+      incompleteJoin: true,
+    });
+    expect(market(last)?.industries).toBeUndefined();
+  });
+  it('flags empty code columns', () => {
+    expect(process('daily', [{ symbol: null, pct_chg: 2 }]).warnings[0]).toContain('ts_code');
+  });
+});
+
+describe('daily ranking scope and amount conversion', () => {
+  const rows = [
+    { ts_code: '920097.BJ', close: 16.49, pct_chg: 22.2387, amount: 722105.35286 },
+    { ts_code: '300602.SZ', close: 27.86, pct_chg: -10.8765, amount: 1337762.51099 },
+    { ts_code: '600001.SH', close: 9, pct_chg: 1, amount: 1200000 },
+  ];
+  function rank(data: unknown, query = '成交额最高的2只，涨幅最大和跌幅最大的2只，是否包含北交所') {
+    const d = pending('daily', data, { trade_date: day });
+    new TushareResultProcessor(snapshot).project([d], query);
+    return JSON.parse(d.candidate.content).output;
+  }
+  it('uses the same sample for the denominator and every list, summing before rounding', () => {
+    const { rankings: r } = rank(rows);
+    expect(r).toMatchObject({ sampleSize: 3, beijingCount: 1, denominatorYi: 32.6 });
+    expect(r.gainers.rows[0].slice(0, 5)).toEqual([1, '920097.BJ', 16.49, 22.2387, 7.22]);
+    expect(r.losers.rows[0][4]).toBe(13.38);
+    expect(r.turnover.totalYi).toBe(25.38);
+    expect(r.gainers.sharePct).toBeCloseTo((100 * 1922105.35286) / 3259867.86385, 4);
+    const small = rank(rows.map((r) => ({ ...r, amount: 490 }))).rankings;
+    expect(small.turnover.totalYi).toBe(0.01);
+    expect(small.turnover.rows.map((r: unknown[]) => r[1])).toEqual(['300602.SZ', '600001.SH']);
+  });
+  it('keeps volume rankings and uses detail units for amount extrema in long samples', () => {
+    const quotes = Array.from({ length: 1000 }, (_, i) => ({
+      ts_code: String(600000 + i) + '.SH',
+      pct_chg: 1,
+      vol: i,
+      amount: 100000 + i,
+    }));
+    expect(rank(quotes, '成交量排名').rankings[0]).toMatchObject({ field: 'vol', highest: 999 });
+    const d = pending('daily', quotes, {});
+    new TushareResultProcessor(snapshot).project([d], '成交额');
+    expect(JSON.parse(d.candidate.content).output.rankings[0]).toMatchObject({
+      field: 'amount_yi',
+      highest: 1.00999,
+      lowest: 1,
+    });
+  });
+  it('filters before selecting top N for an explicit mainland-only query', () => {
+    const { rankings: r } = rank(rows, '仅沪深A股涨幅前2');
+    expect(r).toMatchObject({ sampleSize: 2, beijingCount: 0, denominatorYi: 25.38 });
+    expect(r.gainers.rows[0][1]).toBe('600001.SH');
+    expect(r.gainers.sharePct).toBe(100);
+  });
+  it('does not invent market shares for partial, duplicated or missing data', () => {
+    const r = rank({
+      code: 0,
+      data: { fields: Object.keys(rows[0]!), items: rows.map(Object.values), has_more: true },
+    });
+    expect(r.rankings.turnover.sharePct).toBeNull();
+    expect(rank([...rows, rows[0]]).warnings).toBeDefined();
+    expect(
+      rank([...rows, { ts_code: '000001.SZ', amount: null, pct_chg: 0 }]).rankings.denominatorYi,
+    ).toBeNull();
+  });
+});
+
+describe('independent financial charts', () => {
+  function draw(tool: string, rows: unknown[], query: string, args: Record<string, string> = {}) {
+    const provider = {
+      ...snapshot,
+      entries: [{ ...snapshot.entries[0]!, rawName: tool, publicName: 'mcp__quotes__' + tool }],
+    };
+    const recap = MarketRecap.create(provider, query);
+    const p = pending(tool, rows, args);
+    new TushareResultProcessor(provider).project([p], query, recap);
+    return { slice: market(p), catalog: recap?.chartInstruction() };
+  }
+  const code = '600519.SH';
+  it('orders candles, computes moving averages before cropping and rejects invalid OHLC', () => {
+    const rows = Array.from({ length: 260 }, (_, i) => ({
+      ts_code: code,
+      trade_date: new Date(Date.UTC(2025, 0, i + 1)).toISOString().slice(0, 10).replaceAll('-', ''),
+      open: i + 1,
+      low: i + 1,
+      high: i + 2,
+      close: i + 2,
+      amount: 100000,
+    }));
+    const { slice, catalog } = draw('daily', [...rows].reverse(), '日线行情');
+    expect(catalog).toContain('[[chart:stock]]');
+    expect(slice?.stock?.points).toHaveLength(250);
+    expect(slice?.stock?.points[0]).toMatchObject({ ma5: 10, amountYi: 1 });
+    expect(slice?.stock?.points.at(-1)?.ma20).toBe(251.5);
+    expect(draw('daily', rows, '个股行情，只要文字').slice).toBeUndefined();
+    expect(draw('daily', [rows[0], { ...rows[1], low: 10 }], '日线').slice).toBeUndefined();
+  });
+  it('keeps cumulative flow in yi, rejecting duplicate dates or mixed securities', () => {
+    const a = { ts_code: code, trade_date: '20261216', net_mf_amount: 30000 };
+    const b = { ...a, trade_date: day, net_mf_amount: -15000 };
+    expect(draw('moneyflow', [b, a], '资金流').slice?.flow?.points.at(-1)).toEqual({
+      date: day,
+      sumYi: 1.5,
+      netYi: -1.5,
+    });
+    expect(draw('moneyflow', [b, b], '资金流').slice).toBeUndefined();
+    expect(draw('moneyflow', [a, { ...b, ts_code: '600000.SH' }], '资金流').slice).toBeUndefined();
+  });
+  it('selects consolidated updates and compares only the same period a year earlier', () => {
+    const a = { ts_code: code, end_date: '20250930', report_type: '1', revenue: 1e8 };
+    const b = { ...a, end_date: '20260930', revenue: 1.2e8, update_flag: '1' };
+    const rows = [
+      a,
+      b,
+      { ...b, update_flag: '0', revenue: 2e8 },
+      { ...b, report_type: '2', revenue: 3e8 },
+    ];
+    expect(draw('income', rows, '财报').slice?.financials?.[0]?.points).toEqual([
+      { date: a.end_date, value: 1 },
+      { date: b.end_date, value: 1.2, yoy: 20 },
+    ]);
+  });
+  it('shares the backend ranking with the chart without requiring index data', () => {
+    const { slice, catalog } = draw(
+      'daily',
+      [
+        { ts_code: code, amount: 2e5, pct_chg: 2 },
+        { ts_code: '920097.BJ', amount: 3e5, pct_chg: 3 },
+      ],
+      '成交额前1',
+      { trade_date: day },
+    );
+    expect(slice?.rankings?.turnover).toMatchObject({ totalYi: 3, sharePct: 60 });
+    expect(catalog).toContain('[[chart:rankings]]');
+  });
 });

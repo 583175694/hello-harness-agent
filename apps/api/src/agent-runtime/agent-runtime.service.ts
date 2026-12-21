@@ -68,6 +68,8 @@ import type {
   MemoryContextInput,
 } from '../context-engineering/context-engineering.types';
 import { type PlanSnapshot } from '@harness/agent-protocol';
+import { TushareResultProcessor } from './market/tushare-result-processor';
+import { supportsTushare } from '../mcp/tushare-endpoints';
 import { MarketRecap } from './market-recap';
 import { PlanHandler } from './plan.handler';
 import { builtinToolDefinitions } from '../tools/builtin-tool-definitions';
@@ -241,6 +243,7 @@ export class AgentRuntimeService {
     // 以 Run 初始输入为基线；用户后续 intervention 会更新最新 user 文本，供工具读取。
     let initialUserTurnMessage = this.extractRecentUserTexts(messages).last;
     const marketQuestion = initialUserTurnMessage;
+    const tushare = new TushareResultProcessor(input.mcpSnapshot);
     const marketRecap = MarketRecap.create(input.mcpSnapshot, marketQuestion);
     if (marketRecap) messages.push({ role: 'system', content: marketRecap.hint });
     let compactionState: CompactionState | undefined;
@@ -1181,6 +1184,7 @@ export class AgentRuntimeService {
       ): Generator<AgentRuntimeEvent, void, unknown> {
         const ordered = [...items];
         sortPendingToolResultsByCallOrder(ordered, normalizedCalls);
+        tushare.project(ordered, initialUserTurnMessage, marketRecap);
         for (const item of ordered) yield* yieldPendingToolEvents(item);
       };
       const runtimeContext = this.context;
@@ -1513,7 +1517,6 @@ export class AgentRuntimeService {
           ? messages
           : [...roundMessages, structuredClone(assistantToolCallMessage)];
       sortPendingToolResultsByCallOrder(pendingToolResults, normalizedCalls);
-      marketRecap?.project(pendingToolResults);
       yield* emitPendingToolEventsInCallOrder(pendingToolResults);
       const trimmedToolResults = this.context
         ? await this.context.trimToolResults(
@@ -2078,6 +2081,9 @@ export class AgentRuntimeService {
     };
 
     let result: ToolExecutionResult<unknown>;
+    const isMarketTool = isMcpPublicToolName(call.name) && input.mcpSnapshot?.entries.some(
+      (entry) => entry.publicName === call.name && supportsTushare(entry),
+    );
     let dedupHit = false;
     const executeBody = async (toolSpan?: Span): Promise<PendingToolResult> => {
     try {
@@ -2119,7 +2125,8 @@ export class AgentRuntimeService {
         }
         try {
           result = await execPromise;
-          if (dedupKey && runReadOnlyDedupCache && result.status !== 'succeeded') {
+          // Coalesce in-flight calls, but do not retain full market tables for the entire run.
+          if (dedupKey && runReadOnlyDedupCache && (isMarketTool || result.status !== 'succeeded')) {
             runReadOnlyDedupCache.delete(dedupKey);
           }
         } catch (execError) {
@@ -2271,7 +2278,7 @@ export class AgentRuntimeService {
       'harness.tool_status': result.status,
       'harness.dedup_hit': dedupHit,
       ...(result.status !== 'succeeded' ? { 'harness.error_code': result.error.code } : {}),
-      ...(this.tracing.shouldCaptureContent()
+      ...(this.tracing.shouldCaptureContent() && !isMarketTool
         ? { 'output.value': this.tracing.sanitize(candidateContent) }
         : {}),
     });

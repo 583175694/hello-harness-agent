@@ -4,6 +4,7 @@ import type { ToolExecutionContext, ToolExecutionResult } from '../tools/agent-t
 import { describeLogError, shortLogId } from '../shared/logging.utils';
 import { McpConnectionManager } from './mcp-connection.manager';
 import { McpToolCatalogService } from './mcp-tool-catalog.service';
+import { supportsTushare, tushareArguments } from './tushare-endpoints';
 import { mapMcpCallToolResult } from './mcp-result.mapper';
 import type { RunMcpSnapshot } from './mcp.types';
 
@@ -75,7 +76,7 @@ export class McpToolExecutor {
         `MCP 工具调用 | Server=${entry.serverName} | 工具=${entry.rawName} | 公开名=${publicName} | Run=${context.runId ? shortLogId(context.runId) : 'n/a'}`,
       );
       const result = await client.callTool(
-        { name: entry.rawName, arguments: args },
+        { name: entry.rawName, arguments: tushareArguments(entry,args) },
         undefined,
         {
           signal: context.signal,
@@ -83,6 +84,14 @@ export class McpToolExecutor {
         },
       );
       const mapped = mapMcpCallToolResult(result);
+      if (
+        mapped.status === 'succeeded' &&
+        supportsTushare(entry) &&
+        result.structuredContent &&
+        mapped.output === '(empty)'
+      ) {
+        return { status: 'succeeded', output: JSON.stringify(result.structuredContent) };
+      }
       if (mapped.status === 'failed') {
         this.logger.warn(
           `MCP 工具返回错误 | Server=${entry.serverName} | 工具=${entry.rawName} | 详情=${mapped.error.detail.slice(0, 500)}`,

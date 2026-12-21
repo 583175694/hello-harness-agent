@@ -2557,7 +2557,16 @@ function ConversationBody({
                   title={submitting ? '回到底部查看最新回复' : '滚动到底部'}
                   onClick={handleScrollToBottomClick}
                 >
-                  <ArrowDown size={16} strokeWidth={2} aria-hidden="true" />
+                  <span className="conversation-scroll-bottom-fab__arrow" aria-hidden="true">
+                    <ArrowDown size={16} strokeWidth={2} aria-hidden="true" />
+                  </span>
+                  {submitting ? (
+                    <span className="conversation-scroll-bottom-fab__dots" aria-hidden="true">
+                      <span className="conversation-scroll-bottom-fab__dot" />
+                      <span className="conversation-scroll-bottom-fab__dot" />
+                      <span className="conversation-scroll-bottom-fab__dot" />
+                    </span>
+                  ) : null}
                 </button>
               </div>
             ) : null}

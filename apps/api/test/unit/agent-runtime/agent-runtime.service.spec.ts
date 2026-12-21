@@ -1955,3 +1955,60 @@ it('streams a simple completed market recap in the final phase with the validate
     last.messages.some((m) => m.role === 'system' && m.content.includes('[[chart:industries]]')),
   ).toBe(true);
 });
+
+it('projects a text-only Tushare call without an index endpoint and releases completed raw results', async () => {
+  const name = 'mcp__quotes__daily_basic';
+  const model = modelFromRounds([
+    ...['first', 'second'].map((id) => [
+      {
+        type: 'tool_calls.completed' as const,
+        calls: [{ id, name, arguments: '{"ts_code":"600519.SH"}' }],
+      },
+      { type: 'round.completed' as const, finishReason: 'tool_calls' as const },
+    ]),
+    [
+      { type: 'text.delta', delta: '已查询', blockSequence: 0 },
+      { type: 'round.completed', finishReason: 'stop' },
+    ],
+  ]);
+  const execute = vi.fn(async () => ({
+    status: 'succeeded' as const,
+    output: JSON.stringify([{ pe: 20 }, { pe: 21 }]),
+  }));
+  const events = [];
+  for await (const event of agentRuntime(model, registry({ execute })).run({
+    userId: 'user',
+    sessionId: 'session',
+    messageId: 'm',
+    model: 'test',
+    systemPrompt: 'test',
+    messages: [{ role: 'user', content: '查贵州茅台的市盈率，只要文字' }],
+    mcpSnapshot: {
+      catalogGeneration: 1,
+      serverInstructions: [],
+      latchedServerNames: ['quotes'],
+      serverIcons: [],
+      serverToolPolicy: [],
+      entries: [{
+        rawName: 'daily_basic',
+        serverName: 'quotes',
+        tushare: true,
+        publicName: name,
+        description: '',
+        parameters: {},
+        boundGeneration: 1,
+        defaultApproval: 'auto_execute',
+        toolCallTimeoutMs: 5000,
+      }],
+    },
+  })) {
+    if (event.type === 'tool.completed') events.push(event);
+  }
+  expect(execute).toHaveBeenCalledTimes(2);
+  expect(events).toHaveLength(2);
+  expect(events[0]?.market).toBeUndefined();
+  expect(JSON.parse(String(events[0]?.output))).toMatchObject({ rows: 2, preview: [20] });
+  const next = model.streamRound.mock.calls[1]![0] as ModelRoundInput;
+  const tool = next.messages.find((m) => m.role === 'tool');
+  expect(JSON.parse(String(tool?.content)).output.items).toEqual([[20], [21]]);
+});

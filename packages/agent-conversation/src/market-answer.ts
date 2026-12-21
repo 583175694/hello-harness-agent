@@ -64,8 +64,15 @@ export function marketAnswerParts(
     } else buffer.push(line);
   }
   flush();
-  if (phase === 'complete' && text.trim() && !seen.size && allowed.has('overview'))
-    parts.push({ kind: 'chart', id: 'overview' });
+  if (phase === 'complete' && text.trim()) {
+    // A ranking query also yields breadth. Prefer the requested chart over its supporting data.
+    for (const id of ['flow', 'financials', 'rankings', 'stock'] as const)
+      if (allowed.has(id) && !seen.has(id)) parts.push({ kind: 'chart', id });
+    if (!seen.size && !parts.some((p) => p.kind === 'chart')) {
+      const id = (['overview', 'breadth', 'boards'] as const).find((k) => allowed.has(k));
+      if (id) parts.push({ kind: 'chart', id });
+    }
+  }
   return parts;
 }
 

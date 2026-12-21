@@ -192,7 +192,85 @@ it('shows turnover bars when only the latest session is pending and renders boar
   expect(screen.getByLabelText('显示成交额')).toBeInTheDocument();
   expect(screen.getByText(/最新日待披露/)).toBeInTheDocument();
   expect(screen.getByText('分板块成交与估值结构')).toBeInTheDocument();
+  expect(screen.getByText(/沪深合计（含 B 股）30.00 亿元/)).toBeInTheDocument();
   expect(screen.getByText('沪市主板')).toBeInTheDocument();
   expect(screen.getByText('-0.65%')).toBeInTheDocument();
   expect(screen.getByLabelText('个股涨跌幅区间分布')).toBeInTheDocument();
+});
+
+describe("standalone charts", () => {
+  function display(market: ToolCallView["market"]) {
+    return render(
+      <MarketAnswer
+        text="行情分析"
+        complete
+        stopped={false}
+        pending=""
+        isAnimating={false}
+        onFocus={vi.fn()}
+        executions={[{ ...tool, market }]}
+      />,
+    );
+  }
+  it("renders breadth without index and supports net flow keyboard inspection", () => {
+    const { unmount } = display({
+      breadth: { date: "20261218", up: 1200, down: 800, flat: 100 },
+    });
+    expect(screen.getByText("沪深 A 股涨跌分布")).toBeInTheDocument();
+    unmount();
+    display({
+      flow: {
+        start: "20261217",
+        code: "600519.SH",
+        points: [
+          { date: "20261217", netYi: 10, sumYi: 10 },
+          { date: "20261218", netYi: -2, sumYi: 8 },
+        ],
+      },
+    });
+    fireEvent.keyDown(screen.getByRole("slider"), { key: "ArrowLeft" });
+    expect(screen.getByText("当日 10.00 亿")).toBeInTheDocument();
+  });
+  it("switches ranking lists and preserves the backend totals", () => {
+    display({
+      rankings: {
+        date: "20261218",
+        scope: "沪深北",
+        sampleSize: 2,
+        beijingCount: 1,
+        denominatorYi: 5,
+        turnover: {
+          rows: [[1, "600519.SH", 9, 1, 3, 60]],
+          totalYi: 3,
+          sharePct: 60,
+        },
+        gainers: {
+          rows: [[1, "920097.BJ", 8, 2, 2, 40]],
+          totalYi: 2,
+          sharePct: 40,
+        },
+      },
+      names: [["920097.BJ", "N泓毅"]],
+    });
+    fireEvent.click(screen.getByRole("button", { name: "涨幅" }));
+    expect(screen.getByText("N泓毅")).toBeInTheDocument();
+    expect(screen.getByText(/占样本成交额 40.0000%/)).toBeInTheDocument();
+  });
+  it("keeps fiscal years separate from nine-month cumulative reports", () => {
+    display({
+      financials: [
+        {
+          metric: "profit",
+          code: "600519.SH",
+          points: [
+            { date: "20251231", value: 100 },
+            { date: "20260930", value: 80, yoy: 10 },
+          ],
+        },
+      ],
+    });
+    expect(screen.getByText("归母净利润 100.00 亿元")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("前三季"));
+    expect(screen.getByText("同比 +10.00%")).toBeInTheDocument();
+  });
 });

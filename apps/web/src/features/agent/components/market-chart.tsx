@@ -12,10 +12,13 @@ import type { ToolCallView, WorkbenchFocusTarget } from '../model/types';
 import { marketAnswerParts } from '@harness/agent-conversation';
 import { MessageResponse } from '../../../components/ai-elements/message';
 import './market-chart.css';
+import { StockCard, FlowCard, FinanceCard, RankingCard } from './security-chart';
 
 type Series = IndexSeries & { tool: ToolCallView };
 type Turnover = NonNullable<MarketSlice['turnover']>[number];
 type Focus = (target: WorkbenchFocusTarget) => void;
+// Historical messages predate the server-calculated totals.
+const turnoverYi = (v: Turnover) => v.totalYi ?? v.sh + v.sz;
 const short = (d: string) => d.slice(4, 6) + '/' + d.slice(6);
 const format = (n: number) =>
   n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -93,8 +96,16 @@ const MarketChart = memo(function MarketChart({
     chart === 'overview' ? market.series : market.series.filter((s) => s.code === chart);
   return (
     <div className="market-recap" data-chart={chart}>
-      {chart === 'boards' && market.boards ? (
-        <Boards boards={market.boards} />
+      {chart === 'stock' && market.stock ? (
+        <StockCard stock={market.stock} />
+      ) : chart === 'flow' && market.flow ? (
+        <FlowCard flow={market.flow} />
+      ) : chart === 'financials' && market.financials.length ? (
+        <FinanceCard reports={market.financials} />
+      ) : chart === 'rankings' && market.rankings ? (
+        <RankingCard rankings={market.rankings} names={market.names} />
+      ) : chart === 'boards' && market.boards ? (
+        <Boards boards={market.boards} turnover={market.turnover.get(market.boards.date)} />
       ) : chart === 'breadth' && market.breadth ? (
         <Breadth breadth={market.breadth} />
       ) : chart === 'industries' && market.industries ? (
@@ -222,9 +233,9 @@ function PriceCard({ market, onFocus }: { market: Market; onFocus: Focus }) {
               当日 {pct(point.pct_chg)}
               {'\u2002'}区间 {pct(point.change)}
             </div>
-            {show && amount && <div>沪深成交 {format(amount.sh + amount.sz)} 亿元</div>}
+            {show && amount && <div>沪深成交 {format(turnoverYi(amount))} 亿元</div>}
             {point.amount !== undefined && (
-              <div>指数成交 {format(point.amount / 1e5)} 亿元</div>
+              <div>指数成交 {format(point.amountYi ?? point.amount / 1e5)} 亿元</div>
             )}
           </div>
         )}
@@ -288,7 +299,7 @@ function Plot({
   const y = (v: number) => 16 + ((hi - v) / (hi - lo)) * 184;
   const path = list.map((v, i) => x(i) + ',' + y(v)).join(' ');
   const zero = y(0);
-  const totals = amounts.map((a) => (a ? a.sh + a.sz : 0));
+  const totals = amounts.map((a) => (a ? turnoverYi(a) : 0));
   const height = amounts.length ? 264 : 207;
   const pick = (e: React.MouseEvent<SVGSVGElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
@@ -421,15 +432,15 @@ function Plot({
   );
 }
 
-function Boards({ boards }: { boards: NonNullable<Market['boards']> }) {
-  const total = boards.items.reduce((sum, item) => sum + item.amount, 0);
+function Boards({ boards, turnover }: { boards: NonNullable<Market['boards']>; turnover?: Turnover }) {
   const max = Math.max(0.01, ...boards.items.map((item) => item.amount));
   return (
     <div className="market-boards">
       <div className="market-boards-head">
         <strong>分板块成交与估值结构</strong>
         <small>
-          {boards.date.slice(0, 4)}/{short(boards.date)} · 合计 {format(total)} 亿元
+          {boards.date.slice(0, 4)}/{short(boards.date)}
+          {turnover && <> · 沪深合计（含 B 股）{format(turnoverYi(turnover))} 亿元</>}
         </small>
       </div>
       <div className="market-boards-list">
@@ -577,7 +588,7 @@ export function MarketPoint({
           ['收盘', row.close],
           ['昨收', row.pre_close],
           ['涨跌幅', row.pct_chg + '%'],
-          ['成交额', row.amount !== undefined ? format(row.amount / 1e5) + ' 亿' : undefined],
+          ['成交额', row.amount !== undefined ? format(row.amountYi ?? row.amount / 1e5) + ' 亿' : undefined],
         ].map(
           ([key, value]) =>
             value != null && (

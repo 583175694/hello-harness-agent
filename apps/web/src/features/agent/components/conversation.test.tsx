@@ -1382,7 +1382,8 @@ describe('Conversation UX polish', () => {
     const fab = screen.getByRole('button', { name: '滚动到底部' });
     expect(fab).toBeInTheDocument();
     expect(fab).toHaveClass('is-streaming');
-    expect(fab.querySelector('.conversation-scroll-bottom-fab__dot')).toBeNull();
+    expect(fab.querySelectorAll('.conversation-scroll-bottom-fab__dot')).toHaveLength(3);
+    expect(fab.querySelector('.conversation-scroll-bottom-fab__arrow')).not.toBeNull();
 
     fireEvent.click(fab);
     expect(scrollToMock).toHaveBeenCalledWith({ top: 1200, behavior: 'smooth' });

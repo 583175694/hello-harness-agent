@@ -1606,3 +1606,23 @@ describe('ContextEngineeringService', () => {
     expect(countMessagesSpy).toHaveBeenCalled();
   });
 });
+
+it('fits structured views to actual token budgets without cutting JSON or spilling a file', async () => {
+  const { service, files } = createService();
+  const compact = JSON.stringify({ ok: true, untrustedToolData: true, output: { rows: 100 } });
+  const big = JSON.stringify({ output: '甲'.repeat(20000) });
+  const candidate = {
+    toolCallId: 'flow', toolName: 'mcp__quotes__moneyflow', content: big,
+    smallerViews: () => [big, compact],
+  };
+  const [result] = await service.trimToolResults([], undefined, [candidate], 'deepseek-flash', 's');
+  expect(result?.content).toBe(compact);
+  expect(result?.retainedTokens).toBeLessThanOrEqual(8000);
+  expect(files.createToolResultFile).not.toHaveBeenCalled();
+  const batch = Array.from({length: 7}, (_, i) => ({
+    ...candidate, toolCallId: String(i), content: i ? compact : JSON.stringify('甲'.repeat(4000)),
+  }));
+  const results = await service.trimToolResults([], undefined, batch, 'deepseek-flash', 's');
+  expect(results[0]?.content).toBe(batch[0]?.content);
+  expect(results.reduce((total, r) => total + r.retainedTokens, 0)).toBeLessThanOrEqual(16000);
+});

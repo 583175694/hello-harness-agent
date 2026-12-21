@@ -181,6 +181,17 @@ export class OpenSandboxSession implements SandboxSession {
 export class OpenSandboxProvider implements SandboxProvider {
   constructor(private readonly config: SandboxRuntimeConfig) {}
 
+  private unavailable(error: unknown) {
+    const detail = redactProviderError(error);
+    const local = /^(127\.0\.0\.1|localhost)(:\d+)?$/.test(this.config.domain ?? '');
+    if (local && /fetch failed|ECONNREFUSED/i.test(detail)) {
+      return sandboxUnavailable(
+        '本机 OpenSandbox 连接失败，请检查 Docker 和 dev/opensandbox-local/start.sh 服务状态。',
+      );
+    }
+    return sandboxUnavailable(detail);
+  }
+
   async connect(input: { providerSandboxId: string }): Promise<SandboxSession> {
     try {
       const handle = await Sandbox.connect({
@@ -194,7 +205,7 @@ export class OpenSandboxProvider implements SandboxProvider {
       });
       return new OpenSandboxSession(handle.id, handle);
     } catch (error) {
-      throw sandboxUnavailable(redactProviderError(error));
+      throw this.unavailable(error);
     }
   }
 
@@ -215,7 +226,7 @@ export class OpenSandboxProvider implements SandboxProvider {
       await handle.files.createDirectories([{ path: '/workspace' }]).catch(() => undefined);
       return new OpenSandboxSession(handle.id, handle);
     } catch (error) {
-      throw sandboxUnavailable(redactProviderError(error));
+      throw this.unavailable(error);
     }
   }
 }

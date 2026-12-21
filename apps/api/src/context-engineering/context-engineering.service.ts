@@ -437,12 +437,21 @@ export class ContextEngineeringService {
     );
     // 单轮总预算先均分，前面结果未用完的配额（reclaimed）顺延给后续结果使用。
     const share = Math.floor(profile.toolResultsRoundBudgetTokens / candidates.length);
+    // Structured-only batches share the budget in proportion to actual demand.
+    // A small calendar shouldn't reserve the same space as a long price history.
+    const demand = candidates.every((candidate) => candidate.smallerViews)
+      ? originalTokens.reduce((sum, tokens) => sum + Math.min(tokens, profile.toolResultMaxTokens), 0)
+      : 0;
+    const scale = demand ? Math.min(1, profile.toolResultsRoundBudgetTokens / demand) : 1;
     let reclaimed = 0;
     const output: ContextToolResult[] = [];
     for (let index = 0; index < candidates.length; index += 1) {
       const candidate = candidates[index]!;
       const fullTokens = originalTokens[index]!;
-      const roundShare = share + reclaimed;
+      const allocated = demand
+        ? Math.floor(Math.min(fullTokens, profile.toolResultMaxTokens) * scale)
+        : share;
+      const roundShare = allocated + reclaimed;
       // 文件工具单条上限放宽至 1.5 倍，尽量保留完整文件读取结果。
       const perResultCap = this.isFileTool(candidate.toolName)
         ? Math.floor(profile.toolResultMaxTokens * 1.5)
@@ -456,6 +465,20 @@ export class ContextEngineeringService {
           retainedTokens: fullTokens,
           truncated: false,
         });
+        continue;
+      }
+      if (candidate.smallerViews) {
+        let content = '{}';
+        let retainedTokens = await this.estimator.countText(content);
+        for (const view of candidate.smallerViews(candidate.content)) {
+          const tokens = await this.estimator.countText(view);
+          if (tokens > target) continue;
+          content = view;
+          retainedTokens = tokens;
+          break;
+        }
+        reclaimed += Math.max(0, target - retainedTokens);
+        output.push({ ...candidate, content, originalTokens: fullTokens, retainedTokens, truncated: true });
         continue;
       }
       // 文件工具及显式不可裁剪结果禁止静默截断，直接返回结构化超限错误让模型缩小读取范围。

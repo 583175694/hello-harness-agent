@@ -37,6 +37,8 @@ export type ToolResultCandidate = {
   content: string;
   // 文件工具结果不可由通用裁剪器静默截断。
   truncatable?: boolean;
+  // Optional structured fallback, in descending order of detail.
+  smallerViews?: (content: string) => Iterable<string>;
 };
 
 /** Memory 可追溯的原始事实引用；完整内容由后续显式展开流程读取。 */

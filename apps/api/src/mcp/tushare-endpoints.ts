@@ -1,0 +1,72 @@
+// Only opt in known tabular endpoints on a latched Tushare server. Other MCPs
+// can expose the same names or columns without changing their result contract.
+const endpoints = new Set([
+  'trade_cal',
+  'index_daily',
+  'daily_info',
+  'daily',
+  'index_member_all',
+  'daily_basic',
+  'moneyflow',
+  'stock_basic',
+  'adj_factor',
+  'weekly',
+  'monthly',
+  'index_basic',
+  'index_weight',
+  'index_dailybasic',
+  'fund_daily',
+  'fund_basic',
+  'stk_limit',
+  'limit_list_d',
+  'suspend_d',
+  'margin',
+  'margin_detail',
+  'top_list',
+  'income',
+  'balancesheet',
+  'cashflow',
+  'fina_indicator',
+  'forecast',
+  'express',
+  'dividend',
+  'moneyflow_hsgt',
+  'hsgt_top10',
+  'hk_daily',
+  'us_daily',
+  'cb_daily',
+  'fut_daily',
+]);
+export function supportsTushare(entry: { tushare?: boolean; rawName: string }) {
+  return entry.tushare === true && endpoints.has(entry.rawName);
+}
+
+// The proxy uses symbol for the request parameter, but projects a null column
+// when symbol is explicitly selected in these two result tables.
+export function tushareArguments(
+  entry: { tushare?: boolean; rawName: string; parameters: Record<string, unknown> },
+  input: Record<string, unknown>,
+) {
+  if (!supportsTushare(entry)) return input;
+  const args = { ...input };
+  const properties = entry.parameters.properties;
+  if (
+    properties &&
+    typeof properties === 'object' &&
+    'symbol' in properties &&
+    !('ts_code' in properties) &&
+    args.symbol === undefined &&
+    typeof args.ts_code === 'string'
+  ) {
+    args.symbol = args.ts_code;
+    delete args.ts_code;
+  }
+  if (
+    ['daily', 'index_member_all'].includes(entry.rawName) &&
+    Array.isArray(args.fields) &&
+    args.fields.includes('symbol')
+  ) {
+    args.fields = [...new Set(args.fields.map((key) => (key === 'symbol' ? 'ts_code' : key)))];
+  }
+  return args;
+}

@@ -118,3 +118,24 @@ describe('McpToolExecutor', () => {
     expect(invalidateServer).toHaveBeenCalledWith('local-user', 'demo');
   });
 });
+
+it.each([true, false])('uses structured-only daily results only for Tushare (enabled %s)', async (tushare) => {
+  const entry = { ...snapshot.entries[0]!, rawName: 'daily', publicName: 'mcp__demo__daily', tushare };
+  const structuredContent = { code: 0, data: { fields: ['close'], items: [[100]] } };
+  const callTool = vi.fn(async () => ({ content: [], structuredContent }));
+  const executor = new McpToolExecutor(mockConnections({ client: { callTool } }), mockCatalog(entry));
+  const result = await executor.execute(entry.publicName, {}, {
+    userId: 'local-user', runId: 'r1', sessionId: 's1', messageId: 'm1', toolCallId: 'c1',
+  }, { ...snapshot, entries: [entry] });
+  expect(result).toEqual({ status: 'succeeded', output: tushare ? JSON.stringify(structuredContent) : '(empty)' });
+});
+
+it.each(['daily', 'index_member_all'])('maps the code field separately from the input symbol for %s', async (rawName) => {
+  const entry = { ...snapshot.entries[0]!, rawName, tushare: true, parameters: {properties: {symbol: {}}} };
+  const callTool = vi.fn(async () => ({ content: [] }));
+  const executor = new McpToolExecutor(mockConnections({client: { callTool }}), mockCatalog(entry));
+  const args = { ts_code: '600519.SH', fields: ['symbol', 'ts_code', 'trade_date'] };
+  await executor.execute(entry.publicName, args, { userId: 'local-user', runId: 'r1', sessionId: 's1', messageId: 'm1', toolCallId: 'c1' }, snapshot);
+  expect(callTool.mock.calls[0]).toMatchObject([{name:rawName,arguments:{symbol:'600519.SH',fields:['ts_code','trade_date']}},undefined,expect.anything()]);
+  expect(args.fields).toHaveLength(3);
+});

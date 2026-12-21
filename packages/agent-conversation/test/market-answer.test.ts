@@ -45,3 +45,14 @@ it('only falls back after completion and never moves the existing text', () => {
     { kind: 'chart', id: 'overview' },
   ]);
 });
+it('fills independent charts once on completion and prioritizes rankings over incidental breadth', () => {
+  const allowed = new Set(['flow', 'rankings', 'breadth'] as const);
+  expect(marketAnswerParts('[[chart:flow]]', allowed, 'complete')).toEqual([
+    { kind: 'chart', id: 'flow' },
+    { kind: 'chart', id: 'rankings' },
+  ]);
+  expect(marketAnswerParts('涨跌家数', new Set(['breadth']), 'complete').at(-1)).toEqual({
+    kind: 'chart',
+    id: 'breadth',
+  });
+});

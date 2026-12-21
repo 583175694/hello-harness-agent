@@ -13,6 +13,7 @@ const quote = z.object({
   low: positive.optional(),
   vol: z.number().finite().nonnegative().optional(),
   amount: z.number().finite().nonnegative().optional(),
+  amountYi: z.number().finite().nonnegative().optional(),
 });
 export const indexSeriesSchema = z.object({
   code: z.enum(['000001.SH', '399001.SZ', '399006.SZ']),
@@ -35,12 +36,97 @@ const boardItemSchema = z.object({
   count: count.optional(),
 });
 
+const stockCode = z.string().regex(/^\d{6}\.(SH|SZ|BJ)$/);
+const value = z.number().finite();
+const board = z.object({
+  totalYi: value.nullable(),
+  sharePct: value.nullable(),
+  rows: z
+    .array(
+      z.tuple([
+        count.positive(),
+        stockCode,
+        positive.nullable(),
+        value.nullable(),
+        value.nullable(),
+        value.nullable(),
+      ]),
+    )
+    .min(1)
+    .max(50),
+});
+const metric = z.enum(['revenue', 'profit', 'cash', 'debt']);
+
 // Each slice belongs to its enclosing external tool execution. Never send constituent rows.
 export const marketSliceSchema = z.object({
+  stock: z
+    .object({
+      code: stockCode,
+      points: z
+        .array(
+          z.object({
+            date,
+            open: positive,
+            high: positive,
+            low: positive,
+            close: positive,
+            vol: value.nonnegative().optional(),
+            amountYi: value.nonnegative().optional(),
+            ma5: positive.optional(),
+            ma20: positive.optional(),
+          }),
+        )
+        .min(2)
+        .max(250),
+    })
+    .optional(),
+  flow: z
+    .object({
+      code: stockCode,
+      start: date,
+      points: z
+        .array(z.object({ date, netYi: value, sumYi: value }))
+        .min(2)
+        .max(250),
+    })
+    .optional(),
+  financials: z
+    .array(
+      z.object({
+        code: stockCode,
+        metric,
+        points: z
+          .array(
+            z.object({ date: date.regex(/(0331|0630|0930|1231)$/), value, yoy: value.optional() }),
+          )
+          .min(2)
+          .max(40),
+      }),
+    )
+    .min(1)
+    .max(4)
+    .optional(),
+  rankings: z
+    .object({
+      date,
+      scope: z.string().max(32),
+      sampleSize: count,
+      beijingCount: count,
+      denominatorYi: value.nullable(),
+      turnover: board.optional(),
+      gainers: board.optional(),
+      losers: board.optional(),
+    })
+    .refine((r) => !!(r.turnover || r.gainers || r.losers))
+    .optional(),
+  names: z
+    .array(z.tuple([stockCode, z.string().min(1).max(20)]))
+    .max(150)
+    .optional(),
   series: z.array(indexSeriesSchema).max(3).optional(),
   calendar: z.array(date).max(64).optional(),
   turnover: z
-    .array(z.object({ date, sh: positive, sz: positive }))
+    .array(z.object({ date, sh: positive, sz: positive, totalYi: positive.optional() }))
     .max(42)
     .optional(),
   boards: z
@@ -96,6 +182,10 @@ export const indexLabels = {
 };
 
 export const marketChartTitles = {
+  stock: '个股日 K 与量价',
+  flow: '每日与累计资金净流入',
+  financials: '财务指标及同比趋势',
+  rankings: '个股排名',
   overview: '指数走势',
   '000001.SH': '上证指数走势',
   '399001.SZ': '深证成指走势',
@@ -129,10 +219,15 @@ export function collectMarket<T extends { market?: MarketSlice }>(executions: re
         byCode.set(s.code, value);
     }
   }
-  const date = [...byCode.values()]
-    .map((s) => s.points.at(-1)!.trade_date)
-    .sort()
-    .at(-1);
+  const date =
+    [...byCode.values()]
+      .map((s) => s.points.at(-1)!.trade_date)
+      .sort()
+      .at(-1) ??
+    slices
+      .flatMap((m) => (m.breadth ? [m.breadth.date] : []))
+      .sort()
+      .at(-1);
   const dates = [...calendar].sort();
   const series = Object.keys(indexLabels).flatMap((code) => {
     const s = byCode.get(code);
@@ -155,6 +250,20 @@ export function collectMarket<T extends { market?: MarketSlice }>(executions: re
     .sort((a, b) => a.date.localeCompare(b.date))
     .at(-1);
   const charts = new Set<MarketChartId>();
+  const stock = slices.findLast((m) => m.stock)?.stock;
+  const flow = slices.findLast((m) => m.flow)?.flow;
+  const rankings = slices.findLast((m) => m.rankings)?.rankings;
+  const names = new Map(slices.flatMap((m) => m.names ?? []));
+  const reports = slices.flatMap((m) => m.financials ?? []);
+  const financials = [
+    ...new Map(
+      reports.filter((r) => r.code === reports.at(-1)?.code).map((r) => [r.metric, r]),
+    ).values(),
+  ];
+  if (flow) charts.add('flow');
+  if (financials.length) charts.add('financials');
+  if (rankings) charts.add('rankings');
+  if (stock) charts.add('stock');
   if (series.length) charts.add('overview');
   for (const s of series) charts.add(s.code);
   if (boards && boards.items.length >= 2) charts.add('boards');
@@ -168,5 +277,18 @@ export function collectMarket<T extends { market?: MarketSlice }>(executions: re
     )
       charts.add('industries');
   }
-  return { series, turnover, boards, breadth, industries, date, charts };
+  return {
+    stock,
+    flow,
+    financials,
+    rankings,
+    names,
+    series,
+    turnover,
+    boards,
+    breadth,
+    industries,
+    date,
+    charts,
+  };
 }

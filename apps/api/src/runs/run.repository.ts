@@ -14,6 +14,7 @@ import { extractProjectionFromMetadata } from '../run-storage/metadata-migration
 import {
   RunProjectionArchiver,
   type RunProjectionInput,
+  type RunUploads,
 } from '../run-storage/run-projection.archiver';
 import type { ChatProjectionSnapshot } from '../chat/chat.service';
 import type { ModelMessage, ModelToolCall } from '../model/model-adapter';
@@ -864,6 +865,10 @@ export class RunRepository implements OnModuleInit, OnModuleDestroy {
     ]);
   }
 
+  stageToolOutput(runId: string, execution: ToolExecutionSnapshot, uploads: RunUploads): void {
+    this.projectionArchiver.stageToolOutput(runId, execution, uploads);
+  }
+
   // 将当前 Projection 和事件水位批量写入 Assistant Draft Checkpoint。
   async flush(
     runId: string,
@@ -1014,6 +1019,7 @@ export class RunRepository implements OnModuleInit, OnModuleDestroy {
 
   // 使用状态 CAS 原子提交 Run 终态和最终 Assistant Snapshot。
   async terminal(input: {
+    uploads?: RunUploads;
     runId: string;
     assistantMessageId: string;
     status: 'completed' | 'failed' | 'cancelled';
@@ -1043,6 +1049,7 @@ export class RunRepository implements OnModuleInit, OnModuleDestroy {
       },
     });
     const trimmed = await this.projectionArchiver.trimAndPersist({
+      uploads: input.uploads,
       runId: input.runId,
       sessionId: runMetadata?.sessionId ?? '',
       projection: {

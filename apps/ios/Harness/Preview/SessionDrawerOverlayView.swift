@@ -120,8 +120,7 @@ struct SessionDrawerOverlayView: View {
                     }
                 }
                 .refreshable {
-                    store.refreshDrawerSessions()
-                    try? await Task.sleep(nanoseconds: 650_000_000)
+                    await store.refreshDrawerSessions()
                 }
             }
             .padding(.horizontal, 16)
@@ -206,7 +205,7 @@ struct SessionDrawerOverlayView: View {
             Button(role: .destructive) {
                 deleteConfirm = AppConfirmRequest(
                     title: "删除会话",
-                    message: "确定删除「\(item.title)」？Preview 中仅从侧栏列表移除。",
+                    message: "确定删除「\(item.title)」？",
                     confirmLabel: "删除",
                     destructive: true
                 ) {
@@ -253,7 +252,7 @@ private struct SessionDrawerContextMenuOverlay: View {
                     contextRow("trash", "删除", destructive: true) {
                         deleteConfirm = AppConfirmRequest(
                             title: "删除会话",
-                            message: "确定删除「\(target.title)」？Preview 中仅从侧栏列表移除。",
+                            message: "确定删除「\(target.title)」？",
                             confirmLabel: "删除",
                             destructive: true
                         ) {

@@ -38,7 +38,11 @@ export function marketAnswerParts(
     const trimmed = line.trim();
     const tail = i === lines.length - 1;
     if (trimmed.startsWith(prefix)) {
-      if (phase === 'pending') break;
+      // 工具轮次尚未定性时只隐藏图表标记，后续正文仍要持续显示。
+      if (phase === 'pending') {
+        buffer.push('');
+        continue;
+      }
       if (tail && phase === 'streaming') break;
       const id = /^\[\[chart:([\w.-]+)\]\]$/.exec(trimmed)?.[1] as MarketChartId | undefined;
       if (!id && trimmed.includes(']]')) buffer.push(line.replace(/\[\[chart:[^\]]*\]\]/g, ''));

@@ -98,6 +98,7 @@ class DefaultHarnessMobileEngine(
 
     override suspend fun resetForAuthChange(): Result<Unit> =
         runCatching {
+            _publicConfig.value = null
             sessions.resetForAuthChange()
             _lastProblem.value = null
             _serviceStatus.value = null
@@ -121,7 +122,7 @@ class DefaultHarnessMobileEngine(
 
     override suspend fun selectSession(sessionId: String) {
         clearLastProblem()
-        sessions.selectSession(sessionId)
+        sessions.selectSession(sessionId).captureAuthAndProblem()
     }
 
     override suspend fun loadSessionDetail(

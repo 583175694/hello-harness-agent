@@ -21,6 +21,7 @@ struct ActiveSessionState: Equatable {
     var composer: ComposerState = .init()
     var workbench: WorkbenchState = .init()
     var previewTransitions: PreviewTransitionBundle?
+    var sessionDetailLoading = false
     var canLoadOlderMessages: Bool = false
     var loadingOlderMessages: Bool = false
     var canLoadOlderSessionSummaries: Bool = false

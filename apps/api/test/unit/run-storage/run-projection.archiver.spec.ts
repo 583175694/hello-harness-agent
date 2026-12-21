@@ -55,7 +55,8 @@ describe('RunProjectionArchiver', () => {
     const putObject = vi.fn(async (input) => ({ objectKey: input.key }));
     const upsert = vi.fn(async () => undefined);
     const archiver = makeArchiver({ putObject }, { upsert });
-    const large = 'x'.repeat(9000);
+    const prefix = '股'.repeat(2730); // 8190 字节，剩余 2 字节放不下完整 emoji。
+    const large = prefix + '📈'.repeat(300);
 
     const result = await archiver.trimAndPersist({
       runId: 'run-1',
@@ -85,10 +86,58 @@ describe('RunProjectionArchiver', () => {
     expect(upsert).toHaveBeenCalled();
     expect(result.executions[0]).toMatchObject({
       outputRef: 'runs/run-1/tools/call-1/output.json',
-      outputBytes: 9000,
+      outputBytes: Buffer.byteLength(large),
     });
-    expect(result.executions[0]?.outputPreview?.length ?? 0).toBeLessThan(large.length);
+    expect(result.executions[0]?.outputPreview).toBe(prefix);
+    expect(upsert).toHaveBeenCalledWith(expect.objectContaining({ preview: prefix }));
   });
+
+  it.each(['success', 'failure', 'changed'] as const)(
+    'waits for staged uploads and only reuses matching successful writes (%s)',
+    async (scenario) => {
+      let finishUpload!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        finishUpload = resolve;
+      });
+      const putObject = vi.fn(async (input) => ({ objectKey: input.key }))
+        .mockImplementationOnce(async (input) => {
+          await gate;
+          if (scenario === 'failure') throw new Error('upload failed');
+          return { objectKey: input.key };
+        });
+      const upsert = vi.fn(async () => undefined);
+      const archiver = makeArchiver({ putObject }, { upsert });
+      const uploads = new Map();
+      const execution = {
+        toolCallId: 'call-1',
+        toolName: AGENT_TOOL_NAMES.externalTool,
+        publicName: 'demo',
+        subKind: 'mcp',
+        input: {},
+        status: 'completed',
+        startedAt: '2026-10-11T00:00:00.000Z',
+        completedAt: '2026-10-11T00:00:01.000Z',
+        durationMs: 1000,
+        outputPreview: 'a'.repeat(9000),
+      } as const;
+      archiver.stageToolOutput('run-1', execution, uploads);
+      archiver.stageToolOutput('run-1', execution, uploads);
+      const outputPreview = scenario === 'changed' ? 'b'.repeat(9000) : execution.outputPreview;
+      const terminal = archiver.trimAndPersist({
+        runId: 'run-1',
+        sessionId: 'session-1',
+        uploads,
+        projection: { executions: [{ ...execution, outputPreview }], sources: [], blocks: [] },
+      });
+      expect(putObject).toHaveBeenCalledTimes(1);
+      expect(upsert).not.toHaveBeenCalled();
+      finishUpload();
+      await terminal;
+      expect(putObject).toHaveBeenCalledTimes(scenario === 'success' ? 1 : 2);
+      expect(putObject.mock.calls.at(-1)?.[0].content.toString()).toBe(outputPreview);
+      expect(upsert).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it('keeps small external tool previews inline', async () => {
     const putObject = vi.fn(async (input) => ({ objectKey: input.key }));

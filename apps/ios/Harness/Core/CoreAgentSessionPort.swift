@@ -2,6 +2,7 @@ import Foundation
 
 #if CORE_PORT
 import HarnessMobileCore
+import Observation
 
 private struct ComposerAttachmentLocal {
     var fileId: String
@@ -22,6 +23,7 @@ private struct ComposerAttachmentLocal {
 
 /// Production Core Port → KMP [HarnessEngineBridge]（`pnpm mobile-core:xcframework`）。
 @MainActor
+@Observable
 final class CoreAgentSessionPort: AgentSessionPort {
     private let bridge: HarnessEngineBridge
     private var composerSkills: [String] = []
@@ -40,6 +42,10 @@ final class CoreAgentSessionPort: AgentSessionPort {
         bridge.startObserving { [weak self] viewState in
             Task { @MainActor in
                 guard let self else { return }
+                let models = viewState.models.map {
+                    ComposerModelOption(id: $0.id, label: $0.label, reasoningOptions: $0.reasoningOptions)
+                }
+                if models != self.composerModelOptions { self.composerModelOptions = models }
                 let merged = CoreSessionMapper.merge(
                     snapshot: viewState.snapshot,
                     connection: viewState.connection,
@@ -49,8 +55,6 @@ final class CoreAgentSessionPort: AgentSessionPort {
                 self.onSessionStateChange?(self.sessionState)
             }
         }
-        bridge.bootstrapIfConfigured()
-        refreshComposerCatalog()
     }
 
     private func mergeComposerState(_ base: ActiveSessionState) -> ActiveSessionState {
@@ -62,27 +66,11 @@ final class CoreAgentSessionPort: AgentSessionPort {
         return ui
     }
 
-    func refreshComposerCatalog() {
-        bridge.fetchComposerModelOptions { [weak self] options in
-            Task { @MainActor in
-                guard let self else { return }
-                self.composerModelOptions = options.map {
-                    ComposerModelOption(
-                        id: $0.id,
-                        label: $0.label,
-                        reasoningOptions: $0.reasoningOptions.map { String(describing: $0) }
-                    )
-                }
-                self.onSessionStateChange?(self.sessionState)
-            }
-        }
-    }
-
     func refreshSkillPicker() {
         bridge.listSkills(query: nil) { [weak self] ok, _, names in
             Task { @MainActor in
-                guard let self, ok.boolValue else { return }
-                self.skillPickerNames = names.map { String(describing: $0) }
+                guard let self else { return }
+                self.skillPickerNames = ok.boolValue ? names : []
                 self.onSessionStateChange?(self.sessionState)
             }
         }
@@ -261,6 +249,7 @@ final class CoreAgentSessionPort: AgentSessionPort {
     }
 
     func resetForAuthChange() async {
+        skillPickerNames = []
         composerSkills.removeAll()
         composerAttachments.removeAll()
         sessionState = sessionState.withComposerSkills([]).withComposerAttachments([])
@@ -270,9 +259,9 @@ final class CoreAgentSessionPort: AgentSessionPort {
         }
     }
 
-    func respondClarification(_ answer: String) async {
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            bridge.respondClarification(answer: answer) { _, _ in cont.resume() }
+    func respondClarification(_ answer: String) async -> Bool {
+        await withCheckedContinuation { cont in
+            bridge.respondClarification(answer: answer) { ok, _ in cont.resume(returning: ok.boolValue) }
         }
     }
 

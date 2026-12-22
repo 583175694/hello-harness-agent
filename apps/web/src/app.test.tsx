@@ -2680,7 +2680,7 @@ describe('R1 workbench shell', () => {
     );
 
     await waitFor(() => expect(screen.getByText('正在处理中…')).toBeInTheDocument());
-    expect(screen.getByText('待发消息')).toBeInTheDocument();
+    expect(screen.getByLabelText('待发消息')).toBeInTheDocument();
     expect(screen.getByText('顺便补充一下单元测试')).toBeInTheDocument();
   });
 

@@ -18,4 +18,8 @@ export const SEARCH_LIMITS = {
   sourceMaxLength: 160,
   // 结果 URL 哈希写入稳定结果 ID 时保留的长度。
   resultIdHashLength: 16,
+  // 搜索并发上限（保护单供应商在多 Agent 并发场景下的限流风险）。
+  maxConcurrency: 4,
+  // 单供应商报错/限流后的冷却时间窗口。
+  providerCooldownMs: 30_000,
 } as const;

@@ -1553,7 +1553,7 @@ describe('Conversation UX polish', () => {
       onCancelPending: () => undefined,
     });
 
-    expect(screen.getByText('当前任务已结束，可手动发送')).toBeInTheDocument();
+    expect(screen.getByLabelText('待发消息')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '立即发送' }));
     expect(onSendPending).toHaveBeenCalledWith('follow-1');
   });

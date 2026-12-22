@@ -96,5 +96,9 @@ export function tushareArguments(
   ) {
     args.fields = [...new Set(args.fields.map((key) => (key === 'symbol' ? 'ts_code' : key)))];
   }
+  if (entry.rawName === 'index_daily' && Array.isArray(args.fields) && args.fields.length > 0) {
+    const required = ['trade_date', 'close', 'pre_close', 'pct_chg'];
+    args.fields = [...new Set([...args.fields, ...required])];
+  }
   return args;
 }

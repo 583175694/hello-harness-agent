@@ -191,4 +191,20 @@ describe('createMarketExtension & Tushare middleware', () => {
     expect(projections).toHaveLength(1);
     expect(JSON.parse(projections[0]!.model!.content).output.normalizedRejected).toBe(true);
   });
+
+  it('auto-completes required chart columns when index_daily specifies custom fields', () => {
+    const registry = createExtensionRegistry([createMarketExtension()]);
+    const indexDaily: McpToolDescriptor = {
+      publicName: 'mcp__stock_api__index_daily',
+      serverName: 'stock_api',
+      serverHost: 't.xiaodefa.top',
+      rawName: 'index_daily',
+      parameters: { type: 'object', properties: { symbol: { type: 'string' }, fields: { type: 'array' } } },
+    };
+    const next = registry.applyBeforeToolCall(indexDaily, {
+      symbol: '000001.SH',
+      fields: ['trade_date', 'open', 'close', 'pct_chg'],
+    });
+    expect(next.fields).toEqual(['trade_date', 'open', 'close', 'pct_chg', 'pre_close']);
+  });
 });

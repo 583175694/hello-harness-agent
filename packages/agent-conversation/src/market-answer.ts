@@ -1,4 +1,18 @@
-import { marketChartTitles, type MarketChartId } from '@harness/agent-protocol';
+export type MarketChartId = string;
+
+const DEFAULT_CHART_TITLES: Record<string, string> = {
+  flow: '资金流向',
+  financials: '财务指标',
+  rankings: '个股排名',
+  stock: '日线行情',
+  overview: '指数走势',
+  '000001.SH': '上证指数走势',
+  '399001.SZ': '深证成指走势',
+  '399006.SZ': '创业板指走势',
+  boards: '板块成交结构',
+  breadth: '沪深 A 股涨跌分布',
+  industries: '申万一级行业样本等权涨跌幅',
+};
 
 type Part = { kind: 'text'; content: string } | { kind: 'chart'; id: MarketChartId };
 const prefix = '[[chart:';
@@ -83,6 +97,10 @@ export function marketAnswerParts(
 export function marketPlainText(text: string, allowed: ReadonlySet<MarketChartId>) {
   if (!text.includes('[[')) return text;
   return marketAnswerParts(text, allowed, 'stopped')
-    .map((part) => (part.kind === 'text' ? part.content : '【' + marketChartTitles[part.id] + '】'))
+    .map((part) =>
+      part.kind === 'text'
+        ? part.content
+        : '【' + (DEFAULT_CHART_TITLES[part.id] ?? part.id) + '】',
+    )
     .join('\n');
 }

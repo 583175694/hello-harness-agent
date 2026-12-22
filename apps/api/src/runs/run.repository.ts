@@ -4,6 +4,7 @@ import {
   assistantResearchProjectionSchema,
   runObservabilitySchema,
   type AgentRunStatus,
+  type MessageWidget,
   type RunContextDebug,
   type RunSnapshot,
   type ResearchSourceSnapshot,
@@ -1502,5 +1503,33 @@ export class RunRepository implements OnModuleInit, OnModuleDestroy {
     return typeof value === 'object' && value !== null && !Array.isArray(value)
       ? (value as Record<string, unknown>)
       : {};
+  }
+
+  /** Load recent persisted widgets in this session for extension-controlled cross-turn reuse. */
+  async loadSessionWidgets(sessionId: string): Promise<MessageWidget[]> {
+    const runs = await this.prisma.agentRun.findMany({
+      where: { sessionId, status: 'completed' },
+      orderBy: { createdAt: 'desc' },
+      take: 6,
+      select: {
+        assistantMessageId: true,
+        toolCallCount: true,
+        detail: { select: { researchProjection: true } },
+        messages: {
+          where: { role: 'assistant' },
+          select: { id: true, metadata: true },
+        },
+      },
+    });
+    const widgets: MessageWidget[] = [];
+    for (const run of [...runs].reverse()) {
+      const projection = this.mergeRunDetailProjection(run);
+      for (const block of projection?.blocks ?? []) {
+        if (block.type === 'tool_activity' && Array.isArray(block.widgets)) {
+          widgets.push(...block.widgets);
+        }
+      }
+    }
+    return widgets;
   }
 }

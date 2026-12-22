@@ -18,6 +18,7 @@
     "@harness/agent-protocol": "workspace:*",
     "@harness/agent-run-state": "workspace:*",
     "@harness/agent-ui-types": "workspace:*",
+    "@harness/market": "workspace:*",
     "@lexical/react": "^0.52.0",
     "@lexical/text": "^0.52.0",
     "@lexical/utils": "^0.52.0",

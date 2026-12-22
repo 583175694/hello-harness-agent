@@ -8,7 +8,8 @@ export type McpToolExposure = 'direct' | 'deferred';
 export type McpToolCatalogEntry = {
   publicName: string;
   serverName: string;
-  tushare?: boolean;
+  serverHost?: string;
+  adapter?: string;
   rawName: string;
   description: string;
   parameters: Record<string, unknown>;

@@ -9,7 +9,8 @@ import type {
 
 import type { ToolStreamEvent } from '@harness/agent-client';
 import { marketPlainText } from './market-answer.js';
-import { collectMarket, parseMcpPublicToolName } from '@harness/agent-protocol';
+import { slotsToPlainText } from './answer-slots.js';
+import { parseMcpPublicToolName } from '@harness/agent-protocol';
 
 import {
   mcpToolBusinessSummary,
@@ -455,6 +456,9 @@ export function applyToolActivityEvent(
       return {
         ...block,
         status: 'completed',
+        ...(event.toolName === 'external_tool' && event.result.widgets?.length
+          ? { widgets: event.result.widgets }
+          : {}),
         ...(event.toolName === 'external_tool' && event.result.market
           ? { market: event.result.market }
           : {}),
@@ -488,8 +492,24 @@ export function flattenAssistantText(blocks: AssistantContentBlock[]): string {
     .filter((block): block is AssistantTextBlock => block.type === 'text')
     .map((block) => block.content)
     .join('');
-  const slices = blocks.flatMap(b=>b.type==='tool_activity'&&b.market?[{market:b.market}]:[]);
-  return slices.length ? marketPlainText(text,collectMarket(slices).charts):text;
+  const widgets = blocks.flatMap((b) => (b.type === 'tool_activity' && b.widgets ? b.widgets : []));
+  if (widgets.length) return slotsToPlainText(text, widgets);
+  const hasLegacyMarket = blocks.some((b) => b.type === 'tool_activity' && Boolean(b.market));
+  if (!hasLegacyMarket) return text;
+  const legacyAllowed = new Set([
+    'flow',
+    'financials',
+    'rankings',
+    'stock',
+    'overview',
+    '000001.SH',
+    '399001.SZ',
+    '399006.SZ',
+    'boards',
+    'breadth',
+    'industries',
+  ]);
+  return marketPlainText(text, legacyAllowed);
 }
 
 // 将持久化块复制为前端可安全更新的独立对象。

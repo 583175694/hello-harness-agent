@@ -1,5 +1,5 @@
-import { date } from './analytics';
-import type { Dataset, Row } from './dataset';
+import { date } from './analytics.js';
+import type { Dataset, Row } from './dataset.js';
 
 export const round = (value: number, places = 2) => Number(value.toFixed(places));
 export function percent(part: number, total: number) {

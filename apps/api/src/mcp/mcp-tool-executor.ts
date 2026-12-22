@@ -1,10 +1,11 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import type { ExtensionRegistry } from '@harness/agent-extension';
 import { AGENT_ERROR_CODES } from '@harness/agent-protocol';
 import type { ToolExecutionContext, ToolExecutionResult } from '../tools/agent-tool.types';
 import { describeLogError, shortLogId } from '../shared/logging.utils';
+import { AGENT_EXTENSION_REGISTRY } from '../extensions/extensions.module';
 import { McpConnectionManager } from './mcp-connection.manager';
 import { McpToolCatalogService } from './mcp-tool-catalog.service';
-import { supportsTushare, tushareArguments } from './tushare-endpoints';
 import { mapMcpCallToolResult } from './mcp-result.mapper';
 import type { RunMcpSnapshot } from './mcp.types';
 
@@ -15,6 +16,9 @@ export class McpToolExecutor {
   constructor(
     @Inject(McpConnectionManager) private readonly connections: McpConnectionManager,
     @Inject(McpToolCatalogService) private readonly catalog: McpToolCatalogService,
+    @Optional()
+    @Inject(AGENT_EXTENSION_REGISTRY)
+    private readonly extensions?: ExtensionRegistry,
   ) {}
 
   async execute(
@@ -75,23 +79,28 @@ export class McpToolExecutor {
       this.logger.log(
         `MCP 工具调用 | Server=${entry.serverName} | 工具=${entry.rawName} | 公开名=${publicName} | Run=${context.runId ? shortLogId(context.runId) : 'n/a'}`,
       );
+      const callArgs = this.extensions ? this.extensions.applyBeforeToolCall(entry, args) : args;
       const result = await client.callTool(
-        { name: entry.rawName, arguments: tushareArguments(entry,args) },
+        { name: entry.rawName, arguments: callArgs },
         undefined,
         {
           signal: context.signal,
           timeout: entry.toolCallTimeoutMs,
         },
       );
-      const mapped = mapMcpCallToolResult(result);
-      if (
-        mapped.status === 'succeeded' &&
-        supportsTushare(entry) &&
-        result.structuredContent &&
-        mapped.output === '(empty)'
-      ) {
-        return { status: 'succeeded', output: JSON.stringify(result.structuredContent) };
-      }
+      const rawMapped = mapMcpCallToolResult(result);
+      const mapped = (
+        this.extensions
+          ? this.extensions.applyAfterToolResult(
+              entry,
+              {
+                structuredContent:
+                  'structuredContent' in result ? result.structuredContent : undefined,
+              },
+              rawMapped,
+            )
+          : rawMapped
+      ) as ToolExecutionResult<unknown>;
       if (mapped.status === 'failed') {
         this.logger.warn(
           `MCP 工具返回错误 | Server=${entry.serverName} | 工具=${entry.rawName} | 详情=${mapped.error.detail.slice(0, 500)}`,

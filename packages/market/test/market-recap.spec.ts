@@ -1,62 +1,101 @@
 import { describe, expect, it } from 'vitest';
-import { assistantContentBlockSchema, externalToolResultSchema } from '@harness/agent-protocol';
-import { TushareResultProcessor } from '../../../src/agent-runtime/market/tushare-result-processor';
-import { MarketRecap } from '../../../src/agent-runtime/market-recap';
-import type { PendingToolResult } from '../../../src/agent-runtime/pending-tool-result';
-import { ConversationBlockCollector } from '../../../src/projection/conversation-block.collector';
+import { externalToolResultSchema, type MessageWidget } from '@harness/agent-protocol';
+import type { ExtensionToolBatchItem } from '@harness/agent-extension';
+import {
+  collectMarket,
+  marketSliceToWidgets,
+  TushareResultProcessor,
+  MarketRecap,
+  type MarketSlice,
+} from '../src/index.js';
 
-const snapshot = {
-  catalogGeneration: 1,
-  serverInstructions: [],
-  latchedServerNames: ['quotes'],
-  serverIcons: [],
-  serverToolPolicy: [],
-  entries: ['daily_info', 'index_daily', 'index_member_all', 'daily', 'trade_cal'].map(
-    (rawName) => ({
-      rawName,
-      serverName: 'quotes',
-      tushare: true,
-      publicName: 'mcp__quotes__' + rawName,
-      description: '',
-      parameters: {},
-      boundGeneration: 1,
-      defaultApproval: 'auto_execute' as const,
-      toolCallTimeoutMs: 5000,
-    }),
-  ),
+type LegacyPendingTool = {
+  event: {
+    type: 'tool.completed';
+    toolCallId: string;
+    toolName: string;
+    input: unknown;
+    output: string;
+    widgets?: MessageWidget[];
+    market?: MarketSlice;
+  };
+  candidate: {
+    toolName: string;
+    toolCallId: string;
+    content: string;
+    smallerViews?: (content: string) => Iterable<string>;
+  };
 };
+
+const entries = ['daily_info', 'index_daily', 'index_member_all', 'daily', 'trade_cal'].map(
+  (rawName) => ({
+    rawName,
+    serverName: 'quotes',
+    serverHost: 'api.tushare.pro',
+    publicName: 'mcp__quotes__' + rawName,
+    parameters: {},
+  }),
+);
+const snapshot = { entries };
+function runProject(
+  processor: TushareResultProcessor,
+  batch: LegacyPendingTool[],
+  query = 'A 股复盘',
+  recap?: MarketRecap,
+) {
+  const items: ExtensionToolBatchItem[] = batch.map((b) => ({
+    toolCallId: b.event.toolCallId,
+    toolName: b.event.toolName,
+    input: b.event.input,
+    output: b.event.output,
+  }));
+  const projections = processor.project(items, query, recap);
+  for (const proj of projections) {
+    const target = batch.find((b) => b.event.toolCallId === proj.toolCallId);
+    if (!target) continue;
+    if (proj.model) {
+      target.candidate.content = proj.model.content;
+      target.candidate.smallerViews = proj.model.smallerViews;
+    }
+    if (proj.preview) target.event.output = proj.preview.content;
+    if (proj.widgets?.length) {
+      target.event.widgets = proj.widgets;
+      const merged: MarketSlice = {};
+      for (const w of proj.widgets) {
+        Object.assign(merged, w.data as MarketSlice);
+      }
+      target.event.market = merged;
+    }
+  }
+}
 function project() {
-  const recap = MarketRecap.create(snapshot, 'A 股复盘')!;
-  const processor = new TushareResultProcessor(snapshot);
+  const recap = MarketRecap.create(entries, 'A 股复盘')!;
+  const processor = new TushareResultProcessor(entries);
   return {
-    project: (batch: PendingToolResult[]) => processor.project(batch, 'A 股复盘', recap),
+    project: (batch: LegacyPendingTool[]) => runProject(processor, batch, 'A 股复盘', recap),
     chartInstruction: () => recap.chartInstruction(),
     canFinish: (query: string) => recap.canFinish(query),
   };
 }
 const day = '20261217';
-function pending(tool: string, data: unknown, input: unknown = {}) {
+let callSeq = 0;
+function pending(tool: string, data: unknown, input: unknown = {}): LegacyPendingTool {
   const toolName = 'mcp__quotes__' + tool;
+  const toolCallId = `${tool}-${++callSeq}`;
   const event = {
     type: 'tool.completed' as const,
-    toolCallId: tool,
+    toolCallId,
     toolName,
     input,
     output: JSON.stringify(data),
-    completedAt: new Date().toISOString(),
-    durationMs: 1,
-    roundId: 'round',
-    roundSequence: 1,
-    blockSequence: 1,
   };
   return {
     event,
-    candidate: { toolName, toolCallId: tool, content: 'raw' },
-    summary: { toolName, toolCallId: tool, status: 'succeeded' },
-  } as PendingToolResult;
+    candidate: { toolName, toolCallId, content: 'raw' },
+  };
 }
-function market(p: PendingToolResult) {
-  return p.event?.type === 'tool.completed' ? p.event.market : undefined;
+function market(p: LegacyPendingTool) {
+  return p.event.market;
 }
 const quotes = Array.from({ length: 21 }, (_, i) => ({
   trade_date: String(20261201 + i),
@@ -68,12 +107,12 @@ describe('Tushare recap', () => {
   it('requires a latched provider and respects text-only requests', () => {
     expect(
       MarketRecap.create(
-        { ...snapshot, entries: snapshot.entries.map((t) => ({ ...t, tushare: false })) },
+        entries.map((t) => ({ ...t, serverHost: 'example.com' })),
         'A股复盘',
       ),
     ).toBeUndefined();
-    expect(MarketRecap.create(snapshot, 'A股复盘，只要文字')).toBeUndefined();
-    expect(MarketRecap.create(snapshot, '你好')).toBeUndefined();
+    expect(MarketRecap.create(entries, 'A股复盘，只要文字')).toBeUndefined();
+    expect(MarketRecap.create(entries, '你好')).toBeUndefined();
   });
   it('normalizes descending rows with a single request code and restores the same slice', () => {
     const tool = pending('index_daily', [...quotes].reverse(), { ts_code: '000001.SH' });
@@ -88,26 +127,7 @@ describe('Tushare recap', () => {
       returnPct: 19.802,
     });
     const live = externalToolResultSchema.parse({ preview: 'truncated', market: m });
-    const blocks = new ConversationBlockCollector('msg');
-    blocks.startTool({
-      toolName: 'mcp__quotes__index_daily',
-      roundSequence: 1,
-      blockSequence: 0,
-      roundId: '1',
-      summary: '',
-      startedAt: new Date().toISOString(),
-      toolCallId: 't',
-    });
-    blocks.completeTool({
-      toolCallId: 't',
-      completedAt: new Date().toISOString(),
-      durationMs: 10,
-      summary: '收盘行情',
-      market: m,
-    });
-    expect(
-      assistantContentBlockSchema.parse(JSON.parse(JSON.stringify(blocks.snapshot()[0]))),
-    ).toMatchObject({ market: live.market });
+    expect(live.market).toEqual(m);
   });
   it('rejects ambiguous, inconsistent, incomplete or malformed price ranges', () => {
     const args = { ts_code: '000001.SH' };
@@ -195,8 +215,8 @@ it('publishes only verified views and closes a fully sourced simple recap, not c
   expect(recap.chartInstruction()).toBeUndefined();
   recap.project([pending('index_daily', quotes, { ts_code: '000001.SH' })]);
   const catalog = recap.chartInstruction();
-  expect(catalog).toContain('[[chart:000001.SH]]');
-  expect(catalog).not.toContain('[[chart:399001.SZ]]');
+  expect(catalog).toContain('[[slot:000001.SH]]');
+  expect(catalog).not.toContain('[[slot:399001.SZ]]');
   expect(recap.canFinish('请复盘一下今天 A 股')).toBe(false);
   const changes = Array.from({ length: 1200 }, (_, i) => ({
     ts_code: 600000 + i + '.SH',
@@ -226,7 +246,7 @@ it('publishes only verified views and closes a fully sourced simple recap, not c
       })),
     ),
   ]);
-  expect(recap.chartInstruction()).toContain('[[chart:industries]]');
+  expect(recap.chartInstruction()).toContain('[[slot:industries]]');
   expect(recap.canFinish('请复盘一下今天 A 股')).toBe(true);
   expect(recap.canFinish('复盘今日 A 股并写 PPT')).toBe(false);
 });
@@ -314,7 +334,7 @@ describe('independent Tushare result views', () => {
         net_mf_amount: -i,
       }));
       const p = pending(rawName, data, { ts_code: '600519.SH' });
-      new TushareResultProcessor({ ...snapshot, entries: [entry] }).project([p], '只要文字');
+      runProject(new TushareResultProcessor([entry]), [p], '只要文字');
       expect(market(p)).toBeUndefined();
       const result = JSON.parse(p.candidate.content);
       expect(result.untrustedToolData).toBe(true);
@@ -350,10 +370,10 @@ describe('independent Tushare result views', () => {
     project().project(batch);
     expect(batch).toEqual(before);
     const other = pending('daily', quotes);
-    new TushareResultProcessor({
-      ...snapshot,
-      entries: snapshot.entries.map((e) => ({ ...e, tushare: false })),
-    }).project([other]);
+    runProject(
+      new TushareResultProcessor(entries.map((e) => ({ ...e, serverHost: 'example.com' }))),
+      [other],
+    );
     expect(other.candidate.content).toBe('raw');
   });
 
@@ -373,10 +393,11 @@ describe('independent Tushare result views', () => {
         in_date: '20200101',
       })),
     );
-    new TushareResultProcessor(snapshot).project(
+    runProject(
+      new TushareResultProcessor(entries),
       [daily, members],
       '成交额排名',
-      MarketRecap.create(snapshot, 'A股复盘'),
+      MarketRecap.create(entries, 'A股复盘'),
     );
     expect(JSON.parse(daily.candidate.content).output.rankings.turnover.rows[0][1]).toBe(
       rows.at(-1)!.ts_code,
@@ -395,10 +416,7 @@ it('isolates industry joins across authorized Tushare servers', () => {
     serverName: 'other',
     publicName: 'mcp__other__index_member_all',
   };
-  const processor = new TushareResultProcessor({
-    ...snapshot,
-    entries: [...snapshot.entries, other],
-  });
+  const processor = new TushareResultProcessor([...entries, other]);
   const d = pending('daily', [{ ts_code: '600001.SH', pct_chg: 2 }], { trade_date: day });
   const rows = [
     { ts_code: '600001.SH', l1_code: '801010.SI', l1_name: '行业', in_date: '20200101' },
@@ -406,7 +424,7 @@ it('isolates industry joins across authorized Tushare servers', () => {
   const m = pending('index_member_all', rows);
   if (m.event?.type === 'tool.completed') m.event.toolName = other.publicName;
   const local = pending('index_member_all', rows);
-  processor.project([d, m, local]);
+  runProject(processor, [d, m, local]);
   expect(JSON.parse(m.candidate.content).output.industries).toBeUndefined();
   expect(JSON.parse(local.candidate.content).output.industries.groups[0].change).toBe(2);
 });
@@ -427,8 +445,8 @@ it('applies turnover limits only to charts and drops duplicate days independentl
 describe('Tushare data coverage', () => {
   function process(tool: string, rows: unknown, query = '') {
     const p = pending(tool, rows);
-    const entry = { ...snapshot.entries[0]!, rawName: tool, publicName: 'mcp__quotes__' + tool };
-    new TushareResultProcessor({ ...snapshot, entries: [entry] }).project([p], query);
+    const entry = { ...entries[0]!, rawName: tool, publicName: 'mcp__quotes__' + tool };
+    runProject(new TushareResultProcessor([entry]), [p], query);
     return JSON.parse(p.candidate.content).output;
   }
   it('uses updated consolidated figures and consistent units for annual and latest cash flow', () => {
@@ -548,7 +566,7 @@ describe('daily ranking scope and amount conversion', () => {
   ];
   function rank(data: unknown, query = '成交额最高的2只，涨幅最大和跌幅最大的2只，是否包含北交所') {
     const d = pending('daily', data, { trade_date: day });
-    new TushareResultProcessor(snapshot).project([d], query);
+    runProject(new TushareResultProcessor(entries), [d], query);
     return JSON.parse(d.candidate.content).output;
   }
   it('uses the same sample for the denominator and every list, summing before rounding', () => {
@@ -572,7 +590,7 @@ describe('daily ranking scope and amount conversion', () => {
     }));
     expect(rank(quotes, '成交量排名').rankings[0]).toMatchObject({ field: 'vol', highest: 999 });
     const d = pending('daily', quotes, {});
-    new TushareResultProcessor(snapshot).project([d], '成交额');
+    runProject(new TushareResultProcessor(entries), [d], '成交额');
     expect(JSON.parse(d.candidate.content).output.rankings[0]).toMatchObject({
       field: 'amount_yi',
       highest: 1.00999,
@@ -600,13 +618,10 @@ describe('daily ranking scope and amount conversion', () => {
 
 describe('independent financial charts', () => {
   function draw(tool: string, rows: unknown[], query: string, args: Record<string, string> = {}) {
-    const provider = {
-      ...snapshot,
-      entries: [{ ...snapshot.entries[0]!, rawName: tool, publicName: 'mcp__quotes__' + tool }],
-    };
+    const provider = [{ ...entries[0]!, rawName: tool, publicName: 'mcp__quotes__' + tool }];
     const recap = MarketRecap.create(provider, query);
     const p = pending(tool, rows, args);
-    new TushareResultProcessor(provider).project([p], query, recap);
+    runProject(new TushareResultProcessor(provider), [p], query, recap);
     return { slice: market(p), catalog: recap?.chartInstruction() };
   }
   const code = '600519.SH';
@@ -621,7 +636,7 @@ describe('independent financial charts', () => {
       amount: 100000,
     }));
     const { slice, catalog } = draw('daily', [...rows].reverse(), '日线行情');
-    expect(catalog).toContain('[[chart:stock]]');
+    expect(catalog).toContain('[[slot:stock-600519.SH]]');
     expect(slice?.stock?.points).toHaveLength(250);
     expect(slice?.stock?.points[0]).toMatchObject({ ma5: 10, amountYi: 1 });
     expect(slice?.stock?.points.at(-1)?.ma20).toBe(251.5);
@@ -664,7 +679,7 @@ describe('independent financial charts', () => {
       { trade_date: day },
     );
     expect(slice?.rankings?.turnover).toMatchObject({ totalYi: 3, sharePct: 60 });
-    expect(catalog).toContain('[[chart:rankings]]');
+    expect(catalog).toContain('[[slot:rankings]]');
   });
 });
 
@@ -678,7 +693,7 @@ it('keeps warm-up candles out of the requested interval and retains the first MA
   }));
   const p = pending('daily', data);
   const query = '个股日线2026年12月6日至12月15日';
-  new TushareResultProcessor(snapshot).project([p], query, MarketRecap.create(snapshot, query));
+  runProject(new TushareResultProcessor(entries), [p], query, MarketRecap.create(entries, query));
   expect(market(p)?.stock?.points).toHaveLength(10);
   expect(market(p)?.stock?.points[0]).toMatchObject({ date: '20261206', ma5: 104 });
   expect(JSON.parse(p.candidate.content).output).toMatchObject({ rows: 10, sourceRows: 21 });
@@ -690,13 +705,10 @@ it.each([
 ] as const)(
   'joins close prices to limits without inferring from percentages (limits first %s, date %j)',
   (first, tradeDate) => {
-    const provider = {
-      ...snapshot,
-      entries: [
-        ...snapshot.entries,
-        { ...snapshot.entries[0]!, rawName: 'stk_limit', publicName: 'mcp__quotes__stk_limit' },
-      ],
-    };
+    const provider = [
+      ...entries,
+      { ...entries[0]!, rawName: 'stk_limit', publicName: 'mcp__quotes__stk_limit' },
+    ];
     const proc = new TushareResultProcessor(provider);
     const args = { trade_date: tradeDate };
     const d = pending(
@@ -716,7 +728,7 @@ it.each([
       args,
     );
     const batch = first ? [l, d] : [d, l];
-    proc.project(batch, '成交额和涨跌幅排名');
+    runProject(proc, batch, '成交额和涨跌幅排名');
     const result = JSON.parse(batch[1]!.candidate.content).output;
     expect(result.breadth).toMatchObject({ count: 1, verified: { up: 0, down: 0 } });
     expect(result.fullBreadth).toMatchObject({ count: 2, verified: { up: 0, down: 1 } });
@@ -733,7 +745,58 @@ it.each([
       [{ ts_code: '600001.SH', up_limit: 12, down_limit: 8 }],
       args,
     );
-    proc.project([partial], '涨跌停');
+    runProject(proc, [partial], '涨跌停');
     expect(JSON.parse(partial.candidate.content).output.fullBreadth.verified).toBeUndefined();
   },
 );
+
+it('preserves trading calendar through widget conversion so missing-day series are rejected equally', () => {
+  const seriesOnly: MarketSlice = {
+    series: [{ code: '000001.SH', points: [...quotes.slice(0, 5), quotes[6]!] }],
+  };
+  const calOnly: MarketSlice = {
+    calendar: quotes.slice(0, 7).map((q) => q.trade_date),
+  };
+  const rawCollected = collectMarket([{ market: seriesOnly }, { market: calOnly }]);
+  const converted = [
+    ...marketSliceToWidgets(seriesOnly, 'c1'),
+    ...marketSliceToWidgets(calOnly, 'c2'),
+  ];
+  const widgetCollected = collectMarket(
+    converted.map((w) => ({ market: w.data as MarketSlice })),
+  );
+  expect(rawCollected.charts.has('overview')).toBe(false);
+  expect(widgetCollected.charts.has('overview')).toBe(false);
+  expect([...widgetCollected.charts]).toEqual([...rawCollected.charts]);
+});
+
+it('generates distinct instance widget IDs for multiple stocks in the same run', () => {
+  const query = '对比 600519.SH 和 300750.SZ 的日线';
+  const recap = MarketRecap.create(entries, query)!;
+  const processor = new TushareResultProcessor(entries);
+  const makeStock = (code: string, callId: string): ExtensionToolBatchItem => ({
+    toolCallId: callId,
+    toolName: 'mcp__quotes__daily',
+    input: { ts_code: code },
+    output: JSON.stringify(
+      quotes.map((q) => ({
+        ts_code: code,
+        trade_date: q.trade_date,
+        open: q.close,
+        high: q.close + 1,
+        low: q.close - 1,
+        close: q.close,
+      })),
+    ),
+  });
+  const projections = processor.project(
+    [makeStock('600519.SH', 'c1'), makeStock('300750.SZ', 'c2')],
+    query,
+    recap,
+  );
+  const widgets = projections.flatMap((p) => p.widgets ?? []);
+  expect(widgets.map((w) => w.id)).toEqual(['stock-600519.SH', 'stock-300750.SZ']);
+  const instruction = recap.chartInstruction();
+  expect(instruction).toContain('[[slot:stock-600519.SH]]');
+  expect(instruction).toContain('[[slot:stock-300750.SZ]]');
+});

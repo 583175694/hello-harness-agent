@@ -1,3 +1,16 @@
+import type { McpToolDescriptor } from '@harness/agent-extension';
+
+const TUSHARE_MCP_HOSTS = new Set(['api.tushare.pro', 't.xiaodefa.top']);
+
+export function isTushareHost(host: string | undefined): boolean {
+  return Boolean(host && TUSHARE_MCP_HOSTS.has(host));
+}
+
+export function isTushareMcpUrl(url: string): boolean {
+  if (!URL.canParse(url)) return false;
+  return isTushareHost(new URL(url).hostname);
+}
+
 // Only opt in known tabular endpoints on a latched Tushare server. Other MCPs
 // can expose the same names or columns without changing their result contract.
 const endpoints = new Set([
@@ -37,16 +50,31 @@ const endpoints = new Set([
   'cb_daily',
   'fut_daily',
 ]);
-export function supportsTushare(entry: { tushare?: boolean; rawName: string }) {
-  return entry.tushare === true && endpoints.has(entry.rawName);
+
+export function isTushareServer(
+  entry: Pick<McpToolDescriptor, 'adapter' | 'serverHost'> & { tushare?: boolean },
+): boolean {
+  return (
+    entry.adapter === 'market.tushare' ||
+    isTushareHost(entry.serverHost) ||
+    entry.tushare === true
+  );
+}
+
+export function supportsTushare(
+  entry: Pick<McpToolDescriptor, 'adapter' | 'serverHost' | 'rawName'> & { tushare?: boolean },
+): boolean {
+  return isTushareServer(entry) && endpoints.has(entry.rawName);
 }
 
 // The proxy uses symbol for the request parameter, but projects a null column
 // when symbol is explicitly selected in these two result tables.
 export function tushareArguments(
-  entry: { tushare?: boolean; rawName: string; parameters: Record<string, unknown> },
+  entry: Pick<McpToolDescriptor, 'adapter' | 'serverHost' | 'rawName' | 'parameters'> & {
+    tushare?: boolean;
+  },
   input: Record<string, unknown>,
-) {
+): Record<string, unknown> {
   if (!supportsTushare(entry)) return input;
   const args = { ...input };
   const properties = entry.parameters.properties;
@@ -62,7 +90,7 @@ export function tushareArguments(
     delete args.ts_code;
   }
   if (
-    ['daily', 'index_member_all','stk_limit'].includes(entry.rawName) &&
+    ['daily', 'index_member_all', 'stk_limit'].includes(entry.rawName) &&
     Array.isArray(args.fields) &&
     args.fields.includes('symbol')
   ) {

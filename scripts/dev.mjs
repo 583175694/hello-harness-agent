@@ -144,14 +144,30 @@ async function main() {
     return;
   }
 
-  console.log(colorize('构建 @harness/agent-protocol…', colors.dim));
-  const protocolBuild = spawnSync(command(), ['--filter', '@harness/agent-protocol', 'build'], {
-    cwd: process.cwd(),
-    env: process.env,
-    stdio: 'inherit',
-  });
-  if (protocolBuild.status !== 0) {
-    process.exitCode = protocolBuild.status ?? 1;
+  console.log(colorize('构建共享 workspace 依赖包…', colors.dim));
+  const workspaceBuild = spawnSync(
+    command(),
+    [
+      '--filter',
+      '@harness/agent-protocol',
+      '--filter',
+      '@harness/agent-extension',
+      '--filter',
+      '@harness/market',
+      '--filter',
+      '@harness/agent-ui-types',
+      '--filter',
+      '@harness/agent-conversation',
+      'build',
+    ],
+    {
+      cwd: process.cwd(),
+      env: process.env,
+      stdio: 'inherit',
+    },
+  );
+  if (workspaceBuild.status !== 0) {
+    process.exitCode = workspaceBuild.status ?? 1;
     return;
   }
 

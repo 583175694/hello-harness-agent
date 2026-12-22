@@ -1,6 +1,6 @@
-import type { Row } from './dataset';
-import { percent, round } from './rankings';
-import type { Statistics } from './analytics';
+import type { Row } from './dataset.js';
+import { percent, round } from './rankings.js';
+import type { Statistics } from './analytics.js';
 
 // Whitelist monetary fields. Per-share prices, percentages, volume and unknown
 // fields keep their original meaning. Chart data never passes through here.

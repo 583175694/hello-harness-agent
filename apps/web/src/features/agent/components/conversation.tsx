@@ -45,7 +45,6 @@ import {
   Message,
   MessageActions,
   MessageContent,
-  MessageResponse,
 } from '../../../components/ai-elements/message';
 import {
   Conversation as AiConversation,
@@ -135,7 +134,7 @@ import {
   isHtmlFilePreview,
   isNormalizedDocumentPreview,
 } from './deliverable-document-preview';
-import { MarketAnswer } from './market-chart';
+import { collectMessageWidgets, RichMessageResponse } from '../slots/rich-message-response';
 import { presentAssistantBlocks } from '../elements/assistant-message-adapter';
 import { AgentChainOfThought } from '../elements/agent-chain-of-thought';
 import { toolInputSummary, toolTitle, type ToolCopyInput } from '../model/tool-copy';
@@ -708,9 +707,8 @@ const AssistantMessage = memo(
   }) {
     const text = flattenAssistantText(item.blocks);
     const presentation = presentAssistantBlocks(item.blocks);
-    const marketTools = item.workbench?.executions.some((t) => t.market)
-      ? item.workbench.executions
-      : undefined;
+    const executions = useMemo(() => item.workbench?.executions ?? [], [item.workbench?.executions]);
+    const messageWidgets = useMemo(() => collectMessageWidgets(executions), [executions]);
     const artifactBlocks = presentation.artifacts;
     const hasVisibleBlocks =
       presentation.process.length > 0 ||
@@ -786,7 +784,7 @@ const AssistantMessage = memo(
           <div className="assistant-blocks">
             <AgentChainOfThought
               process={presentation.process}
-              finalOutputVisible={Boolean(marketTools && presentation.finalText)}
+              finalOutputVisible={Boolean(messageWidgets.length && presentation.finalText)}
               workbench={item.workbench}
               running={Boolean(item.pending) || item.deliveryStatus === 'streaming'}
               onFocusWorkbench={onFocusWorkbench}
@@ -802,34 +800,16 @@ const AssistantMessage = memo(
                 查看工具详情
               </button>
             ) : null}
-            {marketTools ? (
-              <MarketAnswer
-                executions={marketTools}
-                onFocus={onFocusWorkbench}
-                text={presentation.finalText}
-                pending={presentation.pendingText}
-                isAnimating={isAnimating}
-                complete={isCompletedMessage}
-                stopped={item.deliveryStatus === 'cancelled' || item.deliveryStatus === 'failed'}
-              />
-            ) : (
-              <>
-                {presentation.pendingText ? (
-                  <div className="assistant-text-block assistant-text-block--pending" aria-live="polite">
-                    <MessageResponse isAnimating={isAnimating}>
-                      {presentation.pendingText}
-                    </MessageResponse>
-                  </div>
-                ) : null}
-                {presentation.finalText ? (
-                  <div className="assistant-text-block">
-                    <MessageResponse isAnimating={isAnimating}>
-                      {presentation.finalText}
-                    </MessageResponse>
-                  </div>
-                ) : null}
-              </>
-            )}
+            <RichMessageResponse
+              executions={executions}
+              widgets={messageWidgets}
+              onFocusWorkbench={onFocusWorkbench}
+              text={presentation.finalText}
+              pending={presentation.pendingText}
+              isAnimating={isAnimating}
+              complete={isCompletedMessage}
+              stopped={item.deliveryStatus === 'cancelled' || item.deliveryStatus === 'failed'}
+            />
             {artifactBlocks.length ? (
               <div className="assistant-artifact-list">
                 {artifactBlocks.map((block) => (

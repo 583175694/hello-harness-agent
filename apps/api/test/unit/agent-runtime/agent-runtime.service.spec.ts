@@ -2,6 +2,8 @@ import type { Logger } from 'nestjs-pino';
 import { describe, expect, it, vi } from 'vitest';
 
 import { AGENT_ERROR_CODES, AGENT_TOOL_NAMES } from '@harness/agent-protocol';
+import { createExtensionRegistry, type ExtensionRegistry } from '@harness/agent-extension';
+import { createMarketExtension } from '@harness/market';
 import {
   AgentRuntimeService,
   deriveEvidenceScope,
@@ -131,6 +133,7 @@ function agentRuntime(
   model: ModelAdapter & { streamRound: ReturnType<typeof vi.fn> },
   tools: ToolRegistryService = registry(),
   context?: ContextEngineeringService,
+  extensions?: ExtensionRegistry,
 ): AgentRuntimeService {
   return new AgentRuntimeService(
     model,
@@ -139,6 +142,11 @@ function agentRuntime(
     logger(),
     toolExposureService(),
     context,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    extensions,
   );
 }
 
@@ -1918,7 +1926,12 @@ it('streams a simple completed market recap in the final phase with the validate
     })),
   });
   const events = [];
-  for await (const event of agentRuntime(model, tools).run({
+  for await (const event of agentRuntime(
+    model,
+    tools,
+    undefined,
+    createExtensionRegistry([createMarketExtension()]),
+  ).run({
     userId: 'user',
     sessionId: 'session',
     messageId: 'm',
@@ -1934,7 +1947,7 @@ it('streams a simple completed market recap in the final phase with the validate
       entries: Object.keys(results).map((rawName) => ({
         rawName,
         serverName: 'quotes',
-        tushare: true,
+        serverHost: 'api.tushare.pro',
         publicName: prefix + rawName,
         description: '',
         parameters: {},
@@ -1952,7 +1965,7 @@ it('streams a simple completed market recap in the final phase with the validate
   const last = model.streamRound.mock.calls.at(-1)![0] as ModelRoundInput;
   expect(last.tools?.length ?? 0).toBe(0);
   expect(
-    last.messages.some((m) => m.role === 'system' && m.content.includes('[[chart:industries]]')),
+    last.messages.some((m) => m.role === 'system' && m.content.includes('[[slot:industries]]')),
   ).toBe(true);
 });
 
@@ -1976,7 +1989,12 @@ it('projects a text-only Tushare call without an index endpoint and releases com
     output: JSON.stringify([{ pe: 20 }, { pe: 21 }]),
   }));
   const events = [];
-  for await (const event of agentRuntime(model, registry({ execute })).run({
+  for await (const event of agentRuntime(
+    model,
+    registry({ execute }),
+    undefined,
+    createExtensionRegistry([createMarketExtension()]),
+  ).run({
     userId: 'user',
     sessionId: 'session',
     messageId: 'm',
@@ -1992,7 +2010,7 @@ it('projects a text-only Tushare call without an index endpoint and releases com
       entries: [{
         rawName: 'daily_basic',
         serverName: 'quotes',
-        tushare: true,
+        serverHost: 'api.tushare.pro',
         publicName: name,
         description: '',
         parameters: {},
@@ -2006,9 +2024,29 @@ it('projects a text-only Tushare call without an index endpoint and releases com
   }
   expect(execute).toHaveBeenCalledTimes(2);
   expect(events).toHaveLength(2);
-  expect(events[0]?.market).toBeUndefined();
+  expect(events[0]?.widgets).toBeUndefined();
   expect(JSON.parse(String(events[0]?.output))).toMatchObject({ rows: 2, preview: [20] });
   const next = model.streamRound.mock.calls[1]![0] as ModelRoundInput;
   const tool = next.messages.find((m) => m.role === 'tool');
   expect(JSON.parse(String(tool?.content)).output.items).toEqual([[20], [21]]);
+});
+
+it('runs generic tools cleanly with an empty extension registry', async () => {
+  const model = modelFromRounds([
+    [
+      {
+        type: 'tool_calls.completed',
+        calls: [{ id: 'c1', name: AGENT_TOOL_NAMES.webSearch, arguments: '{"query":"hello"}' }],
+      },
+      { type: 'round.completed', finishReason: 'tool_calls' },
+    ],
+    [
+      { type: 'text.delta', delta: 'done', blockSequence: 0 },
+      { type: 'round.completed', finishReason: 'stop' },
+    ],
+  ]);
+  const events = await collect(
+    agentRuntime(model, registry(), undefined, createExtensionRegistry([])),
+  );
+  expect(events.some((e) => e.type === 'run.completed' && e.content === 'done')).toBe(true);
 });

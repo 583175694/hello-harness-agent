@@ -1,8 +1,12 @@
-import { collectMarket, marketChartTitles, type MarketSlice } from '@harness/agent-protocol';
-import type { RunMcpSnapshot } from '../mcp/mcp.types';
+import type { McpToolDescriptor } from '@harness/agent-extension';
+import type { MessageWidget } from '@harness/agent-protocol';
+import { isTushareServer } from '../adapters/tushare/endpoints.js';
+import { collectMarket, type MarketSlice } from '../contracts/index.js';
+
 // Scoped to a single run and one authorized provider. No extra tool calls or credential access.
 export class MarketRecap {
   private readonly snapshots: { market: MarketSlice }[] = [];
+  private readonly visibleWidgets = new Map<string, MessageWidget>();
   private lastCatalog = '';
 
   // Only close the tool loop for a standalone recap whose requested data is ready.
@@ -35,9 +39,21 @@ export class MarketRecap {
   chartInstruction() {
     if (!this.snapshots.length) return;
     const { charts, date, breadth, fullBreadth } = collectMarket(this.snapshots);
-    const catalog = [...charts]
-      .map((id) => '[[chart:' + id + ']] ' + marketChartTitles[id])
-      .join('\n');
+    const catalogEntries: Array<{ id: string; title: string }> = [];
+    for (const widget of this.visibleWidgets.values()) {
+      if (widget.fallback?.placement === 'none' && !charts.has(widget.id as never)) continue;
+      // Only include overview/index/boards/breadth/industries if collectMarket validates them,
+      // plus every recorded stock/flow/financials/rankings instance.
+      if (
+        widget.type === 'market.stock' ||
+        widget.type === 'market.flow' ||
+        widget.type === 'market.financials' ||
+        charts.has(widget.id as never)
+      ) {
+        catalogEntries.push({ id: widget.id, title: widget.title });
+      }
+    }
+    const catalog = catalogEntries.map((item) => `[[slot:${item.id}]] ${item.title}`).join('\n');
     const scope = fullBreadth ?? breadth;
     const check =
       scope && !scope.verified && this.verifyLimits
@@ -51,7 +67,7 @@ export class MarketRecap {
       catalog,
       check,
       charts.has('rankings')
-        ? '[[chart:rankings]] 已完整列出各榜代码、名称（如已查）、收盘价、涨跌幅和成交额。正文用该图展示三榜，除非明确要求纯文本表格，不再手工抄写排名明细。逐榜概括合计和分布，涨幅榜的涨停分布只代表该榜，不得外推全市场或整个板块。'
+        ? '[[slot:rankings]] 已完整列出各榜代码、名称（如已查）、收盘价、涨跌幅和成交额。正文用该图展示三榜，除非明确要求纯文本表格，不再手工抄写排名明细。逐榜概括合计和分布，涨幅榜的涨停分布只代表该榜，不得外推全市场或整个板块。'
         : '',
       '按自然语言标注范围和单位，正文不展示内部字段名。只用 windows 的 returnPct 或 sumYi 回答对应窗口，不重新选基准日，不引入窗口外日期解释窗口内变化。金额与统计已有结果时直接引用，不向沙箱手抄整表。没有前一日数据不能判断放量，成交额不能说明净流入，个股涨跌停仅按 rankedLimits 逐只核验。不能从股票简称推断上市日、退市风险或基本面。资金净额不能用来判定资金主体、交易动机或股价变动原因，未查分单数据不得对大小单做判断。未查资金流时只讨论成交活跃度，不对资金进出或具体去向做推断。',
       '只在最终正文中插图。先给结论，再按主题分节。每一节在对应分析段落后另起一行原样写一个目录中的双括号标记，前后各空一行，不要复制标记后的名称。标记是图表排版的一部分，不写在代码块、表格、列表、执行说明或思考中。',
@@ -65,9 +81,10 @@ export class MarketRecap {
     private readonly recap: boolean,
     private readonly verifyLimits = false,
   ) {}
-  static create(snapshot: RunMcpSnapshot | undefined, query = '') {
+
+  static create(tools: ReadonlyArray<McpToolDescriptor> | undefined, query = '') {
     if (
-      !snapshot ||
+      !tools?.length ||
       !/Tushare|个股|股票|日线|股价|资金流|净流入|净流出|财报|营收|归母|利润表|资产负债表|现金流量表|成交额|涨幅榜|跌幅榜|K线|涨跌分布|涨跌家数|涨停|跌停|涨跌停|(?<!\d)\d{6}\.(?:SH|SZ|BJ)|A\s*股|大盘|沪深|三大指数|上证|深证|创业板指|沪指|深成指|000001\.SH|39900[16]\.SZ/i.test(
         query,
       ) ||
@@ -95,10 +112,10 @@ export class MarketRecap {
       'cashflow',
       'daily_info',
     ]
-      .map((name) => snapshot.entries.find((t) => t.tushare && t.rawName === name)?.serverName)
+      .map((name) => tools.find((t) => isTushareServer(t) && t.rawName === name)?.serverName)
       .find(Boolean);
     if (!server) return;
-    const entries = snapshot.entries.filter((t) => t.tushare && t.serverName === server);
+    const entries = tools.filter((t) => isTushareServer(t) && t.serverName === server);
 
     const has = (n: string) => entries.some((t) => t.rawName === n);
     const verifyLimits = has('stk_limit') && has('daily');
@@ -141,7 +158,17 @@ export class MarketRecap {
     return new MarketRecap(server, hint, recap, verifyLimits);
   }
 
-  record(market: MarketSlice) {
+  record(market: MarketSlice, widgets?: ReadonlyArray<MessageWidget>) {
     this.snapshots.push({ market });
+    for (const widget of widgets ?? []) {
+      if (
+        widget.type === 'market.names' ||
+        widget.type === 'market.turnover' ||
+        widget.type === 'market.calendar'
+      ) {
+        continue;
+      }
+      this.visibleWidgets.set(widget.id, widget);
+    }
   }
 }

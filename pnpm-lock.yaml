@@ -50,6 +50,9 @@ importers:
       '@crawlee/http':
         specifier: ^3.18.0
         version: 3.18.0
+      '@harness/agent-extension':
+        specifier: workspace:*
+        version: link:../../packages/agent-extension
       '@harness/agent-protocol':
         specifier: workspace:*
         version: link:../../packages/agent-protocol
@@ -62,6 +65,9 @@ importers:
       '@harness/deepseek-v3-tokenizer':
         specifier: workspace:*
         version: link:../../packages/deepseek-v3-tokenizer
+      '@harness/market':
+        specifier: workspace:*
+        version: link:../../packages/market
       '@modelcontextprotocol/sdk':
         specifier: ^1.30.0
         version: 1.30.0(zod@3.25.76)
@@ -243,6 +249,9 @@ importers:
       '@harness/agent-ui-types':
         specifier: workspace:*
         version: link:../../packages/agent-ui-types
+      '@harness/market':
+        specifier: workspace:*
+        version: link:../../packages/market
       '@lexical/react':
         specifier: ^0.52.0
         version: 0.52.0(react-dom@19.2.3(react@19.2.3))(react@19.2.3)(typescript@6.0.3)(yjs@13.6.33)
@@ -366,6 +375,19 @@ importers:
         specifier: workspace:*
         version: link:../agent-ui-types
     devDependencies:
+      vitest:
+        specifier: ^3.2.4
+        version: 3.2.7(@types/debug@4.1.13)(@types/node@25.9.6)(jiti@2.7.0)(jsdom@27.4.0(@noble/hashes@1.8.0))(lightningcss@1.32.0)(terser@5.49.0)(tsx@4.23.15)(yaml@2.9.1)
+
+  packages/agent-extension:
+    dependencies:
+      '@harness/agent-protocol':
+        specifier: workspace:*
+        version: link:../agent-protocol
+    devDependencies:
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
       vitest:
         specifier: ^3.2.4
         version: 3.2.7(@types/debug@4.1.13)(@types/node@25.9.6)(jiti@2.7.0)(jsdom@27.4.0(@noble/hashes@1.8.0))(lightningcss@1.32.0)(terser@5.49.0)(tsx@4.23.15)(yaml@2.9.1)
@@ -500,6 +522,25 @@ importers:
       vitest:
         specifier: ^3.2.4
         version: 3.2.7(@types/debug@4.1.13)(@types/node@24.13.3)(jiti@2.7.0)(jsdom@27.4.0(@noble/hashes@1.8.0))(lightningcss@1.32.0)(terser@5.49.0)(tsx@4.23.15)(yaml@2.9.1)
+
+  packages/market:
+    dependencies:
+      '@harness/agent-extension':
+        specifier: workspace:*
+        version: link:../agent-extension
+      '@harness/agent-protocol':
+        specifier: workspace:*
+        version: link:../agent-protocol
+      zod:
+        specifier: ^3.25.76
+        version: 3.25.76
+    devDependencies:
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+      vitest:
+        specifier: ^3.2.4
+        version: 3.2.7(@types/debug@4.1.13)(@types/node@25.9.6)(jiti@2.7.0)(jsdom@27.4.0(@noble/hashes@1.8.0))(lightningcss@1.32.0)(terser@5.49.0)(tsx@4.23.15)(yaml@2.9.1)
 
   packages/mobile-contract: {}
 

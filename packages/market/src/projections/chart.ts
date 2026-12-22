@@ -1,7 +1,7 @@
-import { securityChart } from './security-chart';
-import { indexSeriesSchema, marketSliceSchema, type MarketSlice } from '@harness/agent-protocol';
-import { select, type Dataset, type Row } from './dataset';
-import { date, type Statistics } from './analytics';
+import { securityChart } from './security-chart.js';
+import { indexSeriesSchema, marketSliceSchema, type MarketSlice } from '../contracts/market-schema.js';
+import { select, type Dataset, type Row } from '../analytics/dataset.js';
+import { date, type Statistics } from '../analytics/analytics.js';
 const codes = ['000001.SH', '399001.SZ', '399006.SZ'] as const;
 function indices(rows: Row[], args: Row): MarketSlice | undefined {
   const series = [];

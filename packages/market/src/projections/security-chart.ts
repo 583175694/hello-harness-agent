@@ -1,7 +1,7 @@
-import type { MarketSlice } from '@harness/agent-protocol';
-import { date } from './analytics';
-import type { Dataset, Row } from './dataset';
-import { round } from './rankings';
+import type { MarketSlice } from '../contracts/market-schema.js';
+import { date } from '../analytics/analytics.js';
+import type { Dataset, Row } from '../analytics/dataset.js';
+import { round } from '../analytics/rankings.js';
 
 const number = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 

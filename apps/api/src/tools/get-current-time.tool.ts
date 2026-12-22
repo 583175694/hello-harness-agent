@@ -8,6 +8,7 @@ export type CurrentTimeResult = {
   iso: string;
   date: string;
   time: string;
+  weekday: string;
   timezone: 'Asia/Shanghai';
 };
 
@@ -44,9 +45,13 @@ export class GetCurrentTimeTool implements AgentTool<Record<string, never>, Curr
     const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
     const date = `${values.year}-${values.month}-${values.day}`;
     const time = `${values.hour}:${values.minute}:${values.second}`;
+    const weekday = new Intl.DateTimeFormat('zh-CN', {
+      timeZone: 'Asia/Shanghai',
+      weekday: 'long',
+    }).format(now);
     return {
       status: 'succeeded',
-      output: { iso: now.toISOString(), date, time, timezone: 'Asia/Shanghai' },
+      output: { iso: now.toISOString(), date, time, weekday, timezone: 'Asia/Shanghai' },
     };
   }
 }

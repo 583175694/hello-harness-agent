@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect, type ReactNode } from 'react';
-import type { MarketSlice } from '@harness/agent-protocol';
+import type { MarketSlice } from '@harness/market/contracts';
 import './security-chart.css';
 
 type Stock = NonNullable<MarketSlice['stock']>;

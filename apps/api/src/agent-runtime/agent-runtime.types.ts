@@ -1,7 +1,7 @@
 import type {
-  MarketSlice,
   BashTerminalCommandInput,
   ClarificationRequest,
+  MessageWidget,
   ModelRoundObservation,
   ReasoningEffort,
   RunContextDebug,
@@ -18,6 +18,7 @@ export type AgentRuntimeInput = {
   sessionId: string;
   runId?: string;
   mcpSnapshot?: RunMcpSnapshot;
+  historicalWidgets?: MessageWidget[];
   skills?: ReadonlyArray<SkillContextInput>;
   messageId: string;
   model: string;
@@ -106,7 +107,7 @@ export type AgentRuntimeEvent =
     }
   | {
       type: 'tool.completed';
-      market?: MarketSlice;
+      widgets?: MessageWidget[];
       toolCallId: string;
       toolName: string;
       input: unknown;
@@ -171,4 +172,5 @@ export type AgentRuntimeEvent =
       content: string;
       toolCallCount: number;
       compactionState?: CompactionState;
+      reusedWidgets?: MessageWidget[];
     };

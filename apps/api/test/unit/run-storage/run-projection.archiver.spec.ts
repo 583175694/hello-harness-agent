@@ -254,6 +254,50 @@ describe('execution count folding', () => {
     }
   });
 
+  it('preserves reused-* tool_activity widget blocks even when executions is empty', async () => {
+    const archiver = makeArchiver({}, {});
+    const blocks = [
+      {
+        id: 'msg-1-widgets',
+        type: 'tool_activity' as const,
+        toolCallId: 'reused-msg-1',
+        toolName: AGENT_TOOL_NAMES.externalTool,
+        status: 'completed' as const,
+        title: '复用历史图表数据',
+        summary: '已复用 1 个图表组件',
+        startedAt: '2026-10-11T00:00:00.000Z',
+        completedAt: '2026-10-11T00:00:00.000Z',
+        durationMs: 0,
+        widgets: [
+          {
+            id: 'rankings',
+            type: 'market.rankings',
+            version: 1,
+            title: '成交额榜',
+            data: { rankings: { date: '20261221', turnoverTop: [] } },
+          },
+        ],
+      },
+    ];
+    const result = await archiver.trimAndPersist({
+      runId: 'run-1',
+      sessionId: 'session-1',
+      projection: {
+        executions: [],
+        sources: [],
+        blocks,
+      },
+    });
+    expect(result.blocks).toHaveLength(1);
+    expect(result.blocks[0]).toMatchObject({
+      type: 'tool_activity',
+      toolCallId: 'reused-msg-1',
+    });
+    if (result.blocks[0]?.type === 'tool_activity') {
+      expect(result.blocks[0].widgets?.map((w) => w.id)).toEqual(['rankings']);
+    }
+  });
+
   it('persists more than the legacy 40-call cap without failing schema validation', async () => {
     const archiver = makeArchiver({}, {});
     const executions = Array.from({ length: 60 }, (_, index) => execution(index));

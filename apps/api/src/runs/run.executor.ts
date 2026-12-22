@@ -277,6 +277,7 @@ export class RunExecutor implements OnModuleDestroy {
           lastEventSequence: startedEvent.seq,
         };
       const messages = await this.repository.loadTranscript(runId);
+      const historicalWidgets = await this.repository.loadSessionWidgets(stored.sessionId);
       this.tracing?.setAttributes(runSpan, {
         'harness.startup_queued_ms': Math.round(queuedUntilMs),
         'harness.startup_to_loop_ms': Math.round(startupTrace.elapsedMs()),
@@ -306,6 +307,7 @@ export class RunExecutor implements OnModuleDestroy {
           sessionId: stored.sessionId,
           runId,
           mcpSnapshot: active.mcpSnapshot,
+          historicalWidgets,
           userMessageId: stored.inputMessageId,
           assistantMessageId: stored.assistantMessageId,
           messages,

@@ -12,3 +12,4 @@ export {
   type ObserveRunOptions,
 } from './run-observer.js';
 export * from './market-answer.js';
+export * from './answer-slots.js';

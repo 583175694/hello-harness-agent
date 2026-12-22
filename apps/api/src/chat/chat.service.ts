@@ -86,6 +86,7 @@ export type PreparedSessionStream = {
   sessionId: string;
   runId?: string;
   mcpSnapshot?: RunMcpSnapshot;
+  historicalWidgets?: import('@harness/agent-protocol').MessageWidget[];
   userMessageId: string;
   assistantMessageId: string;
   messages: ModelMessage[];
@@ -180,6 +181,7 @@ export class ChatService {
       sessionId: prepared.sessionId,
       runId: prepared.runId,
       mcpSnapshot: prepared.mcpSnapshot,
+      historicalWidgets: prepared.historicalWidgets,
       messageId: prepared.assistantMessageId,
       model,
       systemPrompt: CHAT_SYSTEM_PROMPT,
@@ -1157,7 +1159,7 @@ export class ChatService {
               )
             : undefined;
         const blockId = conversation.completeTool({
-          market: event.market,
+          ...(event.widgets?.length ? { widgets: event.widgets } : {}),
           toolCallId: event.toolCallId,
           completedAt: event.completedAt,
           durationMs: event.durationMs,
@@ -1602,8 +1604,8 @@ export class ChatService {
             input: summarizeExternalToolInput(event.input),
             completedAt: event.completedAt,
             durationMs: event.durationMs,
-            result: event.market
-              ? { ...externalOutputPreview, market: event.market }
+            result: event.widgets?.length
+              ? { ...externalOutputPreview, widgets: event.widgets }
               : externalOutputPreview,
             roundId: event.roundId,
             roundSequence: event.roundSequence,
@@ -1718,6 +1720,9 @@ export class ChatService {
       if (event.type !== 'run.completed') continue;
       content = event.content;
       toolCallCount = event.toolCallCount;
+      if (event.reusedWidgets?.length) {
+        conversation.attachWidgets(event.reusedWidgets);
+      }
       if (event.compactionState) prepared.onCompactionState?.(event.compactionState);
       await notifyProjection();
     }

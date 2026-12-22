@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
+import { createExtensionRegistry } from '@harness/agent-extension';
+import { createMarketExtension } from '@harness/market';
 import { AGENT_ERROR_CODES } from '@harness/agent-protocol';
 
 import { McpToolExecutor } from '../../../src/mcp/mcp-tool-executor';
@@ -120,10 +122,19 @@ describe('McpToolExecutor', () => {
 });
 
 it.each([true, false])('uses structured-only daily results only for Tushare (enabled %s)', async (tushare) => {
-  const entry = { ...snapshot.entries[0]!, rawName: 'daily', publicName: 'mcp__demo__daily', tushare };
+  const entry = {
+    ...snapshot.entries[0]!,
+    rawName: 'daily',
+    publicName: 'mcp__demo__daily',
+    serverHost: tushare ? 'api.tushare.pro' : 'example.com',
+  };
   const structuredContent = { code: 0, data: { fields: ['close'], items: [[100]] } };
   const callTool = vi.fn(async () => ({ content: [], structuredContent }));
-  const executor = new McpToolExecutor(mockConnections({ client: { callTool } }), mockCatalog(entry));
+  const executor = new McpToolExecutor(
+    mockConnections({ client: { callTool } }),
+    mockCatalog(entry),
+    createExtensionRegistry([createMarketExtension()]),
+  );
   const result = await executor.execute(entry.publicName, {}, {
     userId: 'local-user', runId: 'r1', sessionId: 's1', messageId: 'm1', toolCallId: 'c1',
   }, { ...snapshot, entries: [entry] });
@@ -131,11 +142,20 @@ it.each([true, false])('uses structured-only daily results only for Tushare (ena
 });
 
 it.each(['daily', 'index_member_all'])('maps the code field separately from the input symbol for %s', async (rawName) => {
-  const entry = { ...snapshot.entries[0]!, rawName, tushare: true, parameters: {properties: {symbol: {}}} };
+  const entry = {
+    ...snapshot.entries[0]!,
+    rawName,
+    serverHost: 'api.tushare.pro',
+    parameters: { properties: { symbol: {} } },
+  };
   const callTool = vi.fn(async () => ({ content: [] }));
-  const executor = new McpToolExecutor(mockConnections({client: { callTool }}), mockCatalog(entry));
+  const executor = new McpToolExecutor(
+    mockConnections({ client: { callTool } }),
+    mockCatalog(entry),
+    createExtensionRegistry([createMarketExtension()]),
+  );
   const args = { ts_code: '600519.SH', fields: ['symbol', 'ts_code', 'trade_date'] };
   await executor.execute(entry.publicName, args, { userId: 'local-user', runId: 'r1', sessionId: 's1', messageId: 'm1', toolCallId: 'c1' }, snapshot);
-  expect(callTool.mock.calls[0]).toMatchObject([{name:rawName,arguments:{symbol:'600519.SH',fields:['ts_code','trade_date']}},undefined,expect.anything()]);
+  expect(callTool.mock.calls[0]).toMatchObject([{ name: rawName, arguments: { symbol: '600519.SH', fields: ['ts_code', 'trade_date'] } }, undefined, expect.anything()]);
   expect(args.fields).toHaveLength(3);
 });

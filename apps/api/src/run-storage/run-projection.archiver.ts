@@ -189,9 +189,12 @@ export class RunProjectionArchiver {
       warn,
     );
     // 执行被折叠后，对应工具块不能继续指向不存在的明细，否则前端会展示空步骤。
+    // 零工具复用场景下生成的 reused-* 合成块不依赖 execution 明细，必须保留其 widgets。
     const blocks = foldedBlocks.filter(
       (block) =>
-        block.type !== 'tool_activity' || keepToolCallIds.has(block.toolCallId),
+        block.type !== 'tool_activity' ||
+        keepToolCallIds.has(block.toolCallId) ||
+        isReusedWidgetActivityBlock(block),
     );
     return blocks.length === folded.blocks.length ? folded : { ...folded, blocks };
   }
@@ -310,6 +313,18 @@ function projectionSerializedBytes(projection: RunProjectionInput): number {
  * 按条数折叠内容块，保证持久化投影不超过协议上限。
  * 交付物、最终正文、用户干预与保留执行的工具块优先；其余按时间保留最近部分。
  */
+function isReusedWidgetActivityBlock(block: AssistantContentBlock): boolean {
+  return (
+    block.type === 'tool_activity' &&
+    block.toolCallId.startsWith('reused-') &&
+    Boolean(block.widgets?.length)
+  );
+}
+
+/**
+ * 保留关键交付、用户插话、最终正文、仍在执行集内的工具块以及复用图表块。
+ * 普通推理或中间工具块超出限制时优先折叠，防止历史过长触发协议上限。
+ */
 export function foldBlocksForCountLimit(
   blocks: AssistantContentBlock[],
   limit: number,
@@ -328,7 +343,8 @@ export function foldBlocksForCountLimit(
       block.type === 'artifact' ||
       block.type === 'user_intervention' ||
       (block.type === 'text' && (block.phase === 'final' || block.phase === 'pending')) ||
-      (block.type === 'tool_activity' && keepToolCallIds.has(block.toolCallId));
+      (block.type === 'tool_activity' &&
+        (keepToolCallIds.has(block.toolCallId) || isReusedWidgetActivityBlock(block)));
     if (keep) pinned.push(block);
     else candidates.push(block);
   }

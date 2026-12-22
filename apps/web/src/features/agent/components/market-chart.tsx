@@ -7,7 +7,7 @@ import {
   marketWindow,
   type IndexSeries,
   type MarketSlice,
-} from '@harness/agent-protocol';
+} from '@harness/market/contracts';
 import type { ToolCallView, WorkbenchFocusTarget } from '../model/types';
 import { marketAnswerParts } from '@harness/agent-conversation';
 import { MessageResponse } from '../../../components/ai-elements/message';
@@ -27,8 +27,12 @@ const tone = (n: number) =>
   n > 0 ? 'var(--rise)' : n < 0 ? 'var(--fall)' : 'var(--theme-text-muted)';
 const last = (s: Series) => s.points.at(-1)!;
 
+type MarketToolCallView = ToolCallView & { market?: MarketSlice };
+
 function collect(executions: ToolCallView[]) {
-  return collectMarket(executions.filter((t) => t.status === 'completed'));
+  return collectMarket(
+    executions.filter((t) => t.status === 'completed') as MarketToolCallView[],
+  );
 }
 
 type Market = ReturnType<typeof collect>;
@@ -63,7 +67,7 @@ export function MarketAnswer({
             </MessageResponse>
           </div>
         ) : (
-          <MarketChart key={part.id} chart={part.id} market={market} onFocus={onFocus} />
+          <MarketChart key={part.id} chart={part.id as MarketChartId} market={market} onFocus={onFocus} />
         ),
       )}
       {pendingParts.map((part, i) =>
@@ -83,7 +87,7 @@ export function MarketAnswer({
   );
 }
 
-const MarketChart = memo(function MarketChart({
+export const MarketChart = memo(function MarketChart({
   market,
   onFocus,
   chart,
@@ -577,7 +581,11 @@ export function MarketPoint({
       ? target.marketPoint
       : undefined;
   if (!point) return null;
-  const s = tool.market?.series?.find((item) => item.code === point.code);
+  const widgetSeries = tool.widgets?.flatMap(
+    (w) => ((w.data as MarketSlice | undefined)?.series ?? []),
+  );
+  const legacySeries = (tool.market as MarketSlice | undefined)?.series;
+  const s = (legacySeries ?? widgetSeries)?.find((item) => item.code === point.code);
   const row = s?.points.find((p) => p.trade_date === point.date);
   if (!s || !row) return null;
   return (

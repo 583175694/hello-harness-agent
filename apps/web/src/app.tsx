@@ -246,6 +246,7 @@ function toolCallViewsFromActivityBlocks(
         runId,
         stepId: block.toolCallId,
         toolName: displayToolName,
+        ...(block.widgets?.length ? { widgets: block.widgets } : {}),
         ...(block.market ? { market: block.market } : {}),
         title: block.title,
         detail: persistedToolDetail(block.status, displayToolName),
@@ -417,8 +418,12 @@ export function workbenchFromPersistedMessage(
     (block): block is AssistantArtifactBlock => block.type === 'artifact',
   );
   const markets = new Map<string, ToolCallView['market']>();
+  const widgetsByCallId = new Map<string, ToolCallView['widgets']>();
   const bashTerminalByCallId = new Map<string, BashTerminalView>();
   for (const block of contentBlocks) {
+    if (block.type === 'tool_activity' && block.widgets?.length) {
+      widgetsByCallId.set(block.toolCallId, block.widgets);
+    }
     if (block.type === 'tool_activity' && block.market) markets.set(block.toolCallId, block.market);
     if (block.type === 'tool_activity' && block.toolName === 'bash' && block.terminalView) {
       bashTerminalByCallId.set(block.toolCallId, block.terminalView);
@@ -521,6 +526,9 @@ export function workbenchFromPersistedMessage(
           : undefined;
       return {
         toolCallId: execution.toolCallId,
+        ...(widgetsByCallId.has(execution.toolCallId)
+          ? { widgets: widgetsByCallId.get(execution.toolCallId) }
+          : {}),
         ...(markets.has(execution.toolCallId) ? { market: markets.get(execution.toolCallId) } : {}),
         runId: message.runId ?? message.id,
         stepId: execution.toolCallId,
@@ -906,6 +914,9 @@ export function applyToolEvent(
                     : undefined,
               })
             : (cancelledEvent?.detail ?? failedEvent?.detail),
+          ...(completedExternal?.result.widgets?.length
+            ? { widgets: completedExternal.result.widgets }
+            : {}),
           ...(completedExternal?.result.market ? { market: completedExternal.result.market } : {}),
           ...(completedLivePreview
             ? {

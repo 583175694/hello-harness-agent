@@ -1,5 +1,5 @@
-import { date } from './analytics';
-import type { Dataset, Row } from './dataset';
+import { date } from './analytics.js';
+import type { Dataset, Row } from './dataset.js';
 
 const reports: Record<string, string[]> = {
   income: [

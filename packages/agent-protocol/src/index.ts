@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { marketSliceSchema } from './tools/market.js';
+import { messageWidgetSchema } from './widgets/contracts.js';
 import { AGENT_PROTOCOL_LIMITS, AGENT_TOOL_NAMES } from './common/constants.js';
 import {
   fileSearchInputSchema,
@@ -38,10 +38,10 @@ export * from './files/contracts.js';
 export * from './presentation/contracts.js';
 export * from './sandbox/contracts.js';
 export * from './sandbox/bash-render.js';
+export * from './widgets/contracts.js';
 export * from './mcp/contracts.js';
 export * from './mcp/icons.js';
 export * from './auth/contracts.js';
-export * from './tools/market.js';
 export * from './tools/external-tool.contracts.js';
 export * from './tools/mcp-display.js';
 export * from './memory/contracts.js';
@@ -527,7 +527,9 @@ export const assistantReasoningBlockSchema = z.object({
 export const assistantToolActivityBlockSchema = z.object({
   id: z.string().min(1),
   type: z.literal('tool_activity'),
-  market: marketSliceSchema.optional(),
+  widgets: z.array(messageWidgetSchema).max(20).optional(),
+  /** @deprecated Legacy domain slice; preserved for historical session playback. */
+  market: z.unknown().optional(),
   roundId: z.string().min(1).optional(),
   roundSequence: z.number().int().positive().optional(),
   blockSequence: z.number().int().nonnegative().optional(),

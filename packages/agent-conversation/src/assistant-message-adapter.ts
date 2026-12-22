@@ -1,4 +1,4 @@
-import { marketAnswerParts } from './market-answer.js';
+import { parseAnswerSlots } from './answer-slots.js';
 import type {
   AssistantArtifactBlock,
   AssistantContentBlock,
@@ -63,11 +63,14 @@ export function presentAssistantBlocks(
     else final.push(block.content);
   });
 
-  if (timeline.some(b=>b.type==='tool_activity'&&b.market)) {
+  if (timeline.some((b) => b.type === 'tool_activity' && (Boolean(b.widgets?.length) || Boolean(b.market)))) {
     for (const entry of process) {
-      if(entry.kind==='tool'||!entry.block.content.includes('[['))continue;
-      const clean=marketAnswerParts(entry.block.content,new Set(),'process');
-      entry.block={...entry.block,content:clean.map(p=>p.kind==='text'?p.content:'').join('')};
+      if (entry.kind === 'tool' || !entry.block.content.includes('[[')) continue;
+      const clean = parseAnswerSlots(entry.block.content, [], 'process');
+      entry.block = {
+        ...entry.block,
+        content: clean.map((p) => (p.kind === 'text' ? p.content : '')).join(''),
+      };
     }
   }
   return { process, pendingText: pending.join(''), finalText: final.join(''), artifacts };

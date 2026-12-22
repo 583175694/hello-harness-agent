@@ -67,10 +67,14 @@ import type {
   CompactionState,
   MemoryContextInput,
 } from '../context-engineering/context-engineering.types';
-import { type PlanSnapshot } from '@harness/agent-protocol';
-import { TushareResultProcessor } from './market/tushare-result-processor';
-import { supportsTushare } from '../mcp/tushare-endpoints';
-import { MarketRecap } from './market-recap';
+import { type MessageWidget, type PlanSnapshot } from '@harness/agent-protocol';
+import type {
+  ExtensionRegistry,
+  ExtensionRun,
+  ExtensionToolBatchItem,
+  ToolResultProjection,
+} from '@harness/agent-extension';
+import { AGENT_EXTENSION_REGISTRY } from '../extensions/extensions.module';
 import { PlanHandler } from './plan.handler';
 import { builtinToolDefinitions } from '../tools/builtin-tool-definitions';
 import { SkillRegistryService } from '../skills/skill-registry.service';
@@ -136,6 +140,31 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+function applyToolProjections(
+  ordered: PendingToolResult[],
+  projections: ReadonlyArray<ToolResultProjection>,
+): void {
+  if (!projections.length) return;
+  const byCallId = new Map(projections.map((p) => [p.toolCallId, p]));
+  for (const item of ordered) {
+    if (item.event?.type !== 'tool.completed') continue;
+    const projection = byCallId.get(item.event.toolCallId);
+    if (!projection) continue;
+    if (projection.model) {
+      item.candidate.content = projection.model.content;
+      if (projection.model.smallerViews) {
+        item.candidate.smallerViews = projection.model.smallerViews;
+      }
+    }
+    if (projection.preview) {
+      item.event.output = projection.preview.content;
+    }
+    if (projection.widgets?.length) {
+      item.event.widgets = projection.widgets as MessageWidget[];
+    }
+  }
+}
+
 // 为搜索与网页抓取工具派生纯客观的证据完整度枚举，不混入自然语言指令。
 export function deriveEvidenceScope(
   resolvedToolName: string,
@@ -175,6 +204,9 @@ export class AgentRuntimeService {
     private readonly memoryRetriever?: MemoryRetrieverService,
     @Optional() @Inject(MemoryConfigService) private readonly memoryConfig?: MemoryConfigService,
     @Optional() @Inject(TracingService) private readonly tracing?: TracingService,
+    @Optional()
+    @Inject(AGENT_EXTENSION_REGISTRY)
+    private readonly extensions?: ExtensionRegistry,
   ) {}
 
   private readonly planHandler = new PlanHandler();
@@ -242,10 +274,15 @@ export class AgentRuntimeService {
     let modelRounds = 0;
     // 以 Run 初始输入为基线；用户后续 intervention 会更新最新 user 文本，供工具读取。
     let initialUserTurnMessage = this.extractRecentUserTexts(messages).last;
-    const marketQuestion = initialUserTurnMessage;
-    const tushare = new TushareResultProcessor(input.mcpSnapshot);
-    const marketRecap = MarketRecap.create(input.mcpSnapshot, marketQuestion);
-    if (marketRecap) messages.push({ role: 'system', content: marketRecap.hint });
+    const extensionRun = this.extensions?.createRun({
+      tools: input.mcpSnapshot?.entries ?? [],
+      initialUserMessage: initialUserTurnMessage ?? '',
+      ...(input.historicalWidgets?.length ? { historicalWidgets: input.historicalWidgets } : {}),
+    });
+    const emittedWidgetIds = new Set<string>();
+    for (const hint of extensionRun?.getInitialHints?.() ?? []) {
+      messages.push({ role: 'system', content: hint });
+    }
     let compactionState: CompactionState | undefined;
     // reasoning-only 只允许单向切换一次到无工具、无思考的最终回答恢复阶段。
     let finalizationRecoveryAttempted = false;
@@ -598,9 +635,12 @@ export class AgentRuntimeService {
               textBlockSequence = event.blockSequence;
               // A tools-enabled round may still turn out to be a preamble, including
               // providers that stream no phase at all. Only commit once it is known.
-              const phase = marketRecap && event.phase !== 'commentary'
-                ? finalResponseOnly ? 'final_answer' : 'pending'
-                : event.phase;
+              const phase =
+                extensionRun?.deferUnphasedTextDuringToolRounds && event.phase !== 'commentary'
+                  ? finalResponseOnly
+                    ? 'final_answer'
+                    : 'pending'
+                  : event.phase;
               if (phase !== undefined) textPhase = phase;
               visibleContent += event.delta;
               yield {
@@ -1184,8 +1224,32 @@ export class AgentRuntimeService {
       ): Generator<AgentRuntimeEvent, void, unknown> {
         const ordered = [...items];
         sortPendingToolResultsByCallOrder(ordered, normalizedCalls);
-        tushare.project(ordered, initialUserTurnMessage, marketRecap);
-        for (const item of ordered) yield* yieldPendingToolEvents(item);
+        if (extensionRun?.projectResults) {
+          const batchItems: ExtensionToolBatchItem[] = ordered.flatMap((item) =>
+            item.event?.type === 'tool.completed'
+              ? [
+                  {
+                    toolCallId: item.event.toolCallId,
+                    toolName: item.event.toolName,
+                    input: item.event.input,
+                    output: item.event.output,
+                  },
+                ]
+              : [],
+          );
+          if (batchItems.length > 0) {
+            const projections = extensionRun.projectResults(batchItems, {
+              latestUserMessage: initialUserTurnMessage ?? '',
+            });
+            applyToolProjections(ordered, projections);
+          }
+        }
+        for (const item of ordered) {
+          if (item.event?.type === 'tool.completed' && item.event.widgets?.length) {
+            for (const w of item.event.widgets) emittedWidgetIds.add(w.id);
+          }
+          yield* yieldPendingToolEvents(item);
+        }
       };
       const runtimeContext = this.context;
       const flushToolEventsAndAbortIfCancelled = async function* (
@@ -1265,6 +1329,7 @@ export class AgentRuntimeService {
           activatedToolPool,
           exposureAudit,
           runReadOnlyDedupCache,
+      extensionRun,
         });
         pendingToolResults.push(pending);
         preExecutedToolSearchCallIds.add(dispatch.call.id);
@@ -1368,6 +1433,7 @@ export class AgentRuntimeService {
               activatedToolPool,
               exposureAudit,
               runReadOnlyDedupCache,
+      extensionRun,
             }),
         );
         pendingToolResults.push(...chunkResults);
@@ -1502,6 +1568,7 @@ export class AgentRuntimeService {
             activatedToolPool,
             exposureAudit,
             runReadOnlyDedupCache,
+      extensionRun,
           }),
         );
         yield* flushToolEventsAndAbortIfCancelled(pendingToolResults);
@@ -1574,10 +1641,18 @@ export class AgentRuntimeService {
         `工具批次完成 | 会话=${shortLogId(input.sessionId)} | 轮次=${modelRounds} | 工具=${pendingToolResults.length} 个 | 失败=${pendingToolResults.filter((item) => item.summary.status !== 'succeeded').length}${parallelDispatchedCount > 0 ? ` | 并行=${parallelDispatchedCount} 个` : ''} | 批内耗时=${formatLogDuration(batchWallMs)} | 工具累计=${formatLogDuration(runTrace.segmentMs('工具') ?? 0)}`,
         AgentRuntimeService.name,
       );
+      const latestUserMessageForAdvice = this.extractRecentUserTexts(messages).last ?? '';
       if (
-        marketRecap && marketQuestion === initialUserTurnMessage &&
-        !currentPlan && !explicitNames.length && marketRecap.canFinish(marketQuestion)
-      ) enterFinalAnswer();
+        !currentPlan &&
+        !explicitNames.length &&
+        extensionRun?.getCompletionAdvice?.({
+          latestUserMessage: latestUserMessageForAdvice,
+          hasActivePlan: Boolean(currentPlan),
+          hasExplicitSkills: explicitNames.length > 0,
+        })?.shouldEnterFinalAnswer
+      ) {
+        enterFinalAnswer();
+      }
       // assistant Tool Calls 与全部 Tool Messages 已由消费者按顺序提交，之后才允许控制策略等待。
       const batchCommittedWait = this.reachLifecycle(input, 'tool_batch_committed', {
         roundId,
@@ -1603,16 +1678,16 @@ export class AgentRuntimeService {
       if (turnUpdate.enterFinalAnswer) enterFinalAnswer();
 
       // 整批 assistant Tool Calls 已逐一配对后，再追加一次无工具最终回答约束。
-      const chartInstruction = marketRecap?.chartInstruction();
-      if (chartInstruction) messages.push({ role: 'system', content: chartInstruction });
+      for (const hint of extensionRun?.getPostBatchHints?.() ?? []) {
+        messages.push({ role: 'system', content: hint });
+      }
       if (finalResponseOnly && !finalInstructionAdded) {
         finalInstructionAdded = true;
         messages.push({
           role: 'system',
           content:
-            marketRecap?.hasChartCatalog
-              ? '工具阶段结束。仅用已有材料回答，按最新图表目录在各分析段落下插入相关图表标记，不要调用工具。'
-              : '工具调用阶段已经结束。请仅依据已有材料直接完成回答，必要时说明资料限制；不得继续调用工具，也不得输出任何工具调用协议或控制标记。',
+            extensionRun?.getFinalAnswerInstruction?.() ??
+            '工具调用阶段已经结束。请仅依据已有材料直接完成回答，必要时说明资料限制；不得继续调用工具，也不得输出任何工具调用协议或控制标记。',
         });
       }
     }
@@ -1640,13 +1715,29 @@ export class AgentRuntimeService {
         AgentRuntimeService.name,
       );
     }
+      const reusedWidgets =
+        extensionRun?.resolveReusableWidgets?.(finalContent, emittedWidgetIds) ?? [];
+      for (const w of reusedWidgets) emittedWidgetIds.add(w.id);
+      if (finalContent.includes('[[')) {
+        const unresolved = [...finalContent.matchAll(/^\s*\[\[(?:slot|chart):([\w.-]+)\]\]\s*$/gm)]
+          .map((m) => m[1]!)
+          .filter((id) => !emittedWidgetIds.has(id));
+        if (unresolved.length > 0) {
+          this.logger.warn(
+            `回答包含未解析的插槽引用 | 会话=${shortLogId(input.sessionId)} | 插槽=${unresolved.join(',')}`,
+            AgentRuntimeService.name,
+          );
+        }
+      }
       yield {
         type: 'run.completed',
         content: finalContent,
         toolCallCount,
         ...(compactionState ? { compactionState } : {}),
+        ...(reusedWidgets.length ? { reusedWidgets } : {}),
       };
     } finally {
+      extensionRun?.dispose?.();
       this.context?.clearPreCompaction?.(input.sessionId);
     }
   }
@@ -2039,6 +2130,7 @@ export class AgentRuntimeService {
     activatedToolPool?: ActivatedToolPool;
     exposureAudit?: ToolExposureAudit;
     runReadOnlyDedupCache?: Map<string, Promise<ToolExecutionResult<unknown>>>;
+    extensionRun?: ExtensionRun | null;
   }): Promise<PendingToolResult> {
     const {
       input,
@@ -2056,6 +2148,7 @@ export class AgentRuntimeService {
       activatedToolPool,
       exposureAudit,
       runReadOnlyDedupCache,
+      extensionRun,
     } = params;
 
     if (isMcpPublicToolName(call.name) && activatedToolPool) {
@@ -2081,9 +2174,12 @@ export class AgentRuntimeService {
     };
 
     let result: ToolExecutionResult<unknown>;
-    const isMarketTool = isMcpPublicToolName(call.name) && input.mcpSnapshot?.entries.some(
-      (entry) => entry.publicName === call.name && supportsTushare(entry),
-    );
+    const mcpEntry = isMcpPublicToolName(call.name)
+      ? input.mcpSnapshot?.entries.find((entry) => entry.publicName === call.name)
+      : undefined;
+    const toolPolicy = mcpEntry ? extensionRun?.getToolPolicy?.(mcpEntry) : undefined;
+    const inflightOnlyCache = toolPolicy?.cache === 'inflight-only';
+    const captureToolOutputTrace = toolPolicy?.traceContent !== false;
     let dedupHit = false;
     const executeBody = async (toolSpan?: Span): Promise<PendingToolResult> => {
     try {
@@ -2125,8 +2221,8 @@ export class AgentRuntimeService {
         }
         try {
           result = await execPromise;
-          // Coalesce in-flight calls, but do not retain full market tables for the entire run.
-          if (dedupKey && runReadOnlyDedupCache && (isMarketTool || result.status !== 'succeeded')) {
+          // Coalesce in-flight calls, but do not retain full results when policy requires inflight-only.
+          if (dedupKey && runReadOnlyDedupCache && (inflightOnlyCache || result.status !== 'succeeded')) {
             runReadOnlyDedupCache.delete(dedupKey);
           }
         } catch (execError) {
@@ -2278,7 +2374,7 @@ export class AgentRuntimeService {
       'harness.tool_status': result.status,
       'harness.dedup_hit': dedupHit,
       ...(result.status !== 'succeeded' ? { 'harness.error_code': result.error.code } : {}),
-      ...(this.tracing.shouldCaptureContent() && !isMarketTool
+      ...(this.tracing.shouldCaptureContent() && captureToolOutputTrace
         ? { 'output.value': this.tracing.sanitize(candidateContent) }
         : {}),
     });

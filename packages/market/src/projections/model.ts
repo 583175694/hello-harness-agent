@@ -1,7 +1,7 @@
-import { amountView, marketTotals } from './amounts';
-import { moneyflow, preferredFields } from './series';
-import { date, type Statistics } from './analytics';
-import type { Dataset, Row } from './dataset';
+import { amountView, marketTotals } from '../analytics/amounts.js';
+import { moneyflow, preferredFields } from '../analytics/series.js';
+import { date, type Statistics } from '../analytics/analytics.js';
+import type { Dataset, Row } from '../analytics/dataset.js';
 
 // This is a construction bound. The runtime still enforces the actual model token budget.
 const maxDetailChars = 16000;

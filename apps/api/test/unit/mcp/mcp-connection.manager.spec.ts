@@ -3,8 +3,8 @@ import type { Logger } from 'nestjs-pino';
 import {
   MCP_CATALOG_CACHE_TTL_MS,
   McpConnectionManager,
-  isTushareMcpUrl,
 } from '../../../src/mcp/mcp-connection.manager';
+import { isTushareMcpUrl } from '@harness/market';
 import type {
   McpServerConfigRecord,
   McpServerConfigRepository,

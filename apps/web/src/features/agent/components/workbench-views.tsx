@@ -1,4 +1,3 @@
-import { MarketPoint } from './market-chart';
 import { runOutputs } from '../model/workbench-selection';
 import {
   ArrowUpRight,
@@ -22,7 +21,9 @@ import {
   Table2,
 } from 'lucide-react';
 import {
+  lazy,
   memo,
+  Suspense,
   useCallback,
   useEffect,
   useId,
@@ -43,6 +44,8 @@ import {
   NORMALIZED_DOCUMENT_FILE_KINDS,
 } from './deliverable-document-preview';
 import { useConfirm } from '../../../components/ui/confirm-provider';
+
+const LazyMarketPoint = lazy(() => import('../slots/market/market-point'));
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -858,7 +861,11 @@ function McpToolResultView({
           {TOOL_STATUS_COPY[tool.status] ?? tool.status}
         </span>
       </div>
-      <MarketPoint tool={tool} target={target} />
+      {target?.kind === 'tool_call' && target.toolCallId === tool.toolCallId && target.marketPoint ? (
+        <Suspense fallback={null}>
+          <LazyMarketPoint tool={tool} target={target} />
+        </Suspense>
+      ) : null}
       <div className="mcp-tool-result-call">
         <span className="mcp-tool-result-call__label">调用说明</span>
         <p className="mcp-tool-result-call__text" title={callDescription || undefined}>

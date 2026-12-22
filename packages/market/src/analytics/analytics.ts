@@ -1,6 +1,6 @@
-import type { dailyRankings } from './rankings';
-import type { MarketSlice } from '@harness/agent-protocol';
-import { select, type Dataset, type Row } from './dataset';
+import type { dailyRankings } from './rankings.js';
+import type { MarketSlice } from '../contracts/market-schema.js';
+import { select, type Dataset, type Row } from './dataset.js';
 
 export type Statistics = Pick<
   MarketSlice,

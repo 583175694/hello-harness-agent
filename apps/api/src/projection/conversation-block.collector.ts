@@ -1,5 +1,5 @@
 import type {
-  MarketSlice,
+  MessageWidget,
   AssistantContentBlock,
   AssistantTextBlock,
   AssistantToolActivityBlock,
@@ -194,7 +194,7 @@ export class ConversationBlockCollector {
 
   // 按 toolCallId 原位完成工具活动，保持它在文本时间线中的位置。
   completeTool(input: {
-    market?: MarketSlice;
+    widgets?: MessageWidget[];
     toolCallId: string;
     completedAt: string;
     durationMs: number;
@@ -207,7 +207,7 @@ export class ConversationBlockCollector {
   }): string {
     const block = this.requireTool(input.toolCallId);
     block.status = 'completed';
-    if (input.market) block.market = input.market;
+    if (input.widgets?.length) block.widgets = input.widgets;
     block.summary = input.summary;
     block.completedAt = input.completedAt;
     block.durationMs = input.durationMs;
@@ -217,6 +217,36 @@ export class ConversationBlockCollector {
     if (input.exitSignal !== undefined) block.exitSignal = input.exitSignal;
     if (input.terminalView) block.terminalView = input.terminalView;
     return block.id;
+  }
+
+  attachWidgets(widgets: MessageWidget[]): void {
+    if (!widgets.length) return;
+    const target = [...this.blocks]
+      .reverse()
+      .find(
+        (block): block is AssistantToolActivityBlock =>
+          block.type === 'tool_activity' && block.status === 'completed',
+      );
+    if (target) {
+      const existing = target.widgets ?? [];
+      const seen = new Set(existing.map((w) => w.id));
+      target.widgets = [...existing, ...widgets.filter((w) => !seen.has(w.id))];
+      return;
+    }
+    const now = new Date().toISOString();
+    this.insert({
+      id: `${this.messageId}-widgets`,
+      type: 'tool_activity',
+      toolCallId: `reused-${this.messageId}`,
+      toolName: 'external_tool',
+      status: 'completed',
+      title: '复用历史图表数据',
+      summary: `已复用 ${widgets.length} 个图表组件`,
+      startedAt: now,
+      completedAt: now,
+      durationMs: 0,
+      widgets,
+    });
   }
 
   appendArtifact(input: {

@@ -12,19 +12,47 @@ describe('tool-batch-scheduler', () => {
     expect(isParallelSafeTool(AGENT_TOOL_NAMES.webFetch, 'auto_execute')).toBe(true);
     expect(isParallelSafeTool(AGENT_TOOL_NAMES.readFile, 'auto_execute')).toBe(true);
     expect(isParallelSafeTool(AGENT_TOOL_NAMES.getCurrentTime, 'auto_execute')).toBe(true);
-    expect(isParallelSafeTool('mcp__tushareMcp__index_daily', 'auto_execute')).toBe(true);
+    // 未知 MCP 工具即使免审批，也默认串行。
+    expect(isParallelSafeTool('mcp__demo__create_ticket', 'auto_execute')).toBe(false);
+    // 显式声明 readOnlyHint 或 extensionPolicy.parallelSafe=true 才允许并发。
+    expect(
+      isParallelSafeTool('mcp__demo__list_tickets', 'auto_execute', { mcpReadOnlyHint: true }),
+    ).toBe(true);
+    expect(
+      isParallelSafeTool('mcp__tushareMcp__index_daily', 'auto_execute', {
+        extensionPolicy: { parallelSafe: true, cache: 'inflight-only' },
+      }),
+    ).toBe(true);
 
     // 写/副作用或需审批工具必须保持串行。
     expect(isParallelSafeTool(AGENT_TOOL_NAMES.createFile, 'auto_execute')).toBe(false);
     expect(isParallelSafeTool(AGENT_TOOL_NAMES.bash, 'auto_execute')).toBe(false);
     expect(isParallelSafeTool(AGENT_TOOL_NAMES.pptExport, 'auto_execute')).toBe(false);
     expect(isParallelSafeTool(AGENT_TOOL_NAMES.memoryWrite, 'auto_execute')).toBe(false);
-    expect(isParallelSafeTool('mcp__tushareMcp__index_daily', 'require_approval')).toBe(false);
+    expect(
+      isParallelSafeTool('mcp__tushareMcp__index_daily', 'require_approval', {
+        extensionPolicy: { parallelSafe: true },
+      }),
+    ).toBe(false);
   });
 
-  it('excludes time-sensitive tools from Run-level deduplication', () => {
+  it('excludes time-sensitive and unknown MCP tools from Run-level deduplication', () => {
     expect(isRunDedupEligibleTool(AGENT_TOOL_NAMES.webSearch, 'auto_execute')).toBe(true);
-    expect(isRunDedupEligibleTool('mcp__tushareMcp__index_daily', 'auto_execute')).toBe(true);
+    expect(isRunDedupEligibleTool('mcp__demo__create_ticket', 'auto_execute')).toBe(false);
+    expect(
+      isRunDedupEligibleTool('mcp__demo__list_tickets', 'auto_execute', { mcpReadOnlyHint: true }),
+    ).toBe(false);
+    expect(
+      isRunDedupEligibleTool('mcp__demo__list_tickets', 'auto_execute', {
+        mcpReadOnlyHint: true,
+        mcpIdempotentHint: true,
+      }),
+    ).toBe(true);
+    expect(
+      isRunDedupEligibleTool('mcp__tushareMcp__index_daily', 'auto_execute', {
+        extensionPolicy: { parallelSafe: true, cache: 'inflight-only' },
+      }),
+    ).toBe(true);
     expect(isRunDedupEligibleTool(AGENT_TOOL_NAMES.getCurrentTime, 'auto_execute')).toBe(false);
     expect(isRunDedupEligibleTool(AGENT_TOOL_NAMES.jobList, 'auto_execute')).toBe(false);
   });

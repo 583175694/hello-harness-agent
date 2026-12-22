@@ -155,6 +155,12 @@ export class SandboxManagerService implements OnModuleDestroy {
       }
     }
     if (!this.provider) throw sandboxUnavailable('Sandbox Provider 未配置。', false);
+    if (this.countActiveSessions(sessionId) >= config.maxActiveSandboxes) {
+      await this.scanIdleDestroy();
+      if (this.countActiveSessions(sessionId) >= config.maxActiveSandboxes) {
+        throw sandboxUnavailable('当前沙箱资源繁忙，请稍后重试。', true);
+      }
+    }
     entry.hardExpiresAtMs = now + config.maxTtlMs;
     const session = await this.provider.create({
       image: config.image!,
@@ -217,6 +223,15 @@ export class SandboxManagerService implements OnModuleDestroy {
         await this.instances.markStale(row.sessionId);
       }
     }
+  }
+
+  private countActiveSessions(excludeSessionId: string): number {
+    let count = 0;
+    for (const [id, entry] of this.sessions) {
+      if (id === excludeSessionId) continue;
+      if (entry.session || entry.creating) count += 1;
+    }
+    return count;
   }
 
   private enqueue<T>(sessionId: string, work: () => Promise<T>): Promise<T> {

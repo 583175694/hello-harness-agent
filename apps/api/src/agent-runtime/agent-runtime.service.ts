@@ -1495,7 +1495,11 @@ export class AgentRuntimeService {
           continue;
         }
         const approvalPolicy = this.approvalPolicy(call.name, toolRegistryContext);
-        if (approvalPolicy === 'direct_reject') {
+        const bashBlockReason =
+          this.tools.resolveName(call.name) === AGENT_TOOL_NAMES.bash
+            ? this.bashPolicy.blockReason(toolInput as BashInput)
+            : null;
+        if (approvalPolicy === 'direct_reject' || bashBlockReason !== null) {
           await flushParallelBuffer();
           yield* flushToolEventsAndAbortIfCancelled(pendingToolResults);
           pendingToolResults.push({
@@ -1508,6 +1512,7 @@ export class AgentRuntimeService {
                 executed: false,
                 outcomeType: 'rejected_by_policy',
                 retryable: false,
+                ...(bashBlockReason ? { reason: bashBlockReason } : {}),
               }),
             },
             controlOutcome: 'rejected_by_policy',
@@ -1539,7 +1544,17 @@ export class AgentRuntimeService {
         }
 
         const resolvedToolName = this.tools.resolveName(call.name);
-        if (isParallelSafeTool(resolvedToolName, approvalPolicy)) {
+        const mcpEntry = isMcpPublicToolName(call.name)
+          ? input.mcpSnapshot?.entries.find((entry) => entry.publicName === call.name)
+          : undefined;
+        const extensionPolicy = mcpEntry ? extensionRun?.getToolPolicy?.(mcpEntry) : undefined;
+        if (
+          isParallelSafeTool(resolvedToolName, approvalPolicy, {
+            mcpReadOnlyHint: mcpEntry?.readOnlyHint,
+            mcpIdempotentHint: mcpEntry?.idempotentHint,
+            extensionPolicy,
+          })
+        ) {
           parallelBuffer.push({
             call,
             toolInput,
@@ -1809,6 +1824,7 @@ export class AgentRuntimeService {
   ): boolean {
     if (this.tools.resolveName(toolName) !== AGENT_TOOL_NAMES.bash) return false;
     const policyClass = this.bashPolicy.classify(bashInput);
+    if (policyClass === 'blocked') return false;
     if (policyClass === 'network') return true;
     if (policyClass === 'install') {
       return approvalDecision === 'approve' && bashInstallApproval.has(toolCallId);
@@ -2193,7 +2209,12 @@ export class AgentRuntimeService {
       const resolvedName = this.tools.resolveName(call.name);
       const approvalPolicy = this.approvalPolicy(call.name, toolRegistryContext);
       const dedupKey =
-        runReadOnlyDedupCache && isRunDedupEligibleTool(resolvedName, approvalPolicy)
+        runReadOnlyDedupCache &&
+        isRunDedupEligibleTool(resolvedName, approvalPolicy, {
+          mcpReadOnlyHint: mcpEntry?.readOnlyHint,
+          mcpIdempotentHint: mcpEntry?.idempotentHint,
+          extensionPolicy: toolPolicy,
+        })
           ? this.hashCanonical(resolvedName, toolInput)
           : undefined;
       const existingDedup = dedupKey ? runReadOnlyDedupCache?.get(dedupKey) : undefined;

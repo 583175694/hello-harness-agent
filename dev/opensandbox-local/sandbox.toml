@@ -34,9 +34,8 @@ execd_image = "opensandbox/execd:v1.0.22"
 
 [storage]
 # Allowlist of host path prefixes permitted for bind mounts.
-# If empty, all host paths are allowed (not recommended for production).
-# Example: allowed_host_paths = ["/data/opensandbox", "/tmp/sandbox"]
-allowed_host_paths = []
+# Restrict to dedicated sandbox storage even in dev so production deployments never inherit an empty allowlist.
+allowed_host_paths = ["/var/lib/opensandbox"]
 
 # Default storage size for auto-created Kubernetes PVCs (when caller omits size).
 volume_default_size = "1Gi"

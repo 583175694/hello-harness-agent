@@ -14,6 +14,8 @@ export type McpToolCatalogEntry = {
   description: string;
   parameters: Record<string, unknown>;
   defaultApproval: McpDefaultApproval;
+  readOnlyHint?: boolean;
+  idempotentHint?: boolean;
   boundGeneration: number;
   toolCallTimeoutMs: number;
   icons?: ReadonlyArray<McpIcon>;

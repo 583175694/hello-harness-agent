@@ -18,6 +18,16 @@ async function bootstrap(): Promise<void> {
   const logger = app.get(Logger);
 
   app.useLogger(logger);
+  process.on('unhandledRejection', (reason) => {
+    logger.error(
+      { err: reason instanceof Error ? reason : String(reason) },
+      '捕获未处理 Promise 异常（unhandledRejection）',
+      'Bootstrap',
+    );
+  });
+  process.on('uncaughtExceptionMonitor', (error, origin) => {
+    logger.error({ err: error, origin }, '捕获未处理异常（uncaughtException）', 'Bootstrap');
+  });
   configureHttpBodyParsing(app);
   app.useGlobalFilters(new HttpExceptionFilter());
   app.enableCors({

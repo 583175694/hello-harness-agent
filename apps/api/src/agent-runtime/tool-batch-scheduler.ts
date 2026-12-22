@@ -1,6 +1,13 @@
+import type { ToolPolicy } from '@harness/agent-extension';
 import { AGENT_TOOL_NAMES } from '@harness/agent-protocol';
 import { isMcpPublicToolName } from '../mcp/mcp.types';
 export type ToolApprovalPolicy = 'auto_execute' | 'require_approval' | 'direct_reject';
+
+export type ToolSchedulingMeta = {
+  readonly mcpReadOnlyHint?: boolean;
+  readonly mcpIdempotentHint?: boolean;
+  readonly extensionPolicy?: ToolPolicy;
+};
 
 /** 同批只读工具最大并发数，避免瞬时打满外部 API / MCP 连接或触发限流。 */
 export const TOOL_BATCH_MAX_CONCURRENCY = 4;
@@ -25,19 +32,37 @@ const TIME_SENSITIVE_TOOLS = new Set<string>([
 export function isParallelSafeTool(
   resolvedToolName: string,
   approvalPolicy: ToolApprovalPolicy,
+  meta?: ToolSchedulingMeta,
 ): boolean {
   if (approvalPolicy !== 'auto_execute') return false;
   if (PARALLEL_SAFE_BUILTIN_TOOLS.has(resolvedToolName)) return true;
-  return isMcpPublicToolName(resolvedToolName);
+  if (isMcpPublicToolName(resolvedToolName)) {
+    if (meta?.extensionPolicy?.parallelSafe === true) return true;
+    if (meta?.extensionPolicy?.parallelSafe !== false && meta?.mcpReadOnlyHint === true) {
+      return true;
+    }
+    return false;
+  }
+  return false;
 }
 
-/** 判断只读工具是否适合做同 Run 相同参数幂等去重（排除时间敏感查询）。 */
+/** 判断只读工具是否适合做同 Run 相同参数幂等去重（排除时间敏感查询与未知 MCP 工具）。 */
 export function isRunDedupEligibleTool(
   resolvedToolName: string,
   approvalPolicy: ToolApprovalPolicy,
+  meta?: ToolSchedulingMeta,
 ): boolean {
-  if (!isParallelSafeTool(resolvedToolName, approvalPolicy)) return false;
-  return !TIME_SENSITIVE_TOOLS.has(resolvedToolName);
+  if (approvalPolicy !== 'auto_execute') return false;
+  if (TIME_SENSITIVE_TOOLS.has(resolvedToolName)) return false;
+  if (PARALLEL_SAFE_BUILTIN_TOOLS.has(resolvedToolName)) return true;
+  if (isMcpPublicToolName(resolvedToolName)) {
+    if (meta?.extensionPolicy?.cache === 'none') return false;
+    if (meta?.extensionPolicy?.cache === 'default' || meta?.extensionPolicy?.cache === 'inflight-only') {
+      return true;
+    }
+    return meta?.mcpReadOnlyHint === true && meta?.mcpIdempotentHint === true;
+  }
+  return false;
 }
 
 /** 受控并发执行异步任务，返回结果数组严格保持与输入相同的下标顺序。 */

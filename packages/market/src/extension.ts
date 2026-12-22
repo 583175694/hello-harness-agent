@@ -158,6 +158,7 @@ export function createMarketExtension(): AgentExtension {
         getToolPolicy(tool) {
           if (!supportsTushare(tool)) return undefined;
           return {
+            parallelSafe: true,
             cache: 'inflight-only',
             traceContent: false,
           };

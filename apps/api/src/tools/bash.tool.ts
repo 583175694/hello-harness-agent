@@ -32,9 +32,10 @@ import { mergeSandboxExecuteEnv, sandboxTerminalEnv } from '../sandbox/sandbox-s
 import type { AgentTool, ToolExecutionContext, ToolExecutionResult } from './agent-tool.types';
 
 const TOOL_DESCRIPTION =
-  '在隔离云端工作区执行一条 bash 命令（每次调用是新的 shell；文件与已装依赖会保留）。' +
+  '仅在当前会话的隔离临时云端容器（/workspace）中执行一条 bash 命令（每次调用是新的 shell；容器内文件与已装依赖会保留，但无法访问或修改宿主机及用户的真实服务器）。' +
+  '禁止 ssh/scp/rsync/nc 及探测回环或内网地址；若用户要求操作真实服务器，必须先说明只能操作临时沙箱并拒绝假装已修改服务器。' +
   '必须提供 description。路径相对工作区；Host 文件用 inputFiles Stage、output Collect。' +
-  '非零退出是命令结果。访问外网（curl、wget、agent-browser 等）在沙箱策略内自动执行；pip/npm install 等安装依赖需用户批准。' +
+  '非零退出是命令结果。访问公网（curl、wget、agent-browser 等）在沙箱策略内自动执行；pip/npm install 等安装依赖需用户批准。' +
   'Browser 镜像下预装 agent-browser：JS 渲染页、截图与下载用 agent-browser CLI（路径在 workspace，截图/下载用 output Collect）；可直连 HTML/JSON 先用 web_fetch，失败或需渲染再用浏览器或其它抓取工具。' +
   '禁止用 bash 生成或收集 PPT/PPTX 演示稿；制作演示稿请先调用 skills.read(name="ai-ppt-html")，再使用 ppt_export。';
 

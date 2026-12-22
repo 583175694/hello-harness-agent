@@ -1013,4 +1013,63 @@ describe('RunRepository run detail access', () => {
       }),
     );
   });
+
+  it('onModuleInit only interrupts stale-heartbeat runs from other instances', async () => {
+    const findMany = vi.fn().mockResolvedValue([]);
+    const prisma = {
+      agentRun: { findMany },
+    };
+    const repository = new RunRepository(prisma as unknown as PrismaService, passThroughArchiver());
+
+    await repository.onModuleInit();
+    repository.onModuleDestroy();
+
+    expect(findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          AND: expect.arrayContaining([
+            expect.objectContaining({
+              OR: [
+                { heartbeatAt: { lt: expect.any(Date) } },
+                { heartbeatAt: null, createdAt: { lt: expect.any(Date) } },
+              ],
+            }),
+            { NOT: { ownerInstanceId: repository.instanceId } },
+          ]),
+        }),
+      }),
+    );
+  });
+
+  it('returns user_busy when user reaches MAX_ACTIVE_RUNS_PER_USER', async () => {
+    const tx = {
+      session: { findFirst: vi.fn().mockResolvedValue({ id: 'session-2' }) },
+      agentRun: {
+        findUnique: vi.fn().mockResolvedValue(null),
+        findFirst: vi.fn().mockResolvedValue(null),
+        count: vi.fn().mockResolvedValue(2),
+      },
+    };
+    const prisma = {
+      $transaction: vi.fn(async (callback) => callback(tx)),
+    };
+    const repository = new RunRepository(prisma as unknown as PrismaService, passThroughArchiver());
+
+    const result = await repository.create({
+      userId: 'user-1',
+      sessionId: 'session-2',
+      content: 'hi',
+      idempotencyKey: 'idem-1',
+      payloadHash: 'hash-1',
+      runId: 'run-new',
+      userMessageId: 'u-1',
+      assistantMessageId: 'a-1',
+      provider: 'deepseek',
+      model: 'deepseek-chat',
+      reasoningEffort: 'high',
+      reasoningFormat: undefined,
+    });
+
+    expect(result).toEqual({ kind: 'user_busy' });
+  });
 });

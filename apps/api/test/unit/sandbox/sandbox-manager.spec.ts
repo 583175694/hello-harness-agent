@@ -7,7 +7,6 @@ import { SandboxManagerService } from '../../../src/sandbox/sandbox-manager.serv
 import { resolveWorkspacePath } from '../../../src/sandbox/sandbox-path';
 import { boundStreamTail } from '../../../src/sandbox/sandbox-output';
 import type {
-  CreateSandboxInput,
   SandboxCommandInput,
   SandboxCommandResult,
   SandboxProvider,
@@ -101,7 +100,7 @@ describe('sandbox manager', () => {
     });
 
     const provider: SandboxProvider = {
-      create: vi.fn(async (_input: CreateSandboxInput) => {
+      create: vi.fn(async () => {
         createdCount += 1;
         if (createdCount === 1) {
           return makeSession('sb-dead', async () => {
@@ -201,5 +200,24 @@ describe('sandbox manager', () => {
       manager2.execute('s-file', { command: 'cat a.txt', cwd: '/workspace', timeoutMs: 5_000 }),
     ).rejects.toThrow(/File \/workspace\/a\.txt not found/);
     expect(fileErrCreates).toBe(1);
+  });
+
+  it('enforces SANDBOX_MAX_ACTIVE after attempting idle cleanup', async () => {
+    vi.stubEnv('SANDBOX_MAX_ACTIVE', '1');
+    const manager = new SandboxManagerService(new FakeSandboxProvider(), undefined);
+    manager.acquireRunLease('s-active-1', 'run-1');
+    await manager.execute('s-active-1', {
+      command: 'echo first',
+      cwd: '/workspace',
+      timeoutMs: 5_000,
+    });
+
+    await expect(
+      manager.execute('s-active-2', {
+        command: 'echo second',
+        cwd: '/workspace',
+        timeoutMs: 5_000,
+      }),
+    ).rejects.toThrow(/当前沙箱资源繁忙/);
   });
 });

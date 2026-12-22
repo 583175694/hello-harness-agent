@@ -1,5 +1,5 @@
 import { Sandbox, type NetworkRule } from '@alibaba-group/opensandbox';
-import { buildEgressBoostRules } from './sandbox-config';
+import { buildEgressBoostRules, sandboxLimits } from './sandbox-config';
 import {
   SandboxError,
   isSandboxNotFoundError,
@@ -237,6 +237,10 @@ export class OpenSandboxProvider implements SandboxProvider {
         },
         image: sandboxImageReference(this.config.domain, input.image),
         timeoutSeconds: secondsFromMs(input.ttlMs),
+        resource: {
+          cpu: String(sandboxLimits.cpu),
+          memory: `${sandboxLimits.memoryMiB}Mi`,
+        },
         networkPolicy: { defaultAction: 'deny', egress: [] },
         metadata: input.metadata,
       });

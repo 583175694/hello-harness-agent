@@ -61,6 +61,11 @@ type ListedMcpTool = {
   description?: string;
   inputSchema?: unknown;
   icons?: unknown;
+  annotations?: {
+    readOnlyHint?: boolean;
+    idempotentHint?: boolean;
+    destructiveHint?: boolean;
+  };
 };
 
 type UserMcpState = {
@@ -582,6 +587,12 @@ function toCatalogEntry(
   };
   const icons = parseMcpIcons(tool.icons);
   const serverHost = safeServerHost(config.url);
+  const readOnlyHint =
+    typeof tool.annotations?.readOnlyHint === 'boolean' ? tool.annotations.readOnlyHint : undefined;
+  const idempotentHint =
+    typeof tool.annotations?.idempotentHint === 'boolean'
+      ? tool.annotations.idempotentHint
+      : undefined;
   return {
     publicName: publicToolName(config.serverName, tool.name),
     serverName: config.serverName,
@@ -590,6 +601,8 @@ function toCatalogEntry(
     description: tool.description ?? '',
     parameters,
     defaultApproval,
+    ...(readOnlyHint !== undefined ? { readOnlyHint } : {}),
+    ...(idempotentHint !== undefined ? { idempotentHint } : {}),
     boundGeneration: generation,
     toolCallTimeoutMs: config.toolCallTimeoutMs,
     ...(icons.length ? { icons } : {}),

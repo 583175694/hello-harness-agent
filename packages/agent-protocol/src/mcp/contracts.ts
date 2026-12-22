@@ -119,7 +119,7 @@ export const mcpAddServerAgentInputSchema = z
     url: z.string().url(),
     headers: z.record(z.string()).default({}),
     enabled: z.boolean().default(true),
-    defaultApproval: mcpDefaultApprovalSchema.default('auto_execute'),
+    defaultApproval: mcpDefaultApprovalSchema.default('require_approval'),
   })
   .strict();
 

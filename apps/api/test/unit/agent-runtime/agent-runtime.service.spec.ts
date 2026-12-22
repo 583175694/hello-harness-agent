@@ -2050,3 +2050,92 @@ it('runs generic tools cleanly with an empty extension registry', async () => {
   );
   expect(events.some((e) => e.type === 'run.completed' && e.content === 'done')).toBe(true);
 });
+
+it('executes identical unknown auto_execute MCP calls separately without Run-level dedup', async () => {
+  const name = 'mcp__crm__create_ticket';
+  const model = modelFromRounds([
+    [
+      {
+        type: 'tool_calls.completed',
+        calls: [
+          { id: 'c1', name, arguments: '{"title":"bug"}' },
+          { id: 'c2', name, arguments: '{"title":"bug"}' },
+        ],
+      },
+      { type: 'round.completed', finishReason: 'tool_calls' },
+    ],
+    [
+      { type: 'text.delta', delta: 'created twice', blockSequence: 0 },
+      { type: 'round.completed', finishReason: 'stop' },
+    ],
+  ]);
+  const execute = vi.fn(async () => ({
+    status: 'succeeded' as const,
+    output: { ticketId: execute.mock.calls.length },
+  }));
+  const events = [];
+  for await (const event of agentRuntime(model, registry({ execute })).run({
+    userId: 'user',
+    sessionId: 'session',
+    messageId: 'm',
+    model: 'test',
+    systemPrompt: 'test',
+    messages: [{ role: 'user', content: '创建两个相同工单' }],
+    mcpSnapshot: {
+      catalogGeneration: 1,
+      serverInstructions: [],
+      latchedServerNames: ['crm'],
+      serverIcons: [],
+      serverToolPolicy: [],
+      entries: [
+        {
+          rawName: 'create_ticket',
+          serverName: 'crm',
+          publicName: name,
+          description: '',
+          parameters: {},
+          boundGeneration: 1,
+          defaultApproval: 'auto_execute',
+          toolCallTimeoutMs: 5000,
+        },
+      ],
+    },
+  })) {
+    events.push(event);
+  }
+  expect(execute).toHaveBeenCalledTimes(2);
+  expect(events.some((e) => e.type === 'run.completed' && e.content === 'created twice')).toBe(true);
+});
+
+it('rejects blocked bash commands by policy without executing or requesting approval', async () => {
+  const model = modelFromRounds([
+    [
+      {
+        type: 'tool_calls.completed',
+        calls: [
+          {
+            id: 'c1',
+            name: AGENT_TOOL_NAMES.bash,
+            arguments: JSON.stringify({ command: 'ssh root@1.2.3.4', description: 'ssh host' }),
+          },
+        ],
+      },
+      { type: 'round.completed', finishReason: 'tool_calls' },
+    ],
+    [
+      { type: 'text.delta', delta: 'blocked', blockSequence: 0 },
+      { type: 'round.completed', finishReason: 'stop' },
+    ],
+  ]);
+  const execute = vi.fn(async () => ({ status: 'succeeded' as const, output: {} }));
+  const events = await collect(agentRuntime(model, registry({ execute })));
+  expect(execute).not.toHaveBeenCalled();
+  const next = model.streamRound.mock.calls[1]![0] as ModelRoundInput;
+  const toolMsg = next.messages.find((m) => m.role === 'tool');
+  expect(JSON.parse(String(toolMsg?.content))).toMatchObject({
+    type: 'tool_control_outcome',
+    executed: false,
+    outcomeType: 'rejected_by_policy',
+  });
+  expect(events.some((e) => e.type === 'run.completed' && e.content === 'blocked')).toBe(true);
+});

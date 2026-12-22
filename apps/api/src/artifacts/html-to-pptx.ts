@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import type { BuildDeckResult } from '@harness/ai-ppt';
@@ -35,6 +36,40 @@ function resolveFirstExisting(candidates: string[]): string | undefined {
   return candidates.find((candidate) => candidate.length > 0 && existsSync(candidate));
 }
 
+const DEFAULT_PPT_EXPORT_MAX_CONCURRENCY = 2;
+let activePptExports = 0;
+const pptExportWaiters: Array<() => void> = [];
+const pptExportSlotContext = new AsyncLocalStorage<boolean>();
+
+function resolvePptExportMaxConcurrency(): number {
+  const raw = process.env.PPT_EXPORT_MAX_CONCURRENCY;
+  const parsed = raw ? Number(raw) : DEFAULT_PPT_EXPORT_MAX_CONCURRENCY;
+  return Number.isFinite(parsed) && parsed > 0
+    ? Math.floor(parsed)
+    : DEFAULT_PPT_EXPORT_MAX_CONCURRENCY;
+}
+
+export async function runWithPptExportSlot<T>(
+  work: () => Promise<T>,
+  maxConcurrency = resolvePptExportMaxConcurrency(),
+): Promise<T> {
+  if (pptExportSlotContext.getStore()) {
+    return await work();
+  }
+  while (activePptExports >= maxConcurrency) {
+    await new Promise<void>((resolve) => {
+      pptExportWaiters.push(resolve);
+    });
+  }
+  activePptExports += 1;
+  try {
+    return await pptExportSlotContext.run(true, work);
+  } finally {
+    activePptExports -= 1;
+    pptExportWaiters.shift()?.();
+  }
+}
+
 /**
  * `@harness/ai-ppt` is ESM while the API compiles to CommonJS. A static import
  * would be rewritten to require() and fail at boot, so resolve it at call time.
@@ -53,13 +88,15 @@ export async function loadDefaultHtmlFileExporter(): Promise<
     'images',
   );
   return (options) =>
-    pkg.exportHtmlFileToPptx({
-      mediaCacheDir: defaultMediaCacheDir,
-      runVisualAudit: true,
-      visualCritic: (contactSheetPath, slideCount) =>
-        runPptVisualCritic({ contactSheetPath, slideCount }),
-      ...options,
-    });
+    runWithPptExportSlot(() =>
+      pkg.exportHtmlFileToPptx({
+        mediaCacheDir: defaultMediaCacheDir,
+        runVisualAudit: true,
+        visualCritic: (contactSheetPath, slideCount) =>
+          runPptVisualCritic({ contactSheetPath, slideCount }),
+        ...options,
+      }),
+    );
 }
 
 export async function loadDefaultPptxExporter(): Promise<(htmlPath: string) => Promise<Buffer>> {
@@ -67,5 +104,5 @@ export async function loadDefaultPptxExporter(): Promise<(htmlPath: string) => P
     specifier: string,
   ) => Promise<typeof import('@harness/ai-ppt')>;
   const pkg = await dynamicImport('@harness/ai-ppt');
-  return (htmlPath) => pkg.exportDeckToPptxBuffer(htmlPath);
+  return (htmlPath) => runWithPptExportSlot(() => pkg.exportDeckToPptxBuffer(htmlPath));
 }

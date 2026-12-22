@@ -225,6 +225,12 @@ export class RunCommandService {
         detail: '相同幂等键已用于不同的请求内容。',
       });
     if (result.kind === 'busy') throw this.busy();
+    if (result.kind === 'user_busy') {
+      throw new ConflictException({
+        code: 'USER_ACTIVE_RUN_LIMIT_REACHED',
+        detail: '当前已有多个进行中的任务，请等待现有任务完成后再发起新任务。',
+      });
+    }
     const run = result.run;
     const snapshot = await this.repository.snapshot(run.id);
     if (!snapshot) throw new Error('CreatedRunSnapshotMissing');

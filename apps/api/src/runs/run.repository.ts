@@ -26,6 +26,15 @@ import { ActiveRunRegistry } from './active-run.registry';
 const ACTIVE_STATUSES = ['queued', 'running', 'cancel_requested'] as const;
 const STALE_HEARTBEAT_MS = 120_000;
 const RECONCILIATION_INTERVAL_MS = 30_000;
+const MAX_ACTIVE_RUNS_PER_USER_DEFAULT = 2;
+
+function resolveMaxActiveRunsPerUser(): number {
+  const raw = process.env.MAX_ACTIVE_RUNS_PER_USER;
+  const parsed = raw ? Number(raw) : MAX_ACTIVE_RUNS_PER_USER_DEFAULT;
+  return Number.isFinite(parsed) && parsed > 0
+    ? Math.floor(parsed)
+    : MAX_ACTIVE_RUNS_PER_USER_DEFAULT;
+}
 
 /** flush/terminal 仅写 DB 行，对象存储已在事务外完成。 */
 const RUN_CHECKPOINT_TRANSACTION_OPTIONS = {
@@ -45,10 +54,19 @@ export class RunRepository implements OnModuleInit, OnModuleDestroy {
     @Optional() @Inject(ActiveRunRegistry) private readonly activeRuns?: ActiveRunRegistry,
   ) {}
 
-  // 启动时收敛遗留 Active Run，并启动过期 heartbeat 检查。
+  // 启动时仅收敛心跳过期的遗留 Active Run，避免多实例或滚动发布误杀健康任务；并启动过期 heartbeat 检查。
   async onModuleInit(): Promise<void> {
-    // 当前范围不恢复 Runtime：启动时把其他实例遗留的 Active Run 明确收敛为 failed。
-    await this.interruptRuns({ status: { in: [...ACTIVE_STATUSES] } }, { excludeCurrentOwner: true });
+    const staleBefore = new Date(Date.now() - STALE_HEARTBEAT_MS);
+    await this.interruptRuns(
+      {
+        status: { in: [...ACTIVE_STATUSES] },
+        OR: [
+          { heartbeatAt: { lt: staleBefore } },
+          { heartbeatAt: null, createdAt: { lt: staleBefore } },
+        ],
+      },
+      { excludeCurrentOwner: true, staleBefore },
+    );
     this.reconciliationTimer = setInterval(() => {
       const staleBefore = new Date(Date.now() - STALE_HEARTBEAT_MS);
       void this.interruptRuns(
@@ -302,6 +320,15 @@ export class RunRepository implements OnModuleInit, OnModuleDestroy {
         where: { sessionId: input.sessionId, status: { in: [...ACTIVE_STATUSES] } },
       });
       if (active) return { kind: 'busy' as const };
+      const userActiveCount = await tx.agentRun.count({
+        where: {
+          session: { userId: input.userId },
+          status: { in: [...ACTIVE_STATUSES] },
+        },
+      });
+      if (userActiveCount >= resolveMaxActiveRunsPerUser()) {
+        return { kind: 'user_busy' as const };
+      }
       const lastTranscript = await tx.modelTranscriptItem.findFirst({
         where: { sessionId: input.sessionId },
         orderBy: { sequence: 'desc' },

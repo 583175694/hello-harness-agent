@@ -27,7 +27,7 @@ export class McpAddServerTool implements AgentTool<McpAddServerAgentInput, McpAd
         ' 当用户粘贴 JSON、CLI 说明、npx 安装命令或混合文本时，由你先从文本中识别 serverName、HTTPS MCP url、Authorization/API Key（若有），再调用本工具；' +
         ' 不要执行 npx/shell。npx 命令若同时含 --url 与 --api-key，应提取为 HTTP 配置（例如 url=https://agent.tinyfish.ai/mcp，Bearer api-key），勿因 stdio 拒绝添加。' +
         ' 纯 stdio/无 https url 时向用户说明仅支持 HTTP MCP，勿调用本工具。' +
-        ' 默认 enabled=true、defaultApproval=auto_execute。同名同配置返回 already_exists；同名异配置 rejected。凭证加密落库；回复用户勿回显密钥。',
+        ' 默认 enabled=true、defaultApproval=require_approval。同名同配置返回 already_exists；同名异配置 rejected。凭证加密落库；回复用户勿回显密钥。',
       parameters: {
         type: 'object',
         additionalProperties: false,
@@ -42,7 +42,7 @@ export class McpAddServerTool implements AgentTool<McpAddServerAgentInput, McpAd
           defaultApproval: {
             type: 'string',
             enum: ['auto_execute', 'require_approval'],
-            default: 'auto_execute',
+            default: 'require_approval',
           },
         },
         required: ['serverName', 'url'],

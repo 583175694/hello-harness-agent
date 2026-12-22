@@ -3,7 +3,8 @@ import type { McpToolDescriptor, McpToolMiddleware } from './middleware.js';
 import type { ExtensionToolBatchItem, ToolResultProjection } from './projection.js';
 
 export interface ToolPolicy {
-  readonly cache?: 'default' | 'inflight-only';
+  readonly parallelSafe?: boolean;
+  readonly cache?: 'default' | 'inflight-only' | 'none';
   readonly traceContent?: boolean;
 }
 

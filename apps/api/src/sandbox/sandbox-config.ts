@@ -43,6 +43,7 @@ export const sandboxLimits = {
   jobWaitMaxMs: 600_000,
   jobMaxConsecutiveWakes: 3,
   jobKillGraceMs: 5_000,
+  maxActiveSandboxes: 8,
 } as const;
 
 export type SandboxJobCompletionDelivery = 'wakeup' | 'quiet';
@@ -61,6 +62,7 @@ export type SandboxRuntimeConfig = {
   jobWaitMaxMs: number;
   jobMaxRunning: number;
   jobWatcherIntervalMs: number;
+  maxActiveSandboxes: number;
 };
 
 export function readSandboxRuntimeConfig(
@@ -95,6 +97,10 @@ export function readSandboxRuntimeConfig(
   const jobMaxRunning = jobMaxRunningRaw
     ? Number(jobMaxRunningRaw)
     : sandboxLimits.jobMaxRunning;
+  const maxActiveRaw = env.SANDBOX_MAX_ACTIVE;
+  const maxActiveSandboxes = maxActiveRaw
+    ? Number(maxActiveRaw)
+    : sandboxLimits.maxActiveSandboxes;
   return {
     enabled,
     domain: emptyToUndefined(env.SANDBOX_DOMAIN),
@@ -121,6 +127,10 @@ export function readSandboxRuntimeConfig(
         ? jobMaxRunning
         : sandboxLimits.jobMaxRunning,
     jobWatcherIntervalMs: sandboxLimits.jobWatcherIntervalMs,
+    maxActiveSandboxes:
+      Number.isFinite(maxActiveSandboxes) && maxActiveSandboxes > 0
+        ? maxActiveSandboxes
+        : sandboxLimits.maxActiveSandboxes,
   };
 }
 

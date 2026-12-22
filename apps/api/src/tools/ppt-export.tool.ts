@@ -17,6 +17,7 @@ import {
   loadDefaultHtmlFileExporter,
   loadDefaultPptxExporter,
   resolveUnpackScriptPath,
+  runWithPptExportSlot,
   type HtmlToPptxRunner,
 } from '../artifacts/html-to-pptx';
 import { FilesService } from '../files/files.service';
@@ -374,5 +375,5 @@ async function loadDefaultBuildDeck(): Promise<PptBuildDeck> {
     specifier: string,
   ) => Promise<typeof import('@harness/ai-ppt')>;
   const pkg = await dynamicImport('@harness/ai-ppt');
-  return (input) => pkg.buildDeck(input);
+  return (input) => runWithPptExportSlot(() => pkg.buildDeck(input));
 }

@@ -76,15 +76,23 @@ export class FileProcessingService {
     if (file.buffer.length > MAX_FILE_BYTES)
       throw this.reject('FILE_TOO_LARGE', '文件超过 20 MB 限制。');
     // 统一浏览器传入的 MIME，后续校验都使用归一化结果。
-    const mediaType = normalizeMediaType(normalizedFile.mimetype, normalizedFile.originalname);
+    let mediaType = normalizeMediaType(normalizedFile.mimetype, normalizedFile.originalname);
     if (!ALLOWED_IMAGE_TYPES.has(mediaType) && !ALLOWED_DOCUMENT_TYPES.has(mediaType))
       throw this.reject(
         'FILE_TYPE_UNSUPPORTED',
         '仅支持图片、TXT、Markdown、CSV、HTML、JSON、PDF、DOCX、XLSX 和 PPTX 文件。',
       );
+    if (ALLOWED_IMAGE_TYPES.has(mediaType)) {
+      if (!matchesMagic(file.buffer, mediaType)) {
+        const detected = detectImageMediaType(file.buffer);
+        if (!detected)
+          throw this.reject('FILE_SIGNATURE_MISMATCH', '文件类型与实际内容不一致。');
+        mediaType = detected;
+      }
+      return this.processImage(normalizedFile, mediaType);
+    }
     if (!matchesMagic(file.buffer, mediaType))
       throw this.reject('FILE_SIGNATURE_MISMATCH', '文件类型与实际内容不一致。');
-    if (ALLOWED_IMAGE_TYPES.has(mediaType)) return this.processImage(normalizedFile, mediaType);
     return {
       fileKind: kindFor(mediaType),
       mediaType,
@@ -274,11 +282,15 @@ export class FileProcessingService {
 function normalizeMediaType(mediaType: string, name: string): string {
   if (mediaType === 'text/plain' && /\.md$/i.test(name)) return 'text/markdown';
   if (mediaType === 'text/plain' && /\.html?$/i.test(name)) return 'text/html';
-  if (mediaType === 'application/octet-stream') {
+  if (mediaType === 'application/octet-stream' || !mediaType) {
     const ext = name.toLowerCase().split('.').pop();
     return (
       (
         {
+          png: 'image/png',
+          jpg: 'image/jpeg',
+          jpeg: 'image/jpeg',
+          webp: 'image/webp',
           txt: 'text/plain',
           md: 'text/markdown',
           csv: 'text/csv',
@@ -374,6 +386,14 @@ function lineLocations(text: string): ParsedFile['locations'] {
   }
   return locations;
 }
+// 根据文件头识别允许的图片格式，兼容扩展名与实际编码不一致的图片（如 .jpg 实际为 PNG/WebP）。
+function detectImageMediaType(buffer: Buffer): 'image/png' | 'image/jpeg' | 'image/webp' | null {
+  for (const candidate of ['image/png', 'image/jpeg', 'image/webp'] as const) {
+    if (matchesMagic(buffer, candidate)) return candidate;
+  }
+  return null;
+}
+
 // 校验具备稳定文件头的格式，降低伪造 MIME 风险。
 // 校验图片和 PDF 的文件头，避免只依赖客户端声明的 MIME。
 function matchesMagic(buffer: Buffer, mediaType: string): boolean {

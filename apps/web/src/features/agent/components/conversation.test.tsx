@@ -90,6 +90,35 @@ describe('Composer image paste', () => {
     expect(screen.queryByText('重试')).not.toBeInTheDocument();
   });
 
+  it('shows failed image status and routes retry for a failed image attachment', () => {
+    const retry = vi.fn();
+    render(
+      <Composer
+        prompt=""
+        submitting={false}
+        serviceState="ready"
+        mode="new-run"
+        onPromptChange={() => undefined}
+        onSubmit={() => undefined}
+        onAttachmentRetry={retry}
+        attachments={[
+          {
+            fileId: 'pending-img-1',
+            fileName: 'chart.jpg',
+            mediaType: 'image/jpeg',
+            size: 2048,
+            status: 'failed',
+            errorCode: 'FILE_SIGNATURE_MISMATCH',
+            previewUrl: 'blob:test',
+          },
+        ]}
+      />,
+    );
+    expect(screen.getByRole('status', { name: '文件类型与实际内容不一致' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '重试chart.jpg' }));
+    expect(retry).toHaveBeenCalledWith('pending-img-1');
+  });
+
   it('routes dropped files through the attachment callback', () => {
     const onAttachmentSelected = vi.fn();
     const { container } = render(
@@ -2096,5 +2125,160 @@ describe('Conversation stick-to-bottom during streaming', () => {
     expect(buildPptPrompt('Q4 具身智能监测', 'black-gold-ledger')).toBe(
       '请制作一份演示文稿（PPT），使用模板「黑金账本」（styleId: black-gold-ledger）。主题：Q4 具身智能监测',
     );
+  });
+});
+
+describe('Conversation initial anchor positioning on session open', () => {
+  function makeMultiTurnState(
+    prefix: string,
+  ): ComponentProps<typeof Conversation>['state'] {
+    return {
+      label: `session-${prefix}`,
+      subtitle: '',
+      conversation: [
+        {
+          id: `${prefix}-u1`,
+          kind: 'user',
+          content: '第一条提问',
+          createdAt: '2026-12-24T00:00:00.000Z',
+        },
+        {
+          id: `${prefix}-a1`,
+          kind: 'assistant',
+          blocks: [{ id: `${prefix}-t1`, type: 'text', content: '第一条回答' }],
+        },
+        {
+          id: `${prefix}-u2`,
+          kind: 'user',
+          content: '最后一个提问',
+          createdAt: '2026-12-24T00:01:00.000Z',
+        },
+        {
+          id: `${prefix}-a2`,
+          kind: 'assistant',
+          blocks: [{ id: `${prefix}-t2`, type: 'text', content: '最后一条回答' }],
+        },
+      ],
+    };
+  }
+
+  function mockAnchorRects(
+    offsets: Record<string, number>,
+    getScrollTop: () => number = () => 0,
+  ) {
+    return vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      const anchorId = this.getAttribute('data-user-message-anchor');
+      const top = anchorId && anchorId in offsets ? offsets[anchorId]! - getScrollTop() : 0;
+      return {
+        x: 0,
+        y: top,
+        top,
+        left: 0,
+        right: 800,
+        bottom: top + 40,
+        width: 800,
+        height: 40,
+        toJSON: () => ({}),
+      } as DOMRect;
+    });
+  }
+
+  it('positions scrollTop at the last user-message anchor after an uncached session finishes loading', () => {
+    let containerEl: HTMLElement | null = null;
+    const rectSpy = mockAnchorRects(
+      { 's1-u1': 40, 's1-u2': 560 },
+      () => (containerEl?.querySelector('.conversation-scroll') as HTMLElement | null)?.scrollTop ?? 0,
+    );
+    const scrollIntoViewSpy = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoViewSpy;
+    try {
+      const baseProps: ComponentProps<typeof Conversation> = {
+        scopeKey: 'session-1',
+        sessionLoading: true,
+        state: { label: 'session-1', subtitle: '', conversation: [] },
+        error: null,
+        onDismissError: () => undefined,
+        onFocusWorkbench: () => undefined,
+        prompt: '',
+        submitting: false,
+        serviceState: 'ready',
+        composerMode: 'new-run',
+        onPromptChange: () => undefined,
+        onSubmit: () => undefined,
+      };
+      const { container, rerender } = render(<Conversation {...baseProps} />);
+      containerEl = container;
+
+      rerender(
+        <Conversation
+          {...baseProps}
+          sessionLoading={false}
+          state={makeMultiTurnState('s1')}
+        />,
+      );
+
+      const scrollContainer = container.querySelector('.conversation-scroll') as HTMLElement;
+      expect(scrollContainer.scrollTop).toBe(560);
+      expect(scrollIntoViewSpy).not.toHaveBeenCalledWith(
+        expect.objectContaining({ behavior: 'smooth' }),
+      );
+      expect(screen.getByRole('button', { name: '跳转到第 2 条提问' })).toHaveAttribute(
+        'aria-current',
+        'true',
+      );
+    } finally {
+      rectSpy.mockRestore();
+    }
+  });
+
+  it('jumps immediately to the last user-message anchor when switching to another cached session', () => {
+    let scrollContainer: HTMLElement | null = null;
+    const rectSpy = mockAnchorRects(
+      {
+        's1-u1': 40,
+        's1-u2': 420,
+        's2-u1': 30,
+        's2-u2': 780,
+      },
+      () => scrollContainer?.scrollTop ?? 0,
+    );
+    try {
+      const baseProps: ComponentProps<typeof Conversation> = {
+        scopeKey: 'session-1',
+        sessionLoading: false,
+        state: makeMultiTurnState('s1'),
+        error: null,
+        onDismissError: () => undefined,
+        onFocusWorkbench: () => undefined,
+        prompt: '',
+        submitting: false,
+        serviceState: 'ready',
+        composerMode: 'new-run',
+        onPromptChange: () => undefined,
+        onSubmit: () => undefined,
+      };
+      const { container, rerender } = render(<Conversation {...baseProps} />);
+      scrollContainer = container.querySelector('.conversation-scroll') as HTMLElement;
+
+      expect(scrollContainer.scrollTop).toBe(420);
+
+      rerender(
+        <Conversation
+          {...baseProps}
+          scopeKey="session-2"
+          state={makeMultiTurnState('s2')}
+        />,
+      );
+
+      expect(scrollContainer.scrollTop).toBe(780);
+      expect(screen.getByRole('button', { name: '跳转到第 2 条提问' })).toHaveAttribute(
+        'aria-current',
+        'true',
+      );
+    } finally {
+      rectSpy.mockRestore();
+    }
   });
 });

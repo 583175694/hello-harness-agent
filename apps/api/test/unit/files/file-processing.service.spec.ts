@@ -185,4 +185,38 @@ describe('FileProcessingService', () => {
     expect(result.normalizedContent).toContain('正文内容');
     expect(result.overview).toMatchObject({ format: 'docx' });
   });
+
+  it('sniffs actual image magic bytes when declared MIME or extension differs', async () => {
+    const pngBuffer = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
+      'base64',
+    );
+    const mismatched = await service.validateAndPrepare({
+      buffer: pngBuffer,
+      mimetype: 'image/jpeg',
+      originalname: 'photo.jpg',
+    });
+    expect(mismatched.fileKind).toBe('image');
+    expect(mismatched.mediaType).toBe('image/png');
+    expect(mismatched.width).toBe(1);
+    expect(mismatched.height).toBe(1);
+
+    const octetStream = await service.validateAndPrepare({
+      buffer: pngBuffer,
+      mimetype: 'application/octet-stream',
+      originalname: 'photo.png',
+    });
+    expect(octetStream.fileKind).toBe('image');
+    expect(octetStream.mediaType).toBe('image/png');
+
+    await expect(
+      service.validateAndPrepare({
+        buffer: Buffer.from('<html>not an image</html>'),
+        mimetype: 'image/png',
+        originalname: 'fake.png',
+      }),
+    ).rejects.toMatchObject({
+      response: expect.objectContaining({ code: 'FILE_SIGNATURE_MISMATCH' }),
+    });
+  });
 });

@@ -1500,6 +1500,7 @@ function ConversationBody({
   const prevWorkbenchOpenRef = useRef(Boolean(state.workbench?.open));
   const prevLoadingOlderRef = useRef(false);
   const scrollHeightBeforeOlderRef = useRef(0);
+  const needsInitialAnchorScrollRef = useRef(true);
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
   const workbenchOpen = Boolean(state.workbench?.open);
   const renderedConversation = useMemo(
@@ -1599,6 +1600,50 @@ function ConversationBody({
       lastScrollTopRef.current = node.scrollTop;
     },
     [renderedConversation.length, shouldVirtualize, virtualizer],
+  );
+  const scrollToUserMessageAnchor = useCallback(
+    (anchor: UserMessageAnchor, options?: { behavior?: ScrollBehavior }) => {
+      const node = scrollRef.current;
+      if (!node) return;
+      const prefersReducedMotion =
+        typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const effectiveBehavior: ScrollBehavior =
+        options?.behavior === 'smooth' && !prefersReducedMotion ? 'smooth' : 'auto';
+      programmaticScrollUntilRef.current =
+        performance.now() + (effectiveBehavior === 'smooth' ? 600 : 80);
+      if (shouldVirtualize) {
+        virtualizer.scrollToIndex(anchor.index, {
+          align: 'start',
+          behavior: effectiveBehavior,
+        });
+      } else {
+        const element = node.querySelector(
+          `[data-user-message-anchor="${CSS.escape(anchor.id)}"]`,
+        ) as HTMLElement | null;
+        if (element) {
+          if (effectiveBehavior === 'smooth') {
+            if (typeof element.scrollIntoView === 'function') {
+              element.scrollIntoView({ block: 'start', behavior: 'smooth' });
+            }
+          } else {
+            const elementTop = element.getBoundingClientRect().top;
+            const containerTop = node.getBoundingClientRect().top;
+            if (elementTop !== 0 || containerTop !== 0) {
+              node.scrollTop = Math.max(0, node.scrollTop + (elementTop - containerTop));
+            } else if (typeof element.scrollIntoView === 'function') {
+              element.scrollIntoView({ block: 'start', behavior: 'auto' });
+            }
+          }
+        }
+      }
+      lastScrollTopRef.current = node.scrollTop;
+      if (preservedScrollTopRef.current !== null) {
+        preservedScrollTopRef.current = node.scrollTop;
+      }
+    },
+    [shouldVirtualize, virtualizer],
   );
   const latestRenderedLengthRef = useRef(renderedConversation.length);
   const latestUserMessageCountRef = useRef(userMessageCount);
@@ -1785,6 +1830,7 @@ function ConversationBody({
 
   useLayoutEffect(() => {
     cancelScheduledAutoScroll();
+    needsInitialAnchorScrollRef.current = true;
     pendingLandingComposerAnimRef.current = false;
     setInjectedDraft(null);
     prevConversationLengthRef.current = latestRenderedLengthRef.current;
@@ -1803,8 +1849,39 @@ function ConversationBody({
       measure.style.transition = '';
       measure.style.transform = '';
     }
-    scrollConversationToBottomRef.current({ behavior: 'auto' });
   }, [cancelScheduledAutoScroll, scopeKey]);
+
+  useLayoutEffect(() => {
+    if (!needsInitialAnchorScrollRef.current) return;
+    if (sessionLoading || renderedConversation.length === 0) return;
+    needsInitialAnchorScrollRef.current = false;
+    if (findTargetMessageId) return;
+    if (liveOutput) {
+      stickToBottomRef.current = true;
+      setShowScrollToBottom(false);
+      scrollConversationToBottom({ behavior: 'auto' });
+      return;
+    }
+    const lastAnchor = userMessageAnchors.at(-1);
+    if (lastAnchor) {
+      disengageStickToBottom();
+      scrollToUserMessageAnchor(lastAnchor, { behavior: 'auto' });
+      setActiveUserMessageId(lastAnchor.id);
+      syncScrollBottomState();
+    } else {
+      scrollConversationToBottom({ behavior: 'auto' });
+    }
+  }, [
+    disengageStickToBottom,
+    findTargetMessageId,
+    liveOutput,
+    renderedConversation.length,
+    scrollConversationToBottom,
+    scrollToUserMessageAnchor,
+    sessionLoading,
+    syncScrollBottomState,
+    userMessageAnchors,
+  ]);
 
   const followOrUpdateBottomVisibility = useCallback(() => {
     const live = liveOutputRef.current;
@@ -3103,10 +3180,12 @@ export function Composer({
       ) : null}
       {canUseImageAttachments ? (
         <PromptInputHeader className="composer-attachments px-4 pt-3">
-          {attachments.map((item) => (
+          {attachments.map((item) => {
+            const isFailed = item.status === 'failed' || item.status === 'rejected';
+            return (
             // 附件卡片同时展示解析状态、错误原因和可用操作。
             <Attachment
-              className={`composer-attachment-preview${item.fileKind !== 'image' && !item.mediaType.startsWith('image/') ? ' composer-attachment-preview--document' : ''}`}
+              className={`composer-attachment-preview${item.fileKind !== 'image' && !item.mediaType.startsWith('image/') ? ' composer-attachment-preview--document' : ''}${isFailed ? ' composer-attachment-preview--failed' : ''}`}
               key={item.fileId}
               aria-label={`${item.fileName}，${attachmentStatusLabel(item.status, item.errorCode)}`}
             >
@@ -3116,6 +3195,7 @@ export function Composer({
                   type="button"
                   className="composer-attachment-preview__open"
                   aria-label={`预览${item.fileName}`}
+                  title={isFailed ? fileErrorMessage(item.errorCode) : item.fileName}
                   onClick={() =>
                     setAttachmentPreview({
                       kind: 'image',
@@ -3131,6 +3211,15 @@ export function Composer({
                       aria-label="图片上传中"
                     >
                       <LoaderCircle className="spin" size={18} />
+                    </span>
+                  ) : null}
+                  {isFailed ? (
+                    <span
+                      className="composer-attachment-preview__failed"
+                      role="status"
+                      aria-label={fileErrorMessage(item.errorCode)}
+                    >
+                      <CircleAlert size={16} />
                     </span>
                   ) : null}
                 </button>
@@ -3209,7 +3298,8 @@ export function Composer({
                 <X size={14} />
               </button>
             </Attachment>
-          ))}
+            );
+          })}
           {attachmentModelUnsupported ? (
             <div className="composer-hints">当前模型不支持图片，请切换到 DeepSeek Vision。</div>
           ) : null}

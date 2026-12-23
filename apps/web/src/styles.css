@@ -4206,6 +4206,9 @@ summary:focus-visible,
 .composer-attachment-preview__open img {
   transition: transform 160ms ease;
 }
+.composer-attachment-preview--failed {
+  border-color: var(--theme-danger, #b42318);
+}
 .composer-attachment-preview__processing {
   position: absolute;
   inset: 0;
@@ -4214,6 +4217,28 @@ summary:focus-visible,
   color: #fff;
   background: rgb(0 0 0 / 34%);
   pointer-events: none;
+}
+.composer-attachment-preview__failed {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding-bottom: 14px;
+  color: #fff;
+  background: rgb(180 35 24 / 45%);
+  pointer-events: none;
+}
+.composer-attachment-preview:not(.composer-attachment-preview--document) .text-button {
+  position: absolute;
+  inset: auto 4px 4px;
+  z-index: 1;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgb(0 0 0 / 72%);
+  color: #fff;
+  font-size: 11px;
+  line-height: 1.4;
+  text-align: center;
 }
 .composer-attachment-preview__open:focus-visible img {
   transform: scale(1.06);

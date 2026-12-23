@@ -1414,6 +1414,11 @@ function PersistentAgentApp() {
   const attachmentControllersRef = useRef<Record<string, AbortController>>({});
   // 暂存失败或取消前的本地 File，供重新上传使用。
   const attachmentFilesRef = useRef<Record<string, File>>({});
+  // 暂存失败附件的本地预览 URL，移除或重试成功时释放。
+  const attachmentLocalUrlsRef = useRef<Record<string, string>>({});
+  // 串行化多批次附件上传，避免并发创建会话或覆盖批量状态。
+  const attachmentUploadQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const activeAttachmentUploadsRef = useRef(0);
   const [error, setError] = useState<string | null>(null);
   const [pendingInputsBySession, setPendingInputsBySessionState] = useState<
     Record<string, PendingUserInputView[]>
@@ -2273,7 +2278,10 @@ function PersistentAgentApp() {
   // 用户在生成期间切换到其他会话也不会让 Event 写入当前选中的错误目标。
   // 先显示本地临时缩略图，再上传图片并替换为服务端预览引用。
   // 上传附件并等待文本解析完成后再允许绑定消息。
-  async function handleAttachment(file: File): Promise<void> {
+  async function handleAttachment(
+    file: File,
+    options?: { clearErrorOnSuccess?: boolean },
+  ): Promise<boolean> {
     // 上传前预占附件名额，避免多选文件并发回调使用旧状态。
     const fileIsImage = file.type.startsWith('image/');
     if (
@@ -2281,14 +2289,14 @@ function PersistentAgentApp() {
       imageAttachmentCountRef.current >= AGENT_PROTOCOL_LIMITS.sessionImageAttachmentsMax
     ) {
       setError(`一条消息最多支持 ${AGENT_PROTOCOL_LIMITS.sessionImageAttachmentsMax} 张图片。`);
-      return;
+      return false;
     }
     if (
       !fileIsImage &&
       fileAttachmentCountRef.current >= AGENT_PROTOCOL_LIMITS.sessionFileAttachmentsMax
     ) {
       setError(`一条消息最多支持 ${AGENT_PROTOCOL_LIMITS.sessionFileAttachmentsMax} 个文件。`);
-      return;
+      return false;
     }
     if (fileIsImage) imageAttachmentCountRef.current += 1;
     else fileAttachmentCountRef.current += 1;
@@ -2297,6 +2305,7 @@ function PersistentAgentApp() {
     const localPreviewUrl = URL.createObjectURL(file);
     const pendingId = `pending-${createClientId()}`;
     attachmentFilesRef.current[pendingId] = file;
+    attachmentLocalUrlsRef.current[pendingId] = localPreviewUrl;
     setAttachments((current) => [
       ...current,
       {
@@ -2312,8 +2321,9 @@ function PersistentAgentApp() {
     ]);
     const controller = new AbortController();
     attachmentControllersRef.current[pendingId] = controller;
+    activeAttachmentUploadsRef.current += 1;
+    setAttachmentUploading(true);
     try {
-      setAttachmentUploading(true);
       let sessionId = selectedSessionIdRef.current;
       if (!sessionId) {
         const created = await createSession('文件任务');
@@ -2339,7 +2349,9 @@ function PersistentAgentApp() {
         current.map((item) => (item.fileId === pendingId ? uploaded : item)),
       );
       delete attachmentFilesRef.current[pendingId];
-      setError(null);
+      URL.revokeObjectURL(localPreviewUrl);
+      delete attachmentLocalUrlsRef.current[pendingId];
+      if (options?.clearErrorOnSuccess !== false) setError(null);
       if (uploaded.status === 'processing') {
         // 覆盖 API 的 30 秒解析超时，并留出一次状态写回和网络往返时间。
         for (let attempt = 0; attempt < 140; attempt += 1) {
@@ -2351,28 +2363,56 @@ function PersistentAgentApp() {
           if (current.status !== 'processing') break;
         }
       }
+      return true;
     } catch (requestError) {
-      if ((requestError as Error).name !== 'AbortError') {
+      if ((requestError as Error).name === 'AbortError') {
+        URL.revokeObjectURL(localPreviewUrl);
+        delete attachmentLocalUrlsRef.current[pendingId];
+      } else {
+        const errorCode =
+          requestError instanceof ApiProblem ? requestError.problem.code : 'UPLOAD_FAILED';
         setAttachments((current) =>
           current.map((item) =>
-            item.fileId === pendingId
-              ? { ...item, status: 'failed', errorCode: 'UPLOAD_FAILED' }
-              : item,
+            item.fileId === pendingId ? { ...item, status: 'failed', errorCode } : item,
           ),
         );
         setError(getErrorMessage(requestError));
       }
+      return false;
     } finally {
-      URL.revokeObjectURL(localPreviewUrl);
       delete attachmentControllersRef.current[pendingId];
-      setAttachmentUploading(false);
+      activeAttachmentUploadsRef.current = Math.max(0, activeAttachmentUploadsRef.current - 1);
+      setAttachmentUploading(activeAttachmentUploadsRef.current > 0);
     }
+  }
+
+  function enqueueAttachments(files: File[]): void {
+    if (!files.length) return;
+    activeAttachmentUploadsRef.current += 1;
+    setAttachmentUploading(true);
+    attachmentUploadQueueRef.current = attachmentUploadQueueRef.current
+      .then(async () => {
+        let batchHadError = false;
+        for (const file of files) {
+          const ok = await handleAttachment(file, { clearErrorOnSuccess: !batchHadError });
+          if (!ok) batchHadError = true;
+        }
+      })
+      .finally(() => {
+        activeAttachmentUploadsRef.current = Math.max(0, activeAttachmentUploadsRef.current - 1);
+        setAttachmentUploading(activeAttachmentUploadsRef.current > 0);
+      });
   }
 
   // 从当前消息移除附件，并清理尚未发送的服务端文件。
   function removeAttachment(fileId: string): void {
     attachmentControllersRef.current[fileId]?.abort();
     delete attachmentFilesRef.current[fileId];
+    const localUrl = attachmentLocalUrlsRef.current[fileId];
+    if (localUrl) {
+      URL.revokeObjectURL(localUrl);
+      delete attachmentLocalUrlsRef.current[fileId];
+    }
     const item = attachments.find((candidate) => candidate.fileId === fileId);
     if (item) {
       const wasImage =
@@ -2388,8 +2428,19 @@ function PersistentAgentApp() {
     // 本地临时附件重新上传，已持久化附件调用服务端 retry 接口。
     const localFile = attachmentFilesRef.current[fileId];
     if (localFile) {
+      delete attachmentFilesRef.current[fileId];
+      const localUrl = attachmentLocalUrlsRef.current[fileId];
+      if (localUrl) {
+        URL.revokeObjectURL(localUrl);
+        delete attachmentLocalUrlsRef.current[fileId];
+      }
+      if (localFile.type.startsWith('image/')) {
+        imageAttachmentCountRef.current = Math.max(0, imageAttachmentCountRef.current - 1);
+      } else {
+        fileAttachmentCountRef.current = Math.max(0, fileAttachmentCountRef.current - 1);
+      }
       setAttachments((current) => current.filter((item) => item.fileId !== fileId));
-      await handleAttachment(localFile);
+      enqueueAttachments([localFile]);
       return;
     }
     try {
@@ -3357,12 +3408,7 @@ function PersistentAgentApp() {
                 onSelectPptStyle={setPptStyleId}
                 attachments={attachments}
                 attachmentUploading={attachmentUploading}
-                onAttachmentSelected={(files) => {
-                  void files.reduce(
-                    (chain, file) => chain.then(() => handleAttachment(file)),
-                    Promise.resolve(),
-                  );
-                }}
+                onAttachmentSelected={enqueueAttachments}
                 onAttachmentRemove={removeAttachment}
                 onAttachmentRetry={(fileId) => void retryAttachment(fileId)}
                 onAttachmentCancel={removeAttachment}

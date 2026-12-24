@@ -22,8 +22,13 @@ export type JobMeta = {
 export class SandboxJobService {
   private readonly outputCursors = new Map<string, number>();
   private readonly runningBySession = new Map<string, Set<string>>();
+  private readonly sessionsToWatch = new Set<string>();
 
   constructor(private readonly manager: SandboxManagerService) {}
+
+  hasPendingWatch(sessionId: string): boolean {
+    return this.sessionsToWatch.has(sessionId);
+  }
 
   async startBackground(input: {
     sessionId: string;
@@ -97,21 +102,39 @@ export class SandboxJobService {
     running.add(jobId);
     this.runningBySession.set(input.sessionId, running);
     this.manager.setRunningJobCount(input.sessionId, running.size);
+    this.sessionsToWatch.add(input.sessionId);
     return { jobId };
   }
 
   async listJobs(sessionId: string): Promise<JobMeta[]> {
-    return this.manager.withSession(sessionId, async (session) => {
-      // Job 目录由容器内 bash mkdir 创建，OpenSandbox getFileInfo 常无法 stat 该目录；
-      // 直接 ls 工作区文件系统（与 startBackground 写入路径一致）。
-      const listing = await this.listJobIds(session, sessionId);
-      const metas: JobMeta[] = [];
-      for (const jobId of listing) {
-        const meta = await this.readMeta(session, jobId);
-        if (meta) metas.push(meta);
-      }
-      return metas;
-    });
+    return this.manager.withSession(sessionId, (session) => this.listJobMetas(session));
+  }
+
+  async syncJobs(
+    sessionId: string,
+    options?: { skipIfBusy?: boolean },
+  ): Promise<JobMeta[] | undefined> {
+    let jobs: JobMeta[];
+    if (options?.skipIfBusy) {
+      const result = await this.manager.tryWithSession(sessionId, (session) =>
+        this.listJobMetas(session),
+      );
+      if (result.skipped) return undefined;
+      jobs = result.value;
+    } else {
+      jobs = await this.manager.withSession(sessionId, (session) => this.listJobMetas(session));
+    }
+    const running = jobs.filter((job) => job.status === 'running');
+    const set = new Set(running.map((job) => job.jobId));
+    this.runningBySession.set(sessionId, set);
+    this.manager.setRunningJobCount(sessionId, set.size);
+    const hasPending = jobs.some((job) => job.status === 'running' || !job.completionReported);
+    if (hasPending) {
+      this.sessionsToWatch.add(sessionId);
+    } else {
+      this.sessionsToWatch.delete(sessionId);
+    }
+    return jobs;
   }
 
   async readJobOutput(input: {
@@ -174,6 +197,7 @@ export class SandboxJobService {
         `p=${JSON.stringify(metaPath)}`,
         'm=json.load(open(p))',
         "m['status']='killed'",
+        "m['completionReported']=True",
         "json.dump(m, open(p,'w'))",
       ].join('; ');
       const killCommand = [
@@ -189,14 +213,13 @@ export class SandboxJobService {
         timeoutMs: sandboxLimits.commandDefaultMs,
       });
       await this.syncMetaUpload(session, jobId);
-      this.markCompletionReported(sessionId, jobId);
       this.decrementRunning(sessionId, jobId);
       return { status: 'killed' };
     });
   }
 
-  markCompletionReported(sessionId: string, jobId: string): void {
-    void this.manager.withSession(sessionId, async (session) => {
+  async markCompletionReported(sessionId: string, jobId: string): Promise<void> {
+    await this.manager.withSession(sessionId, async (session) => {
       const meta = await this.readMeta(session, jobId);
       if (!meta) return;
       meta.completionReported = true;
@@ -208,12 +231,29 @@ export class SandboxJobService {
   }
 
   syncRunningCounts(sessionId: string): Promise<void> {
-    return this.listJobs(sessionId).then((jobs) => {
-      const running = jobs.filter((job) => job.status === 'running');
-      const set = new Set(running.map((job) => job.jobId));
-      this.runningBySession.set(sessionId, set);
-      this.manager.setRunningJobCount(sessionId, set.size);
-    });
+    return this.syncJobs(sessionId).then(() => undefined);
+  }
+
+  private async listJobMetas(session: SandboxSession): Promise<JobMeta[]> {
+    const script = [
+      'import glob, json',
+      'out = []',
+      `[out.append(json.loads(t)) for p in sorted(glob.glob(${JSON.stringify(`${SANDBOX_JOBS_DIR}/*/meta.json`)})) for t in [open(p).read().strip()] if t.startswith("{")]`,
+      'print(json.dumps(out))',
+    ].join('; ');
+    try {
+      const raw = await session.execute({
+        command: this.pythonOneLiner(script),
+        cwd: SANDBOX_WORKSPACE_ROOT,
+        timeoutMs: sandboxLimits.commandDefaultMs,
+      });
+      const text = raw.stdout.trim();
+      if (!text.startsWith('[')) return [];
+      const parsed = JSON.parse(text);
+      return Array.isArray(parsed) ? (parsed as JobMeta[]) : [];
+    } catch {
+      return [];
+    }
   }
 
   private decrementRunning(sessionId: string, jobId: string): void {

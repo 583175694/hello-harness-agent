@@ -220,4 +220,58 @@ describe('sandbox manager', () => {
       }),
     ).rejects.toThrow(/当前沙箱资源繁忙/);
   });
+
+  it('tryWithSession skips when session is busy and succeeds once idle', async () => {
+    const manager = new SandboxManagerService(new FakeSandboxProvider(), undefined);
+    let releaseFirst!: () => void;
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+
+    const first = manager.withSession('s-busy', async () => {
+      await firstGate;
+      return 'first-done';
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(manager.isBusy('s-busy')).toBe(true);
+
+    const skipped = await manager.tryWithSession('s-busy', async () => 'should-not-run');
+    expect(skipped).toEqual({ skipped: true });
+
+    releaseFirst();
+    await expect(first).resolves.toBe('first-done');
+    expect(manager.isBusy('s-busy')).toBe(false);
+
+    const after = await manager.tryWithSession('s-busy', async () => 'ok');
+    expect(after).toEqual({ skipped: false, value: 'ok' });
+  });
+
+  it('withSession aborts immediately while queued without poisoning subsequent tasks', async () => {
+    const manager = new SandboxManagerService(new FakeSandboxProvider(), undefined);
+    let releaseFirst!: () => void;
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+
+    const first = manager.withSession('s-abort', async () => {
+      await firstGate;
+      return 'first';
+    });
+
+    const controller = new AbortController();
+    const abortedWork = vi.fn(async () => 'aborted-work');
+    const queued = manager.withSession('s-abort', abortedWork, { signal: controller.signal });
+    const third = manager.withSession('s-abort', async () => 'third');
+
+    controller.abort();
+    await expect(queued).rejects.toMatchObject({ name: 'AbortError' });
+    expect(abortedWork).not.toHaveBeenCalled();
+
+    releaseFirst();
+    await expect(first).resolves.toBe('first');
+    await expect(third).resolves.toBe('third');
+    expect(abortedWork).not.toHaveBeenCalled();
+    expect(manager.isBusy('s-abort')).toBe(false);
+  });
 });

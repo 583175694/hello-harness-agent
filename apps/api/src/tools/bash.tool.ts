@@ -166,11 +166,15 @@ export class BashTool implements AgentTool<BashInput, BashToolSuccess> {
         this.manager.acquireRunLease(context.sessionId, context.runId);
       }
       if (input.run_in_background) {
-        await this.manager.withSession(context.sessionId, async (session) => {
-          if (input.inputFiles?.length) {
-            await this.workspace.stage(context.userId, context.sessionId, session, input.inputFiles);
-          }
-        });
+        await this.manager.withSession(
+          context.sessionId,
+          async (session) => {
+            if (input.inputFiles?.length) {
+              await this.workspace.stage(context.userId, context.sessionId, session, input.inputFiles);
+            }
+          },
+          { signal: context.signal },
+        );
         this.assertEgressAllowed(input, context);
         const { jobId } = await this.jobs.startBackground({
           sessionId: context.sessionId,
@@ -187,22 +191,26 @@ export class BashTool implements AgentTool<BashInput, BashToolSuccess> {
         return { status: 'succeeded', output, logFields: { jobId } };
       }
       this.assertEgressAllowed(input, context);
-      const commandResult = await this.manager.withSession(context.sessionId, async (session) => {
-        if (input.inputFiles?.length) {
-          await this.workspace.stage(context.userId, context.sessionId, session, input.inputFiles);
-        }
-        return session.execute({
-          command: spec.command,
-          cwd: spec.cwd,
-          timeoutMs: spec.timeoutMs,
-          signal: context.signal,
-          env: mergeSandboxExecuteEnv(context.sessionId, spec.env),
-          egressBoost: context.bashEgressBoost,
-          egressBoostHosts: context.bashEgressBoost
-            ? extractHostsFromCommand(input.command)
-            : undefined,
-        });
-      });
+      const commandResult = await this.manager.withSession(
+        context.sessionId,
+        async (session) => {
+          if (input.inputFiles?.length) {
+            await this.workspace.stage(context.userId, context.sessionId, session, input.inputFiles);
+          }
+          return session.execute({
+            command: spec.command,
+            cwd: spec.cwd,
+            timeoutMs: spec.timeoutMs,
+            signal: context.signal,
+            env: mergeSandboxExecuteEnv(context.sessionId, spec.env),
+            egressBoost: context.bashEgressBoost,
+            egressBoostHosts: context.bashEgressBoost
+              ? extractHostsFromCommand(input.command)
+              : undefined,
+          });
+        },
+        { signal: context.signal },
+      );
 
       const spilled = await this.applySpill(commandResult, context);
       let collection: BashRunResult['collection'];

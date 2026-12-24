@@ -38,7 +38,7 @@ export const sandboxLimits = {
   publicCommandMaxCodePoints: 200,
   maxTtlMs: 2 * 60 * 60_000,
   jobMaxRunning: 8,
-  jobWatcherIntervalMs: 2_000,
+  jobWatcherIntervalMs: 5_000,
   jobWaitDefaultMs: 30_000,
   jobWaitMaxMs: 600_000,
   jobMaxConsecutiveWakes: 3,

@@ -8,7 +8,6 @@ import {
   type WebSession,
 } from './features/agent/model/workbench-interaction';
 import { openPolicy } from './features/agent/model/workbench-open-policy';
-import { hasContent } from './features/agent/model/workbench-selection';
 import { savePanel, restorePanel, clearPanels } from './features/agent/model/workbench-storage';
 import {
   Ellipsis,
@@ -2953,7 +2952,7 @@ function PersistentAgentApp() {
     ? (pendingInputsBySession[selectedSessionId] ?? EMPTY_PENDING_INPUTS)
     : EMPTY_PENDING_INPUTS;
   const panelState = visibleWorkbench(uiState);
-  const workbenchPresent = hasContent(panelState);
+  const workbenchPresent = Boolean(panelState);
   const workbenchOpen = Boolean(panelState?.open && workbenchPresent);
   const { sessionSidebarOpen, toggleSessionSidebar } = useWorkbenchSidebar(workbenchOpen);
   const hasRunningTask =
@@ -3023,7 +3022,7 @@ function PersistentAgentApp() {
         const currentId = selectedSessionIdRef.current;
         if (!currentId) return;
         const current = sessionStatesRef.current[currentId];
-        if (!current || !hasContent(visibleWorkbench(current))) return;
+        if (!current || !visibleWorkbench(current)) return;
         event.preventDefault();
         dispatchPanel({ type: visibleWorkbench(current)?.open ? 'close' : 'open' }, currentId);
         return;
@@ -3658,7 +3657,7 @@ export function AppShell({ previewState }: { previewState?: AgentUiState }) {
 
   const serviceLabel = SERVICE_STATE_LABELS[serviceState];
   const panelState = visibleWorkbench(uiState);
-  const workbenchPresent = hasContent(panelState);
+  const workbenchPresent = Boolean(panelState);
   const workbenchOpen = Boolean(panelState?.open && workbenchPresent);
   const { sessionSidebarOpen, toggleSessionSidebar } = useWorkbenchSidebar(workbenchOpen);
   const previewWaitingForUser =

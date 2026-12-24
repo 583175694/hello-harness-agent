@@ -8,6 +8,8 @@ import {
   visibleWorkbench,
   type WebSession,
 } from './workbench-interaction';
+import { createMotion } from '../components/town/motion';
+import { projectTown } from '../components/town/projection';
 import { runOutputs } from './workbench-selection';
 import { openPolicy } from './workbench-open-policy';
 import { savePanel, restorePanel, clearPanels } from './workbench-storage';
@@ -227,5 +229,178 @@ describe('desktop workbench intent', () => {
       expect((min * width) / 100).toBeGreaterThanOrEqual(419.99);
       expect(((100 - max) * width) / 100).toBeGreaterThanOrEqual(439.99);
     }
+  });
+});
+
+describe('session town', () => {
+  it('follows the current run across pinned history, new outputs and a new run', () => {
+    const s = session();
+    const past = changePanel(s, { type: 'focus', target: { kind: 'activity', runId: 'A' } });
+    const town = changePanel(past, { type: 'tab', view: 'town' });
+    expect(visibleWorkbench(town)).toMatchObject({ runId: 'B', activeView: 'town', open: true });
+    const completed = reconcilePanel(
+      town,
+      {
+        ...town,
+        workbench: { ...research(), artifacts: [file('b')], activityStatus: 'completed' },
+      },
+      'completed',
+      true,
+    );
+    expect(visibleWorkbench(completed)?.activeView).toBe('town');
+    expect(resumeLabel(completed)).toBeUndefined();
+    const next = startRun(completed, 'C');
+    expect(visibleWorkbench(next)).toMatchObject({
+      runId: 'C',
+      activeView: 'town',
+      open: true,
+      executions: [],
+    });
+    expect(next.panel?.viewingRunId).toBe('C');
+    expect(session().panel).toBeUndefined();
+  });
+
+  it('can open before the first tool and restore only in the selected session', () => {
+    const s = session({ ...research(), executions: [], sources: [] });
+    const opened = changePanel(s, { type: 'open' });
+    expect(visibleWorkbench(opened)).toMatchObject({ open: true, activeView: 'town' });
+    savePanel('town-user', 'one', opened);
+    expect(restorePanel('town-user', 'two', s).panel).toBeUndefined();
+    expect(restorePanel('town-user', 'one', s).panel?.activeView).toBe('town');
+    clearPanels('town-user');
+  });
+});
+
+describe('town projection', () => {
+  it('merges parallel work and ignores foreign runs', () => {
+    const running = { ...tool('1'), status: 'running' as const };
+    const w = {
+      ...research(),
+      executions: [running, { ...running, toolCallId: 'other' }, { ...running, runId: 'A' }],
+    };
+    const a = projectTown(w);
+    expect(a.people[0]?.message).toBe('搜索网页 ×2');
+    expect(a.people[0]?.tool?.toolCallId).toBe('other');
+    expect(projectTown({ ...w, activityStatus: 'paused' }).people.every((p) => !p.working)).toBe(
+      true,
+    );
+    expect(projectTown({ ...w, activityStatus: 'waiting_for_user' }).people[5]?.detail).toBe(
+      '等待你确认',
+    );
+  });
+  it('counts live versions once and excludes files from other runs', () => {
+    const w = {
+      ...research(),
+      artifacts: [
+        file('old', 'A'),
+        { ...file('v1'), seriesId: 'report' },
+        { ...file('v2'), seriesId: 'report' },
+      ],
+    };
+    expect(projectTown(w).fileCount).toBe(1);
+    expect(projectTown(w).people[4]?.output).toBe(true);
+    expect(projectTown({ ...w, artifacts: [file('old', 'A')] }).people[4]?.output).toBe(false);
+  });
+  it('reports failures without claiming that work is still running', () => {
+    const { people } = projectTown({
+      ...research(),
+      activityStatus: 'completed',
+      executions: [{ ...tool('3'), toolName: 'bash', status: 'failed' }],
+    });
+    expect(people[2]?.detail).toBe('调用失败 · 执行命令');
+    expect(people.every((p) => !p.working)).toBe(true);
+  });
+});
+
+describe('town motion', () => {
+  const start = projectTown({ ...research(), executions: [] });
+  it('routes tool discovery and external calls to different residents', () => {
+    const { people } = projectTown({
+      ...research(),
+      executions: [
+        { ...tool('1'), toolName: 'tool_search' },
+        { ...tool('2'), toolName: 'mcp__tushareMcp__index_daily' },
+      ],
+    });
+    expect(people[0]?.action).toBe('检索工具');
+    expect(people[2]?.action).toBe('查询行情');
+    expect(people[5]?.tool).toBeUndefined();
+  });
+  it.each([
+    ['mcp__tinyfish__search', 0],
+    ['mcp__docs__readPage', 1],
+    ['mcp__quotes__daily', 2],
+    ['mcp__tushareMcp__moneyflow', 2],
+    ['mcp__tushareMcp__trade_cal', 2],
+    ['mcp__postgres__execute_sql', 2],
+    ['mcp__art__generate-image', 3],
+    ['mcp__drive__upload_file', 4],
+    ['mcp__other__ping', 5],
+    ['external_tool', 5],
+  ] as const)('assigns %s consistently while running and in history', (toolName, id) => {
+    for (const status of ['running', 'completed'] as const) {
+      const t = { ...tool('m'), toolName, status };
+      const { people } = projectTown({ ...research(), executions: [t], activityStatus: status });
+      expect(people[id]?.tool).toBe(t);
+      expect(people[id]?.working).toBe(status === 'running');
+    }
+  });
+  it('returns to the data room before handing off a fast market result', () => {
+    const step = createMotion(start);
+    for (let i = 0; i < 35; i++) step(start, 0.1);
+    const market = projectTown({
+      ...research(),
+      executions: [{ ...tool('a'), toolName: 'mcp__tushareMcp__index_daily' }],
+    });
+    const frames = Array.from({ length: 85 }, () => step(market, 0.1));
+    const desk = frames.findIndex((f) => f[2]?.x === 716 && f[2].hint === '查询行情完成');
+    expect(desk).toBeGreaterThan(0);
+    expect(frames.findIndex((f) => f[2]?.hint === '交结果')).toBeGreaterThan(desk + 8);
+    expect(frames.some((f) => f[5]?.prop === 2)).toBe(true);
+  });
+  it('walks to a meeting and transfers the prop only once for a burst of searches', () => {
+    const step = createMotion(start);
+    const ticks = Array.from({ length: 150 }, (_, i) =>
+      step(
+        projectTown({
+          ...research(),
+          executions: [{ ...tool('1'), toolCallId: String(Math.min(i, 30)) }],
+        }),
+        0.05,
+      ),
+    );
+    expect(ticks[2]?.[0]).toMatchObject({ moving: false, hint: '搜索网页完成' });
+    expect(ticks[21]?.[0]?.moving).toBe(true);
+    expect(ticks[52]?.[0]).toMatchObject({ direction: 'east', prop: 0, hint: '交资料' });
+    expect(ticks[52]?.[5]).toMatchObject({ direction: 'west', hideBubble: true });
+    expect(ticks[70]?.[5]).toMatchObject({ prop: 0, hint: '收到啦' });
+    expect(ticks[70]?.[0]?.prop).toBeUndefined();
+    expect(ticks.slice(95).every((f) => f[5]?.prop !== 0)).toBe(true);
+  });
+  it('freezes on pause and never hands off failed results', () => {
+    const step = createMotion(start);
+    const a = step(start, 0.1);
+    expect(step({ ...start, live: false }, 0.1)[0]).toMatchObject({
+      ...a[0],
+      moving: false,
+      direction: 'south',
+    });
+    const failed = projectTown({ ...research(), executions: [{ ...tool('1'), status: 'failed' }] });
+    expect(step(failed, 0.1)[0]?.hint).toBe('调用失败');
+    expect(Array.from({ length: 50 }, () => step(failed, 0.1)).every((f) => f[5]?.prop !== 0)).toBe(
+      true,
+    );
+  });
+  it('finishes delivery after completion without replaying it on history open', () => {
+    const step = createMotion(start);
+    const done = projectTown({
+      ...research(),
+      artifacts: [file('brief')],
+      activityStatus: 'completed',
+    });
+    const ticks = Array.from({ length: 180 }, () => step(done, 0.1));
+    expect(ticks.some((f) => f[3]?.hint === '交文件' && f[3]?.prop === 4)).toBe(true);
+    expect(ticks.some((f) => f[4]?.hint === '收到啦' && f[4]?.prop === 4)).toBe(true);
+    expect(ticks.at(-1)).toEqual(createMotion(done)(done, 0.1));
   });
 });

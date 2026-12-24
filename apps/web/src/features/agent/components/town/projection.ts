@@ -1,0 +1,150 @@
+import type { WorkbenchState, ToolCallView } from '../../model/types';
+import { runOutputs } from '../../model/workbench-selection';
+
+// The order matches the six rows of people.png.
+export const residents = [
+  ['小麦', '检索'],
+  ['小悠', '阅读'],
+  ['阿森', '计算'],
+  ['小葵', '创作'],
+  ['阿枫', '交付'],
+  ['小满', '统筹'],
+] as const;
+
+const jobs = new Map<string, [number, string]>(
+  Object.entries<[number, string]>({
+    tool_search: [0, '检索工具'],
+    deferred_search: [0, '检索工具'],
+    external_tool: [5, '协调工具'],
+    image_search: [0, '搜索图片'],
+    list_mcp_resources: [0, '查找资源'],
+    list_mcp_resource_templates: [0, '查找资源'],
+    read_mcp_resource: [1, '读取资源'],
+    get_current_time: [5, '核对时间'],
+    web_search: [0, '搜索网页'],
+    search_file: [0, '搜索文件'],
+    web_fetch: [1, '阅读网页'],
+    read_file: [1, '阅读文件'],
+    read_file_lines: [1, '阅读文件'],
+    bash: [2, '执行命令'],
+    execute_command: [2, '执行命令'],
+    create_file: [3, '生成文件'],
+    create_report: [3, '撰写报告'],
+    ppt_export: [3, '导出演示文稿'],
+    update_plan: [5, '制定计划'],
+  }),
+);
+const statusText = {
+  queued: '排队中',
+  running: '运行中',
+  waiting: '等待中',
+  final_answer: '正在回答',
+  completed: '已完成',
+  failed: '运行失败',
+  cancelling: '取消中',
+  cancelled: '已取消',
+  paused: '已暂停',
+  waiting_for_user: '等待你确认',
+  pause_requested: '暂停中',
+  resuming: '恢复中',
+};
+// Workbench stores MCP public names in both live events and restored history.
+// Match the operation separately so a server's name cannot override a specific action.
+type Job = [number, string];
+const rules: [RegExp, Job][] = [
+  [/(?:upload|export|send|publish|deliver|share)/, [4, '交付文件']],
+  [/(?:search|lookup|find|discover|list)/, [0, '检索信息']],
+  [
+    /(?:daily|quotes?|stock|moneyflow|trade_cal|stk|kline|market|realtime|price|index|fina)/,
+    [2, '查询行情'],
+  ],
+  [/(?:sql|query|calculate|compute|aggregate|analyze|analyse|execute|run|stats)/, [2, '分析数据']],
+  [/(?:read|fetch|download|extract|scrape|crawl|open|get)/, [1, '读取资料']],
+  [/(?:create|generate|render|draw|write|compose|design|build)/, [3, '创作内容']],
+];
+const capabilities: [RegExp, Job][] = rules.map(([pattern, job]) => [
+  new RegExp('(?:^|_)' + pattern.source + '(?:_|$)'),
+  job,
+]);
+function assignment(tool: ToolCallView): Job {
+  const name = tool.toolName
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .replaceAll('-', '_')
+    .toLowerCase();
+  if (tool.market || name.startsWith('tushare_')) return [2, '查询行情'];
+  const mcp = /^mcp__(.+?)__(.+)$/.exec(name);
+  if (!mcp) return jobs.get(name) ?? [5, '处理任务'];
+  const server = mcp[1]!,
+    operation = mcp[2]!;
+  const known = jobs.get(operation);
+  if (known) return known;
+  const match = capabilities.find(([pattern]) => pattern.test(operation));
+  if (match) return match[1];
+  if (/tushare|quotes|eastmoney|akshare|ifind/.test(server)) return [2, '查询行情'];
+  if (/postgres|mysql|sqlite|clickhouse|database/.test(server)) return [2, '分析数据'];
+  return [5, '协调工具'];
+}
+const active = (t: ToolCallView) =>
+  ['pending', 'running', 'waiting', 'cancelling'].includes(t.status);
+export function projectTown(w: WorkbenchState) {
+  const status = w.activeInterrupt ? 'waiting_for_user' : w.activityStatus;
+  const live = status === 'running' || status === 'final_answer' || status === 'resuming';
+  // A live revision may arrive before the series snapshot marks its predecessor obsolete.
+  const fileCount = new Set(
+    runOutputs(w).map((a) => (a.seriesId ? 'series:' + a.seriesId : 'file:' + a.artifactId)),
+  ).size;
+  const current = w.plan?.plan.find((s) => s.status === 'in_progress');
+  const groups: ToolCallView[][] = residents.map(() => []);
+  for (const tool of w.executions) {
+    if (tool.runId !== w.runId) continue;
+    groups[assignment(tool)[0]]!.push(tool);
+  }
+  const people = residents.map(([name, role], id) => {
+    const history = groups[id]!;
+    const running = history.filter(active);
+    const tool = running.at(-1) ?? history.at(-1);
+    const busy = live && running.length > 0;
+    const action = tool ? assignment(tool)[1] : '处理任务';
+    const job = busy ? action + (running.length > 1 ? ' ×' + running.length : '') : undefined;
+    const output = id === 4 && fileCount > 0;
+    const lead = id === 5;
+    let message = job;
+    if (output && !job) message = fileCount + ' 个文件就绪';
+    else if (lead && !job) {
+      if (!live) message = status ? statusText[status] : undefined;
+      else if (w.controlPhase === 'final_answer' || status === 'final_answer') message = '整理回答';
+      else message = current ? '推进计划' : '处理任务';
+    }
+    const working = busy || (live && lead);
+    let detail = message ?? '待命';
+    if (!message && tool) {
+      let outcome = '已完成';
+      if (tool.status === 'failed') outcome = '调用失败';
+      else if (tool.status === 'cancelled') outcome = '已取消';
+      else if (active(tool)) outcome = status ? statusText[status] : '已停止';
+      detail = outcome + ' · ' + action;
+    }
+    const lastResult = history.findLast((t) => t.status === 'completed' || t.status === 'failed');
+    return {
+      name,
+      role,
+      id,
+      lastResult,
+      resultAction: lastResult ? assignment(lastResult)[1] : undefined,
+      message,
+      working,
+      detail,
+      tool,
+      output,
+      action,
+    };
+  });
+  return {
+    people,
+    finished: status === 'completed',
+    fileCount,
+    status: status ? statusText[status] : '任务记录',
+    live,
+    current,
+  };
+}

@@ -1,3 +1,4 @@
+import type { WorkspaceView } from '../model/types';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 
 import {
@@ -42,7 +43,7 @@ export function AgentSplitLayout({
   onWorkbenchClose,
 }: {
   /** 仅在打开时选择初始分栏比例。 */
-  initialView?: 'tool_results' | 'deliverables';
+  initialView?: WorkspaceView;
   waiting?: boolean;
   workbenchPresent: boolean;
   /** 用户是否展开工作台 */

@@ -43,7 +43,12 @@ export function restorePanel(user: string, id: string, s: WebSession): WebSessio
       viewingRunId: runId,
       open: x.open,
       followMode: x.followMode === 'pinned' ? 'pinned' : 'auto',
-      activeView: x.activeView === 'deliverables' ? 'deliverables' : 'tool_results',
+      activeView:
+        x.activeView === 'town'
+          ? 'town'
+          : x.activeView === 'deliverables'
+            ? 'deliverables'
+            : 'tool_results',
       thisRunOnly: x.thisRunOnly === true,
       openedFor: typeof x.openedFor === 'string' ? x.openedFor : undefined,
       focusTarget:

@@ -46,8 +46,8 @@ export type PreviewState =
   | 'fetch-running'
   | 'fetch-candidate'
   | 'fetch-failed';
-/** C5 Workbench Tab：workbench | 文件（内部 id：tool_results | deliverables） */
-export type WorkspaceView = 'tool_results' | 'deliverables';
+/** 工作台视图 */
+export type WorkspaceView = 'tool_results' | 'deliverables' | 'town';
 export type ActivityStatus =
   | 'queued'
   | 'final_answer'

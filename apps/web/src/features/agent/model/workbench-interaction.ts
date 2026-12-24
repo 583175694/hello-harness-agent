@@ -46,6 +46,14 @@ export function visibleWorkbench(s: WebSession): WorkbenchState | undefined {
   const p = s.panel;
   const current = s.workbench;
   if (!p) return current;
+  if (p.activeView === 'town' && current)
+    return {
+      ...current,
+      activeView: 'town',
+      open: p.open,
+      followMode: 'pinned',
+      focusTarget: undefined,
+    };
   const w = byRun(s, p.viewingRunId) ?? current;
   if (!w) return;
   const files = current?.artifacts ?? w.artifacts;
@@ -64,7 +72,7 @@ export function visibleWorkbench(s: WebSession): WorkbenchState | undefined {
     ...w,
     artifacts: files,
     artifactSeries: series,
-    open: p.open && hasContent({ ...w, artifacts: files, artifactSeries: series }),
+    open: p.open,
     activeView:
       hasFiles && (p.activeView === 'deliverables' || (!w.executions.length && !w.sources.length))
         ? 'deliverables'
@@ -95,6 +103,7 @@ export function changePanel(s: WebSession, action: PanelAction): WebSession {
   if (action.type === 'close')
     return { ...s, panel: { ...p, open: false }, autoOpenSuppressedRunIds: [run] };
   if (action.type === 'open') {
+    if (!hasContent(w)) return changePanel(s, { type: 'tab', view: 'town' });
     if (!s.panel && runOutputs(w).length) return { ...s, panel: follow(w, 'deliverables') };
     return { ...s, panel: { ...p, open: true } };
   }
@@ -117,7 +126,7 @@ export function changePanel(s: WebSession, action: PanelAction): WebSession {
         ? 'tool_results'
         : 'deliverables';
   const last = viewed.executions.at(-1);
-  const viewingRunId = target?.runId ?? viewed.runId;
+  const viewingRunId = view === 'town' ? w.runId : (target?.runId ?? viewed.runId);
   return {
     ...s,
     panel: {
@@ -152,7 +161,7 @@ function hasNewFile(w: WorkbenchState, p: Panel) {
 export function resumeLabel(s: WebSession): string | undefined {
   const w = s.workbench,
     p = s.panel;
-  if (!p?.open || p.followMode !== 'pinned' || !w) return;
+  if (!p?.open || p.activeView === 'town' || p.followMode !== 'pinned' || !w) return;
   const changed = p.baselineRun !== w.runId;
   const newFile = hasNewFile(w, p);
   const count = new Set(
@@ -177,6 +186,7 @@ export function reconcilePanel(
   const w = next.workbench;
   let p = prev.panel;
   if (!w) return { ...next, panel: p };
+  if (p?.activeView === 'town') return { ...next, panel: { ...p, viewingRunId: w.runId } };
   if (p && (!p.open || p.followMode === 'auto') && p.viewingRunId !== w.runId) p = undefined;
   if (p && p.viewingRunId !== w.runId && !byRun(next, p.viewingRunId)) p = undefined;
   if (p?.followMode === 'pinned' && p.baselineRun !== w.runId) p = { ...p, ...baseline(w) };

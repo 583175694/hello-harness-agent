@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>小镇素材生成器</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0 auto;
+      padding: 32px 18px;
+      max-width: 1156px;
+      color: #30362e;
+      background: #faf8ef;
+      font:
+        15px/1.6 system-ui,
+        sans-serif;
+    }
+    h1 {
+      font-size: 24px;
+      margin: 0;
+    }
+    h2 {
+      font-size: 18px;
+      margin: 0;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin: 32px 0 14px;
+    }
+    small {
+      font: 14px monospace;
+      color: #636d60;
+    }
+    a {
+      color: white;
+      background: #306445;
+      padding: 7px 16px;
+      border-radius: 6px;
+      text-decoration: none;
+    }
+    a:hover {
+      background: #244b34;
+    }
+    canvas {
+      display: block;
+      image-rendering: pixelated;
+      width: 100%;
+      height: auto;
+    }
+    #people canvas {
+      width: min(100%, 384px);
+      margin: auto;
+      background: repeating-conic-gradient(#e4e5dc 0 25%, #f3f3ea 0 50%) 0 0 / 32px 32px;
+    }
+  </style>
+  <h1>小镇素材生成器</h1>
+  <section id="map">
+    <header>
+      <h2>小镇全景 <small>1120 × 630</small></h2>
+      <a download="map.png">导出地图</a>
+    </header>
+  </section>
+  <section id="people">
+    <header>
+      <h2>角色图集 <small>96 × 192</small></h2>
+      <a download="people.png">导出角色</a>
+    </header>
+    <p>
+      每格 32 × 32 像素，从左到右为正面、右侧和背面。从上到下为小麦、小悠、阿森、小葵、阿枫、小满。
+    </p>
+  </section>
+  <script src="map.js"></script>
+  <script src="people.js"></script>
+  <script>
+    function show(id, canvas) {
+      const section = document.getElementById(id);
+      section.append(canvas);
+      section.querySelector('a').href = canvas.toDataURL('image/png');
+    }
+    show('map', drawTownMap());
+    show('people', drawTownPeople());
+  </script>
+</html>

@@ -45,6 +45,7 @@ import {
 } from './deliverable-document-preview';
 import { useConfirm } from '../../../components/ui/confirm-provider';
 
+const Town = lazy(() => import('./town/town'));
 const LazyMarketPoint = lazy(() => import('../slots/market/market-point'));
 import {
   DropdownMenu,
@@ -81,15 +82,18 @@ import { isMcpPublicToolName } from '../model/tool-copy';
 
 const WORKBENCH_TABS: Array<{ id: WorkspaceView; label: string }> = [
   { id: 'tool_results', label: AGENT_UI_COPY.workbenchTabLabels.toolResults },
+  { id: 'town', label: '小镇' },
   { id: 'deliverables', label: AGENT_UI_COPY.workbenchTabLabels.deliverables },
 ];
 
 const WORKBENCH_TAB_PANEL_ID: Record<WorkspaceView, string> = {
+  town: 'workbench-panel-town',
   tool_results: 'workbench-panel-tool-results',
   deliverables: 'workbench-panel-deliverables',
 };
 
 const WORKBENCH_VIEW_ARIA_LABEL: Record<WorkspaceView, string> = {
+  town: '小镇',
   tool_results: AGENT_UI_COPY.workbenchTabLabels.toolResults,
   deliverables: AGENT_UI_COPY.workbenchTabLabels.deliverables,
 };
@@ -189,6 +193,7 @@ function workbenchShellPropsAreEqual(
     a.title === b.title &&
     a.subtitle === b.subtitle &&
     a.activityStatus === b.activityStatus &&
+    a.controlPhase === b.controlPhase &&
     a.executions === b.executions &&
     a.sources === b.sources &&
     a.artifacts === b.artifacts &&
@@ -344,7 +349,7 @@ export const WorkbenchShell = memo(function WorkbenchShell({
                 intent.current = false;
                 if (state.activeView === 'tool_results' && currentTool)
                   onExecutionSelect(currentTool);
-                else if (state.focusTarget?.kind === 'artifact')
+                else if (state.activeView === 'deliverables' && state.focusTarget?.kind === 'artifact')
                   onSelectArtifact?.(state.focusTarget.artifactId);
               }}
               className="workbench-tabpanel workbench-tabpanel--animated min-h-0 flex-1 overflow-y-auto"
@@ -352,7 +357,11 @@ export const WorkbenchShell = memo(function WorkbenchShell({
               id={WORKBENCH_TAB_PANEL_ID[state.activeView]}
               aria-labelledby={`workbench-tab-${state.activeView}`}
             >
-              <WorkbenchActiveView
+              {state.activeView === 'town' ? (
+                <Suspense fallback={<div>正在加载小镇…</div>}>
+                  <Town key={state.runId} state={state} onTool={onExecutionSelect} onFiles={() => onViewChange('deliverables')} />
+                </Suspense>
+              ) : <WorkbenchActiveView
                 state={state}
                 toolIndex={toolIndex}
                 onReviseArtifact={onReviseArtifact}
@@ -361,7 +370,7 @@ export const WorkbenchShell = memo(function WorkbenchShell({
                 thisRunOnly={thisRunOnly}
                 onArtifactDetailClose={onArtifactDetailClose}
                 onDownloadAll={onDownloadAll}
-              />
+              />}
             </div>
             {showResumeAutoFollow || resumeText ? (
               <div className="workbench-follow-resume-float">

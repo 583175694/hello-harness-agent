@@ -806,8 +806,12 @@ describe('Workbench views', () => {
       name: AGENT_UI_COPY.workbenchTabLabels.deliverables,
     });
 
+    const townTab = screen.getByRole('tab', { name: '小镇' });
     liveTab.focus();
     fireEvent.keyDown(liveTab, { key: 'ArrowRight' });
+    expect(onViewChange).toHaveBeenLastCalledWith('town');
+    expect(townTab).toHaveFocus();
+    fireEvent.keyDown(townTab, { key: 'ArrowRight' });
     expect(onViewChange).toHaveBeenCalledWith('deliverables');
     expect(deliverablesTab).toHaveFocus();
 

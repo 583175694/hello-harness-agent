@@ -124,13 +124,21 @@ export function projectTown(w: WorkbenchState) {
       else if (active(tool)) outcome = status ? statusText[status] : '已停止';
       detail = outcome + ' · ' + action;
     }
-    const lastResult = history.findLast((t) => t.status === 'completed' || t.status === 'failed');
+    const results = history
+      .filter((t) => t.status === 'completed' || t.status === 'failed')
+      .map((t) => ({
+        id: t.toolCallId,
+        success: t.status === 'completed',
+        action: assignment(t)[1],
+      }));
+    const completed = results.filter((r) => r.success).length;
+    if (completed > 1) detail += ' · 累计 ' + completed + ' 次';
     return {
       name,
       role,
       id,
-      lastResult,
-      resultAction: lastResult ? assignment(lastResult)[1] : undefined,
+      results,
+      completed,
       message,
       working,
       detail,

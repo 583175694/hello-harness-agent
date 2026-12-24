@@ -377,6 +377,71 @@ describe('town motion', () => {
     expect(ticks[70]?.[0]?.prop).toBeUndefined();
     expect(ticks.slice(95).every((f) => f[5]?.prop !== 0)).toBe(true);
   });
+  it('counts out-of-order completions exactly once and batches them at the desk', () => {
+    const step = createMotion(start);
+    const batch = (done: number) =>
+      projectTown({
+        ...research(),
+        executions: ['a', 'b', 'c'].map((id, i) => ({
+          ...tool(id),
+          toolName: 'web_search',
+          status: i >= 3 - done ? 'completed' : 'running',
+        })),
+      });
+    for (let i = 1; i <= 3; i++) {
+      const snapshot = batch(i);
+      expect(snapshot.people[0]?.completed).toBe(i);
+      step(snapshot, 0.1);
+    }
+    const ticks = Array.from({ length: 100 }, () => step(batch(3), 0.1));
+    expect(ticks[0]?.[0]?.hint).toBe('累计完成 3 项');
+    expect(ticks.some((f) => f[0]?.hint === '汇总 3 项')).toBe(true);
+    expect(ticks.slice(50).every((f) => f[5]?.prop !== 0)).toBe(true);
+  });
+  it('keeps an in-progress handoff when a file appears and finishes both after the run', () => {
+    const step = createMotion(start);
+    const work = projectTown({ ...research(), executions: [tool('1')] });
+    for (let i = 0; i < 23; i++) step(work, 0.1);
+    const done = projectTown({
+      ...research(),
+      executions: [tool('1')],
+      artifacts: [file('pdf')],
+      activityStatus: 'completed',
+    });
+    const ticks = Array.from({ length: 160 }, () => step(done, 0.1));
+    expect(ticks[0]?.[0]?.hint).toBe('交资料');
+    expect(ticks[0]?.[3]?.hint).toBe('送文件');
+    expect(ticks.some((f) => f[5]?.prop === 0)).toBe(true);
+    expect(ticks.some((f) => f[4]?.prop === 4 && f[4]?.hint === '收到啦')).toBe(true);
+    expect(ticks.at(-1)).toEqual(createMotion(done)(done, 0.1));
+  });
+  it('retains new work after a swap but expires stale batches without replay', () => {
+    const calls = (ids: string[]) =>
+      projectTown({
+        ...research(),
+        executions: ids.map((id) => ({ ...tool(id), toolName: 'web_search' })),
+      });
+    const step = createMotion(start);
+    const first = calls(['first']);
+    for (let i = 0; i < 34; i++) step(first, 0.1);
+    const next = calls(['first', 'second']);
+    const ticks = Array.from({ length: 120 }, () => step(next, 0.1));
+    expect(ticks[0]?.[5]?.prop).toBe(0);
+    expect(ticks.slice(40).some((f) => f[5]?.prop === 0)).toBe(true);
+    const long = projectTown({
+      ...research(),
+      executions: [tool('1'), { ...tool('1'), toolCallId: 'slow', status: 'running' }],
+    });
+    const expire = createMotion(start);
+    for (let i = 0; i < 120; i++) expire(long, 0.1);
+    const failed = projectTown({
+      ...research(),
+      executions: [tool('1'), { ...tool('1'), toolCallId: 'slow', status: 'failed' }],
+    });
+    expect(
+      Array.from({ length: 80 }, () => expire(failed, 0.1)).every((f) => f[5]?.prop !== 0),
+    ).toBe(true);
+  });
   it('freezes on pause and never hands off failed results', () => {
     const step = createMotion(start);
     const a = step(start, 0.1);

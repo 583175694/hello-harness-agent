@@ -24,8 +24,9 @@ const streets = [
   street(3, [452, 339], [487, 339], [487, 284], [487, 239], [519, 239]),
   street(3, [191, 346], [183, 304], [183, 210], [398, 210], [519, 210], [519, 239]),
   street(3, [716, 350], [695, 350], [695, 285], [695, 239], [583, 239]),
-  street(2, [940, 116], [940, 208], [752, 208], [583, 208], [583, 239]),
-  street(3, [144, 538], [144, 449], [341, 449], [341, 240], [551, 239]),
+  // File exchange takes place west of the library, clear of the coordinator.
+  street(2, [940, 116], [940, 204], [752, 204], [373, 204], [373, 239]),
+  street(3, [144, 538], [144, 449], [341, 449], [341, 239]),
   street(1, [551, 125], [551, 182], [551, 239]),
 ];
 export const home = (id: number) => streets[id]!.at(0);
@@ -37,8 +38,13 @@ export type Frame = {
   prop?: number;
   hint?: string;
   hideBubble?: boolean;
+  settling?: boolean;
 };
-type Meeting = { from: number; to: number; arrived: number };
+type Meeting = { from: number; to: number; arrived: number; count: number };
+type Batch = { desk: number; age: number; count: number };
+const MAX_WAIT = 10;
+const SWAP = 1;
+const GOODBYE = 2.1;
 const side = (dx: number, dy: number) =>
   Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'east' : 'west') : dy > 0 ? 'south' : 'north';
 export function createMotion(initial: Snapshot) {
@@ -47,61 +53,77 @@ export function createMotion(initial: Snapshot) {
     outside: true,
     wait: i * 0.55,
     recent: 0,
-    last: initial.live ? undefined : initial.people[i]!.lastResult?.toolCallId,
     label: '',
   }));
-  let meeting: Meeting | undefined;
-  const pending = new Map<number, number>();
-  let delivered = initial.fileCount;
+  const seen = new Set(initial.people.flatMap((p) => p.results.map((r) => r.id)));
+  let previous = initial;
+  // All reports share one recipient. File delivery has two separate actors and its own route.
+  let report: Meeting | undefined;
+  let delivery: Meeting | undefined;
+  const pending = new Map<number, Batch>();
   let cooldown = 0;
-  // This is a visual handoff only. Never delay the tool list or file availability.
-  return function step(state: Snapshot, dt: number): Frame[] {
-    const live = state.live;
-    const finished = state.finished;
-    if (!live) {
-      pending.clear();
-      if (!finished || meeting?.to !== 4) meeting = undefined;
-    }
+  let ending = 0;
+  function ingest(state: Snapshot) {
+    if (state === previous) return;
     for (const p of state.people) {
       const w = walkers[p.id]!;
-      const result = p.lastResult;
-      if (result && result.toolCallId !== w.last) {
-        w.last = result.toolCallId;
-        if (live) {
-          w.recent = 3.8;
-          w.label = result.status === 'failed' ? '调用失败' : p.resultAction + '完成';
-          if (
-            result.status === 'completed' &&
-            p.id < 3 &&
-            meeting?.from !== p.id &&
-            !pending.has(p.id)
-          )
-            pending.set(p.id, 0.85);
+      for (const result of p.results) {
+        if (seen.has(result.id)) continue;
+        seen.add(result.id);
+        if (!state.live && !state.finished) continue;
+        w.recent = 3.8;
+        w.label = !result.success
+          ? '调用失败'
+          : p.completed > 1
+            ? '累计完成 ' + p.completed + ' 项'
+            : result.action + '完成';
+        if (!result.success || p.id >= 3) continue;
+        // Before the swap, the sender can take more results on this trip.
+        if (report?.from === p.id && report.arrived < SWAP) {
+          report.count++;
+          continue;
         }
+        const batch = pending.get(p.id) ?? { age: 0, desk: 0, count: 0 };
+        batch.count++;
+        pending.set(p.id, batch);
       }
     }
-    if (state.fileCount > delivered && (live || finished)) {
-      meeting = { from: 3, to: 4, arrived: 0 };
+    if (state.fileCount > previous.fileCount && (state.live || state.finished)) {
+      delivery ??= { from: 3, to: 4, arrived: 0, count: 0 };
+      delivery.count += state.fileCount - previous.fileCount;
+    }
+    previous = state;
+  }
+  return function step(state: Snapshot, dt: number): Frame[] {
+    const { live, finished } = state;
+    ingest(state);
+    if (!live && !finished) {
       pending.clear();
+      report = delivery = undefined;
     }
-    delivered = state.fileCount;
+    // Give one ready batch a short chance to leave. Never drain a backlog after completion.
+    if (finished) {
+      ending += dt;
+      if (report || ending > 1.2) pending.clear();
+    }
     cooldown = Math.max(0, cooldown - dt);
-    // Even a sub-frame MCP call gets a moment at the desk before the handoff.
-    for (const [id, remaining] of pending) {
-      if (walkers[id]!.distance === 0) pending.set(id, remaining - dt);
-    }
-    if (!meeting && live && !cooldown) {
-      const from = [...pending.keys()].find((id) => pending.get(id)! <= 0);
-      if (from !== undefined) {
-        pending.delete(from);
-        meeting = { from, to: 5, arrived: 0 };
+    for (const [id, batch] of pending) {
+      batch.age += dt;
+      if (batch.age > MAX_WAIT) {
+        pending.delete(id);
+        continue;
+      }
+      if (walkers[id]!.distance === 0) batch.desk += dt;
+      if (!report && !cooldown && batch.desk >= 0.85 && !state.people[id]!.working) {
+        pending.delete(id);
+        report = { from: id, to: 5, arrived: 0, count: batch.count };
       }
     }
-    const pair = meeting;
+    const meetings = [report, delivery].filter((m): m is Meeting => !!m);
     const frames = walkers.map((w, i): Frame => {
       const route = streets[i]!,
         p = state.people[i]!;
-      const partner = pair && (i === pair.from || i === pair.to);
+      const partner = meetings.some((pair) => i === pair.from || i === pair.to);
       const old = route.at(w.distance);
       w.recent = live ? Math.max(0, w.recent - dt) : 0;
       let target = w.distance;
@@ -145,7 +167,7 @@ export function createMotion(initial: Snapshot) {
       if (p.working || p.output || w.recent) frame.prop = i;
       return frame;
     });
-    if (pair) {
+    for (const pair of meetings) {
       const a = frames[pair.from]!,
         b = frames[pair.to]!;
 
@@ -153,26 +175,32 @@ export function createMotion(initial: Snapshot) {
         (i) => walkers[i]!.distance === streets[i]!.length,
       );
       if (!arrived) {
-        a.hint = pair.to === 4 ? '送文件' : '送资料';
+        a.hint =
+          pair.to === 4 ? '送文件' : pair.count > 1 ? '汇总 ' + pair.count + ' 项' : '送资料';
         b.hideBubble = Math.abs(a.x - b.x) < 100 && Math.abs(a.y - b.y) < 28;
       }
       if (arrived) {
         pair.arrived += dt;
         a.direction = a.x < b.x ? 'east' : 'west';
         b.direction = a.x < b.x ? 'west' : 'east';
-        a.hideBubble = pair.arrived >= 1;
+        a.hideBubble = pair.arrived >= SWAP;
         b.hideBubble = !a.hideBubble;
         a.hint = ['交资料', '交笔记', '交结果', '交文件'][pair.from];
         b.hint = '收到啦';
       }
       const prop = pair.to === 4 ? 4 : pair.from;
-      a.prop = pair.arrived < 1 ? prop : undefined;
-      b.prop = pair.arrived >= 1 ? prop : undefined;
-      if (pair.arrived >= 2.1) {
-        meeting = undefined;
-        cooldown = 1.6;
+      a.prop = pair.arrived < SWAP ? prop : undefined;
+      b.prop = pair.arrived >= SWAP ? prop : undefined;
+      if (pair.arrived >= GOODBYE) {
+        if (pair === delivery) delivery = undefined;
+        else {
+          report = undefined;
+          cooldown = 1.6;
+        }
       }
     }
+    // Keep the clock awake when a completed run still has a short desk hold.
+    if (finished && pending.size) for (const id of pending.keys()) frames[id]!.settling = true;
     return frames;
   };
 }

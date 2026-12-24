@@ -31,7 +31,8 @@ function useWalkers(snapshot: Snapshot) {
         const state = current.current;
         const next = step(state, dt);
         setFrames(next);
-        if (!state.live && !next.some((f) => f.moving || f.hideBubble !== undefined)) return;
+        if (!state.live && !next.some((f) => f.moving || f.settling || f.hideBubble !== undefined))
+          return;
       }
       raf = requestAnimationFrame(tick);
     };

@@ -83,6 +83,28 @@ export class FakeSandboxSession implements SandboxSession {
     input: SandboxCommandInput,
     started: number,
   ): Promise<SandboxCommandResult> {
+    if (
+      input.command.includes('.harness/jobs') &&
+      input.command.includes('meta.json') &&
+      input.command.includes('glob.glob')
+    ) {
+      const prefix = `${SANDBOX_WORKSPACE_ROOT}/.harness/jobs/`;
+      const metas: unknown[] = [];
+      for (const [key, entry] of [...this.files.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+        if (!key.startsWith(prefix) || !key.endsWith('/meta.json')) continue;
+        if (entry.kind !== 'regular_file' || !entry.data) continue;
+        try {
+          metas.push(JSON.parse(Buffer.from(entry.data).toString('utf8')));
+        } catch {
+          // ignore invalid json
+        }
+      }
+      return this.result(input, {
+        exitCode: 0,
+        stdout: JSON.stringify(metas),
+        durationMs: Date.now() - started,
+      });
+    }
     if (input.command.includes('ls -1') && input.command.includes('.harness/jobs')) {
       const prefix = `${SANDBOX_WORKSPACE_ROOT}/.harness/jobs/`;
       const ids = new Set<string>();
@@ -113,13 +135,16 @@ export class FakeSandboxSession implements SandboxSession {
       return this.result(input, { exitCode: 0, stdout: text, durationMs: Date.now() - started });
     }
     if (input.command.includes("m['status']='killed'") && input.command.includes('.harness/jobs/')) {
-      const jobId = input.command.match(/\.harness\/jobs\/([^/]+)/)?.[1];
+      const jobId = input.command.match(/\.harness\/jobs\/([^/"'\s]+)/)?.[1];
       if (jobId) {
         const metaPath = `${SANDBOX_WORKSPACE_ROOT}/.harness/jobs/${jobId}/meta.json`;
         const file = this.files.get(metaPath);
         if (file?.data) {
           const meta = JSON.parse(Buffer.from(file.data).toString('utf8')) as Record<string, unknown>;
           meta.status = 'killed';
+          if (input.command.includes("m['completionReported']=True")) {
+            meta.completionReported = true;
+          }
           await this.upload({
             path: metaPath,
             data: Buffer.from(JSON.stringify(meta), 'utf8'),
@@ -204,7 +229,7 @@ export class FakeSandboxSession implements SandboxSession {
   }
 
   private async runBackgroundJob(command: string): Promise<void> {
-    const jobMatch = command.match(/\.harness\/jobs\/([^/]+)/);
+    const jobMatch = command.match(/\.harness\/jobs\/([^/"'\s]+)/);
     const jobId = jobMatch?.[1];
     if (!jobId) return;
     const jobDir = `/workspace/.harness/jobs/${jobId}`;

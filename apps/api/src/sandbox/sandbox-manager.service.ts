@@ -11,7 +11,8 @@ type SessionEntry = {
   sessionId: string;
   session?: SandboxSession;
   creating?: Promise<SandboxSession>;
-  queue: Promise<unknown>;
+  queue: Promise<void>;
+  activeCount: number;
   runLeases: Set<string>;
   runningJobCount: number;
   hardExpiresAtMs: number;
@@ -75,8 +76,31 @@ export class SandboxManagerService implements OnModuleDestroy {
     });
   }
 
-  async withSession<T>(sessionId: string, work: (session: SandboxSession) => Promise<T>): Promise<T> {
-    return this.enqueue(sessionId, async () => this.runWithAutoRecreate(sessionId, work));
+  isBusy(sessionId: string): boolean {
+    return (this.sessions.get(sessionId)?.activeCount ?? 0) > 0;
+  }
+
+  async withSession<T>(
+    sessionId: string,
+    work: (session: SandboxSession) => Promise<T>,
+    options?: { signal?: AbortSignal },
+  ): Promise<T> {
+    return this.enqueue(
+      sessionId,
+      async () => this.runWithAutoRecreate(sessionId, work),
+      options?.signal,
+    );
+  }
+
+  async tryWithSession<T>(
+    sessionId: string,
+    work: (session: SandboxSession) => Promise<T>,
+  ): Promise<{ skipped: true } | { skipped: false; value: T }> {
+    if (this.isBusy(sessionId)) {
+      return { skipped: true };
+    }
+    const value = await this.withSession(sessionId, work);
+    return { skipped: false, value };
   }
 
   private async runWithAutoRecreate<T>(
@@ -234,14 +258,58 @@ export class SandboxManagerService implements OnModuleDestroy {
     return count;
   }
 
-  private enqueue<T>(sessionId: string, work: () => Promise<T>): Promise<T> {
+  private createAbortError(): Error {
+    const err = new Error('Operation aborted');
+    err.name = 'AbortError';
+    return err;
+  }
+
+  private async enqueue<T>(
+    sessionId: string,
+    work: () => Promise<T>,
+    signal?: AbortSignal,
+  ): Promise<T> {
+    if (signal?.aborted) {
+      throw this.createAbortError();
+    }
     const entry = this.entry(sessionId);
-    const next = entry.queue.then(work, work);
-    entry.queue = next.then(
-      () => undefined,
-      () => undefined,
-    );
-    return next;
+    const previous = entry.queue;
+    let releaseQueue!: () => void;
+    entry.queue = new Promise<void>((resolve) => {
+      releaseQueue = resolve;
+    });
+    entry.activeCount += 1;
+    let slotClaimed = false;
+    try {
+      if (signal) {
+        let onAbort: (() => void) | undefined;
+        try {
+          await Promise.race([
+            previous,
+            new Promise<never>((_resolve, reject) => {
+              onAbort = () => reject(this.createAbortError());
+              signal.addEventListener('abort', onAbort, { once: true });
+            }),
+          ]);
+        } finally {
+          if (onAbort) signal.removeEventListener('abort', onAbort);
+        }
+      } else {
+        await previous;
+      }
+      if (signal?.aborted) {
+        throw this.createAbortError();
+      }
+      slotClaimed = true;
+      return await work();
+    } finally {
+      entry.activeCount = Math.max(0, entry.activeCount - 1);
+      if (slotClaimed) {
+        releaseQueue();
+      } else {
+        previous.then(releaseQueue, releaseQueue);
+      }
+    }
   }
 
   private entry(sessionId: string): SessionEntry {
@@ -251,6 +319,7 @@ export class SandboxManagerService implements OnModuleDestroy {
     const created: SessionEntry = {
       sessionId,
       queue: Promise.resolve(),
+      activeCount: 0,
       runLeases: new Set(),
       runningJobCount: 0,
       hardExpiresAtMs: Date.now() + config.maxTtlMs,

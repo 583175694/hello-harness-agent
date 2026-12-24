@@ -14,7 +14,10 @@ import { getConfiguredModel } from '../model/model-catalog';
 
 @Injectable()
 export class SandboxJobWatcherService implements OnModuleInit, OnModuleDestroy {
-  private timer: ReturnType<typeof setInterval> | undefined;
+  private timer: ReturnType<typeof setTimeout> | undefined;
+  private destroyed = false;
+  private tickInFlight = false;
+  private readonly bootstrappedSessions = new Set<string>();
   private readonly wakeBudget = new Map<string, number>();
 
   constructor(
@@ -27,30 +30,55 @@ export class SandboxJobWatcherService implements OnModuleInit, OnModuleDestroy {
   ) {}
 
   onModuleInit(): void {
-    const interval = readSandboxRuntimeConfig().jobWatcherIntervalMs;
-    this.timer = setInterval(() => void this.tick(), interval);
-    this.timer.unref?.();
+    this.scheduleNext();
   }
 
   onModuleDestroy(): void {
-    if (this.timer) clearInterval(this.timer);
+    this.destroyed = true;
+    if (this.timer) clearTimeout(this.timer);
   }
 
   resetWakeBudget(sessionId: string): void {
     this.wakeBudget.set(sessionId, 0);
   }
 
+  private scheduleNext(): void {
+    if (this.destroyed) return;
+    const interval = readSandboxRuntimeConfig().jobWatcherIntervalMs;
+    this.timer = setTimeout(() => void this.runScheduledTick(), interval);
+    this.timer.unref?.();
+  }
+
+  private async runScheduledTick(): Promise<void> {
+    try {
+      await this.tick();
+    } finally {
+      this.scheduleNext();
+    }
+  }
+
   async tick(): Promise<void> {
-    if (!this.instances?.enabled() || !this.manager.isAvailable()) return;
-    const rows = await this.instances.listActive();
-    for (const row of rows) {
-      await this.jobs.syncRunningCounts(row.sessionId);
-      const jobs = await this.jobs.listJobs(row.sessionId);
-      for (const job of jobs) {
-        if (job.status !== 'running' && !job.completionReported) {
-          await this.deliverCompletion(row.sessionId, job);
+    if (this.tickInFlight) return;
+    this.tickInFlight = true;
+    try {
+      if (!this.instances?.enabled() || !this.manager.isAvailable()) return;
+      const rows = await this.instances.listActive();
+      for (const row of rows) {
+        const needsCheck =
+          !this.bootstrappedSessions.has(row.sessionId) ||
+          this.jobs.hasPendingWatch(row.sessionId);
+        if (!needsCheck) continue;
+        const jobs = await this.jobs.syncJobs(row.sessionId, { skipIfBusy: true });
+        if (jobs === undefined) continue;
+        this.bootstrappedSessions.add(row.sessionId);
+        for (const job of jobs) {
+          if (job.status !== 'running' && !job.completionReported) {
+            await this.deliverCompletion(row.sessionId, job);
+          }
         }
       }
+    } finally {
+      this.tickInFlight = false;
     }
   }
 
@@ -76,7 +104,7 @@ export class SandboxJobWatcherService implements OnModuleInit, OnModuleDestroy {
         message,
         `job-notice:${job.jobId}`,
       );
-      this.jobs.markCompletionReported(sessionId, job.jobId);
+      await this.jobs.markCompletionReported(sessionId, job.jobId);
       return;
     }
     if (config.jobCompletionDelivery === 'quiet') {
@@ -86,7 +114,7 @@ export class SandboxJobWatcherService implements OnModuleInit, OnModuleDestroy {
         message,
         `job-notice:${job.jobId}`,
       );
-      this.jobs.markCompletionReported(sessionId, job.jobId);
+      await this.jobs.markCompletionReported(sessionId, job.jobId);
       return;
     }
     const budget = this.wakeBudget.get(sessionId) ?? 0;
@@ -97,7 +125,7 @@ export class SandboxJobWatcherService implements OnModuleInit, OnModuleDestroy {
         message,
         `job-notice:${job.jobId}`,
       );
-      this.jobs.markCompletionReported(sessionId, job.jobId);
+      await this.jobs.markCompletionReported(sessionId, job.jobId);
       return;
     }
     const runCommands = await this.resolveRunCommands();
@@ -110,7 +138,7 @@ export class SandboxJobWatcherService implements OnModuleInit, OnModuleDestroy {
         model,
       });
       this.wakeBudget.set(sessionId, budget + 1);
-      this.jobs.markCompletionReported(sessionId, job.jobId);
+      await this.jobs.markCompletionReported(sessionId, job.jobId);
     } catch (error) {
       this.logger?.warn(
         `Job wakeup 失败 | session=${sessionId} | job=${job.jobId}`,

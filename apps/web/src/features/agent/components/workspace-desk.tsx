@@ -1,4 +1,4 @@
-import { lazy, Suspense, useMemo, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { ArtifactRef } from '@harness/agent-protocol';
 import {
   ArrowUpRight,
@@ -301,6 +301,44 @@ export function SourcesView({ sources: items, compact }: { sources: SourceView[]
   );
 }
 
+function DeskDrawerCollapse({
+  open,
+  children,
+}: {
+  open: boolean;
+  children: ReactNode;
+}) {
+  const [rendered, setRendered] = useState(open);
+  const [expanded, setExpanded] = useState(open);
+
+  useEffect(() => {
+    if (open) {
+      setRendered(true);
+      let raf2 = 0;
+      const raf1 = requestAnimationFrame(() => {
+        raf2 = requestAnimationFrame(() => setExpanded(true));
+      });
+      return () => {
+        cancelAnimationFrame(raf1);
+        cancelAnimationFrame(raf2);
+      };
+    }
+    setExpanded(false);
+    const timer = window.setTimeout(() => setRendered(false), 180);
+    return () => window.clearTimeout(timer);
+  }, [open]);
+
+  if (!rendered) return null;
+
+  return (
+    <div className="desk-drawer-collapse" data-open={expanded ? 'true' : 'false'}>
+      <div className="desk-drawer-collapse__inner">
+        <div className="desk-item-drawer">{children}</div>
+      </div>
+    </div>
+  );
+}
+
 function DeskPlanRow({
   plan,
   live,
@@ -311,26 +349,35 @@ function DeskPlanRow({
   defaultOpen?: boolean;
 }) {
   const [open, setOpen] = useState(defaultOpen);
-  const statusLabel = live
-    ? `进行中 ${plan.completed} / ${plan.total}`
-    : `已完成 ${plan.completed} / ${plan.total}`;
+  const activeStep = plan.items.find((item) => item.status === 'in_progress');
+  const headline =
+    activeStep?.step ?? (live ? '按计划推进中' : '全部计划步骤已完成');
+  const statusLabel = live ? '进行中' : '已完成';
 
   return (
-    <div className="desk-surface-list">
-      <button
-        type="button"
-        className={`desk-list-row ${open ? 'is-open' : ''}`}
-        aria-expanded={open}
-        onClick={() => setOpen((prev) => !prev)}
-      >
-        <span className="desk-list-row__title">任务计划</span>
-        <span className="desk-list-row__meta">{statusLabel}</span>
-        <span className="desk-list-row__chev" data-open={open ? 'true' : 'false'} aria-hidden="true">
-          <ChevronRight size={15} />
+    <section className="desk-section" aria-label="任务计划">
+      <div className="desk-section__header">
+        <span className="desk-section__title">任务计划</span>
+        <span className="desk-section__count">
+          {plan.completed} / {plan.total}
         </span>
-      </button>
-      {open ? (
-        <div className="desk-item-drawer">
+      </div>
+      <div className="desk-surface-list">
+        <button
+          type="button"
+          className={`desk-list-row ${open ? 'is-open' : ''}`}
+          aria-expanded={open}
+          onClick={() => setOpen((prev) => !prev)}
+        >
+          <span className="desk-list-row__title" title={headline}>
+            {headline}
+          </span>
+          <span className={`desk-list-row__meta ${live ? 'is-live' : ''}`}>{statusLabel}</span>
+          <span className="desk-list-row__chev" data-open={open ? 'true' : 'false'} aria-hidden="true">
+            <ChevronRight size={15} />
+          </span>
+        </button>
+        <DeskDrawerCollapse open={open}>
           <ol className="desk-plan-list">
             {plan.items.map((item, idx) => (
               <li
@@ -351,16 +398,16 @@ function DeskPlanRow({
               </li>
             ))}
           </ol>
-        </div>
-      ) : null}
-    </div>
+        </DeskDrawerCollapse>
+      </div>
+    </section>
   );
 }
 
 export function DeskSearchHitList({ sources }: { sources: SourceView[] }) {
   return (
     <ul className="desk-hit-list" role="list">
-      {sources.map((source) => (
+      {sources.map((source, index) => (
         <li className="desk-hit-item" key={source.id}>
           <a
             className="desk-hit-row"
@@ -368,6 +415,9 @@ export function DeskSearchHitList({ sources }: { sources: SourceView[] }) {
             target="_blank"
             rel="noopener noreferrer"
           >
+            <span className="desk-hit-row__index" aria-hidden="true">
+              {index + 1}
+            </span>
             <span className="desk-hit-row__title" title={source.title}>
               {source.title}
             </span>
@@ -508,19 +558,17 @@ function ToolAccordionRow({
           <ChevronRight size={15} />
         </span>
       </button>
-      {open ? (
-        <div className="desk-item-drawer">
-          <ToolDrawerBody
-            tool={tool}
-            sources={sources}
-            target={target}
-            inlineAction={isInlineSummary ? actionButton : undefined}
-          />
-          {actionButton && !isInlineSummary ? (
-            <div className="desk-drawer-foot">{actionButton}</div>
-          ) : null}
-        </div>
-      ) : null}
+      <DeskDrawerCollapse open={open}>
+        <ToolDrawerBody
+          tool={tool}
+          sources={sources}
+          target={target}
+          inlineAction={isInlineSummary ? actionButton : undefined}
+        />
+        {actionButton && !isInlineSummary ? (
+          <div className="desk-drawer-foot">{actionButton}</div>
+        ) : null}
+      </DeskDrawerCollapse>
     </div>
   );
 }
@@ -659,26 +707,24 @@ function FetchedArticleAccordionRow({
           <ChevronRight size={15} />
         </span>
       </button>
-      {open ? (
-        <div className="desk-item-drawer">
-          {previewText ? <p className="desk-drawer-summary">{previewText}</p> : null}
-          <div className="desk-drawer-foot">
-            <span>
-              {passages.length ? `提取 ${passages.length} 段原文` : ''}
-              {source.cacheStatus === 'hit' ? ' · 缓存命中' : ''}
-            </span>
-            <a
-              className="desk-drawer-link"
-              href={source.url}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              打开原文
-              <ArrowUpRight size={13} aria-hidden="true" />
-            </a>
-          </div>
+      <DeskDrawerCollapse open={open}>
+        {previewText ? <p className="desk-drawer-summary">{previewText}</p> : null}
+        <div className="desk-drawer-foot">
+          <span>
+            {passages.length ? `提取 ${passages.length} 段原文` : ''}
+            {source.cacheStatus === 'hit' ? ' · 缓存命中' : ''}
+          </span>
+          <a
+            className="desk-drawer-link"
+            href={source.url}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            打开原文
+            <ArrowUpRight size={13} aria-hidden="true" />
+          </a>
         </div>
-      ) : null}
+      </DeskDrawerCollapse>
     </div>
   );
 }

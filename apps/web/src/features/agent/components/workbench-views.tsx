@@ -123,8 +123,8 @@ export function workbenchTablistAriaLabel(
 
 type DeskSubview =
   | null
-  | { kind: 'log'; filter: LogFilter }
-  | { kind: 'detail'; toolCallId: string; returnToLog?: LogFilter };
+  | { kind: 'log'; filter: LogFilter; returnScope?: SpaceScope }
+  | { kind: 'detail'; toolCallId: string; returnToLog?: LogFilter; returnScope?: SpaceScope };
 
 type WorkbenchShellProps = {
   offsets?: Map<string, number>;
@@ -134,6 +134,7 @@ type WorkbenchShellProps = {
   onClose: () => void;
   onViewChange: (view: WorkspaceView) => void;
   onExecutionSelect: (tool: ToolCallView) => void;
+  onReturnToDesk?: () => void;
   onResumeAutoFollow?: () => void;
   onReviseArtifact?: (artifact: ArtifactRef) => void;
   onRestoreArtifact?: (artifact: ArtifactRef) => void;
@@ -181,6 +182,7 @@ export const WorkbenchShell = memo(function WorkbenchShell({
   offsets,
   onScope,
   resumeText,
+  onReturnToDesk,
   onResumeAutoFollow,
   onReviseArtifact,
   onRestoreArtifact,
@@ -296,30 +298,38 @@ export const WorkbenchShell = memo(function WorkbenchShell({
   const tabListId = useId();
   const visibleTabs = WORKBENCH_TABS;
   const selectScope = (scope: SpaceScope) => {
-    if (selected === scope.id) return;
+    if (!subview && resident?.id === scope.id) return;
+    internalSelectRef.current = null;
     setSubview(null);
     onScope?.(scope);
   };
   const selectAll = () => {
+    internalSelectRef.current = null;
     setSubview(null);
-    if (resident || pinned) onResumeAutoFollow?.();
+    if (resident || pinned) (onReturnToDesk ?? onResumeAutoFollow)?.();
   };
   const openDetailFromDesk = (tool: ToolCallView, returnToLog?: LogFilter) => {
-    internalSelectRef.current = tool.toolCallId;
+    const returnScope = subview?.kind === 'log' ? subview.returnScope : resident;
+    internalSelectRef.current = externalToolFocusId === tool.toolCallId ? null : tool.toolCallId;
     onExecutionSelect(tool);
-    setSubview({ kind: 'detail', toolCallId: tool.toolCallId, returnToLog });
+    setSubview({ kind: 'detail', toolCallId: tool.toolCallId, returnToLog, returnScope });
   };
   const openLogFromDesk = (filter: LogFilter = 'all') => {
-    setSubview({ kind: 'log', filter });
+    setSubview({ kind: 'log', filter, returnScope: resident });
   };
-  const handleBackFromDetail = (returnToLog?: LogFilter) => {
+  const handleBackFromDetail = (returnToLog?: LogFilter, returnScope?: SpaceScope) => {
+    internalSelectRef.current = null;
     if (returnToLog !== undefined) {
-      setSubview({ kind: 'log', filter: returnToLog });
+      setSubview({ kind: 'log', filter: returnToLog, returnScope });
       return;
     }
     setSubview(null);
+    if (returnScope) {
+      onScope?.(returnScope);
+      return;
+    }
     if (state.followMode === 'pinned' && !state.scope) {
-      onResumeAutoFollow?.();
+      (onReturnToDesk ?? onResumeAutoFollow)?.();
     }
   };
 
@@ -419,7 +429,7 @@ export const WorkbenchShell = memo(function WorkbenchShell({
                       sources={state.sources}
                       artifacts={state.artifacts}
                       target={state.focusTarget}
-                      onBack={() => handleBackFromDetail(subview.returnToLog)}
+                      onBack={() => handleBackFromDetail(subview.returnToLog, subview.returnScope)}
                       backLabel={subview.returnToLog !== undefined ? '返回执行记录' : '返回工作桌'}
                       onSelectArtifact={onSelectArtifact}
                     />
@@ -427,9 +437,26 @@ export const WorkbenchShell = memo(function WorkbenchShell({
                     <WorkspaceLogView
                       projection={desk}
                       initialFilter={subview.filter}
-                      onBack={() => setSubview(null)}
+                      onBack={() => {
+                        const returnScope = subview.returnScope;
+                        internalSelectRef.current = null;
+                        setSubview(null);
+                        if (returnScope) {
+                          if (resident?.id !== returnScope.id) onScope?.(returnScope);
+                        } else if (
+                          state.followMode === 'pinned' &&
+                          !resident &&
+                          state.focusTarget?.kind === 'tool_call'
+                        ) {
+                          (onReturnToDesk ?? onResumeAutoFollow)?.();
+                        }
+                      }}
                       onSelectTool={(tool, activeFilter) => openDetailFromDesk(tool, activeFilter)}
-                      onFilterChange={(filter) => setSubview({ kind: 'log', filter })}
+                      onFilterChange={(filter) =>
+                        setSubview((prev) =>
+                          prev?.kind === 'log' ? { ...prev, filter } : { kind: 'log', filter },
+                        )
+                      }
                     />
                   ) : resident ? (
                     <ResidentDeskView

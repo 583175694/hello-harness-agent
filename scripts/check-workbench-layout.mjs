@@ -46,13 +46,21 @@ try {
   check(false);
   fixture('plan-running');
   check(true);
-  browser('click', '.wb-history-trigger');
-  browser('press', 'Home');
-  browser('press', 'Enter');
+  assert.equal(
+    browser('eval', 'document.querySelector("button[aria-label=\\"查看总览\\"]")?.getAttribute("aria-pressed")'),
+    'true',
+  );
+  browser('click', 'button[aria-label="关注小麦"]');
   browser('wait', '.workbench-follow-resume-fab');
-  assert.match(browser('get', 'text', '.wb-history-trigger'), /1\s*\/\s*3/);
+  assert.equal(
+    browser('eval', 'document.querySelector("button[aria-label=\\"关注小麦\\"]")?.getAttribute("aria-pressed")'),
+    'true',
+  );
   browser('click', '.workbench-follow-resume-fab');
-  assert.match(browser('get', 'text', '.wb-history-trigger'), /3\s*\/\s*3/);
+  assert.equal(
+    browser('eval', 'document.querySelector("button[aria-label=\\"查看总览\\"]")?.getAttribute("aria-pressed")'),
+    'true',
+  );
   browser('click', '.workbench-chrome__close');
   check(false);
   browser('click', '.topbar .workbench-open-button');

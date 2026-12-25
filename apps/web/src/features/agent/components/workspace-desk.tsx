@@ -523,11 +523,16 @@ function ToolAccordionRow({
   const meta = formatToolRowMeta(tool);
   const detailAction = drawerDetailAction(tool);
   const toolSources = useMemo(() => sourcesForTool(tool, sources), [tool, sources]);
+  const parsedJson = useMemo(
+    () => parseStrictJsonPreview(tool.outputPreview),
+    [tool.outputPreview],
+  );
   const isInlineSummary = !(
     (tool.toolName === 'bash' && tool.terminal) ||
+    tool.toolName === 'image_search' ||
     (tool.toolName === 'web_fetch' && toolSources.length > 0) ||
     (tool.toolName === 'web_search' && toolSources.length > 0) ||
-    Boolean(parseStrictJsonPreview(tool.outputPreview)) ||
+    Boolean(parsedJson) ||
     (tool.toolName !== 'tool_search' && Boolean(tool.outputPreview))
   );
   const actionButton = detailAction ? (

@@ -1,3 +1,4 @@
+import { residents } from '../components/town/projection';
 import { changePanel, type Panel, type WebSession } from './workbench-interaction';
 import { byRun } from './workbench-selection';
 
@@ -59,7 +60,7 @@ export function restorePanel(user: string, id: string, s: WebSession): WebSessio
         (x.scope?.kind === 'resident' || x.scope?.kind === 'building') &&
         Number.isInteger(x.scope.id) &&
         x.scope.id >= 0 &&
-        x.scope.id < 6
+        x.scope.id < residents.length
           ? x.scope.kind === 'resident' && typeof x.scope.toolCallId === 'string'
             ? { kind: 'resident', id: x.scope.id, toolCallId: x.scope.toolCallId }
             : { kind: 'resident', id: x.scope.id }

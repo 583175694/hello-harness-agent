@@ -16,7 +16,7 @@ export type Panel = Pick<WorkbenchState, 'open' | 'activeView' | 'followMode' | 
 };
 export type WebSession = AgentUiState & { panel?: Panel };
 export type PanelAction =
-  | { type: 'open' | 'close' | 'latest' | 'all' }
+  | { type: 'open' | 'close' | 'latest' | 'all' | 'desk' }
   | { type: 'scope'; scope: SpaceScope }
   | { type: 'tab'; view: WorkspaceView }
   | { type: 'focus'; target: WorkbenchFocusTarget };
@@ -111,6 +111,22 @@ export function changePanel(s: WebSession, action: PanelAction): WebSession {
     if (!hasContent(w)) return { ...s, panel: follow(w, 'tool_results') };
     if (!s.panel && runOutputs(w).length) return { ...s, panel: follow(w, 'deliverables') };
     return { ...s, panel: { ...p, open: true } };
+  }
+  if (action.type === 'desk') {
+    if (p.viewingRunId !== w.runId) {
+      return {
+        ...s,
+        panel: {
+          ...baseline(w),
+          viewingRunId: p.viewingRunId,
+          openedFor: p.openedFor,
+          open: true,
+          activeView: 'tool_results',
+          followMode: 'pinned',
+        },
+      };
+    }
+    return { ...s, panel: follow(w, 'tool_results', p.openedFor) };
   }
   if (
     (action.type === 'tab' && action.view === 'tool_results') ||

@@ -3526,6 +3526,7 @@ function PersistentAgentApp() {
                     },
                   })
                 }
+                onReturnToDesk={() => dispatchPanel({ type: 'desk' })}
                 onResumeAutoFollow={() => dispatchPanel({ type: 'latest' })}
                 onClose={() => dispatchPanel({ type: 'close' })}
               />
@@ -3856,6 +3857,7 @@ export function AppShell({ previewState }: { previewState?: AgentUiState }) {
                     },
                   })
                 }
+                onReturnToDesk={() => dispatchPanel({ type: 'desk' })}
                 onResumeAutoFollow={() => dispatchPanel({ type: 'latest' })}
                 onClose={() => dispatchPanel({ type: 'close' })}
               />

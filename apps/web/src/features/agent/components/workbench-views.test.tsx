@@ -91,15 +91,18 @@ describe('Workbench views', () => {
 
     const resident = screen.getByRole('button', { name: '关注小麦' });
     expect(resident).toHaveAttribute('aria-pressed', 'true');
+    // Clicking the highlighted resident while in tool detail exits detail and selects the resident desk.
     fireEvent.click(resident);
-    expect(onScope).not.toHaveBeenCalled();
+    expect(onScope).toHaveBeenCalledTimes(1);
+    expect(onScope).toHaveBeenLastCalledWith({ kind: 'resident', id: 0 });
     expect(screen.queryByRole('button', { name: /^图书馆 ·/ })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /^小麦 ·/ }));
-    expect(onScope).not.toHaveBeenCalled();
+    expect(onScope).toHaveBeenCalledTimes(2);
+    expect(onScope).toHaveBeenLastCalledWith({ kind: 'resident', id: 0 });
     expect(onResumeAutoFollow).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: /^小悠 ·/ }));
-    expect(onScope).toHaveBeenCalledTimes(1);
-    expect(onScope).toHaveBeenCalledWith({ kind: 'resident', id: 1 });
+    expect(onScope).toHaveBeenCalledTimes(3);
+    expect(onScope).toHaveBeenLastCalledWith({ kind: 'resident', id: 1 });
     fireEvent.click(screen.getByRole('button', { name: '回到最新' }));
     expect(onResumeAutoFollow).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('complementary', { name: '工作空间 · 网页检索' })).toBeInTheDocument();
@@ -148,11 +151,100 @@ describe('Workbench views', () => {
     fireEvent.click(screen.getByRole('button', { name: /step 0/ }));
     expect(onExecutionSelect).toHaveBeenCalledWith(executions[0]);
     expect(screen.getByRole('button', { name: '返回执行记录' })).toBeVisible();
+    // Clicking the highlighted resident while in detail exits detail back to that resident desk.
     fireEvent.click(screen.getByRole('button', { name: '关注小麦' }));
+    expect(onScope).toHaveBeenCalledTimes(1);
+    expect(onScope).toHaveBeenLastCalledWith({ kind: 'resident', id: 0 });
+    expect(screen.queryByRole('button', { name: '返回执行记录' })).not.toBeInTheDocument();
+    expect(screen.getByText('检索关键词')).toBeVisible();
+    // Once already on 小麦's desk (subview === null), clicking 小麦 again is a no-op.
     fireEvent.click(screen.getByRole('button', { name: /^小麦 ·/ }));
+    expect(onScope).toHaveBeenCalledTimes(1);
     expect(resume).not.toHaveBeenCalled();
-    expect(onScope).not.toHaveBeenCalled();
-    expect(screen.getByRole('button', { name: '返回执行记录' })).toBeVisible();
+  });
+
+  it('restores resident scope on back from detail and calls onReturnToDesk without jumping runs', () => {
+    const onScope = vi.fn();
+    const onExecutionSelect = vi.fn();
+    const onReturnToDesk = vi.fn();
+    const onResumeAutoFollow = vi.fn();
+    const executions = [
+      {
+        toolName: 'web_search',
+        runId: 'run-past',
+        toolCallId: 'call-0',
+        stepId: 'call-0',
+        title: '搜索历史',
+        detail: '',
+        status: 'completed' as const,
+        elapsed: '1s',
+        inputSummary: 'query 0',
+      },
+    ];
+    const baseState = {
+      runId: 'run-past',
+      title: '网页检索',
+      subtitle: '',
+      open: true,
+      executions,
+      sources: [],
+      activeView: 'tool_results' as const,
+      followMode: 'pinned' as const,
+      focusTarget: { kind: 'tool_call' as const, runId: 'run-past', toolCallId: 'call-0', stepId: 'call-0' },
+    };
+
+    const { rerender } = renderWorkbench(
+      <WorkbenchShell
+        state={{ ...baseState, scope: { kind: 'resident', id: 0 } }}
+        onScope={onScope}
+        onExecutionSelect={onExecutionSelect}
+        onReturnToDesk={onReturnToDesk}
+        onResumeAutoFollow={onResumeAutoFollow}
+        onClose={vi.fn()}
+        onViewChange={vi.fn()}
+      />,
+    );
+
+    // Drill from 小麦's desk into execution log -> step detail, mimicking app.tsx clearing scope.
+    fireEvent.click(screen.getByRole('button', { name: /小麦的执行记录/ }));
+    fireEvent.click(screen.getByRole('button', { name: /搜索历史/ }));
+    expect(onExecutionSelect).toHaveBeenCalledWith(executions[0]);
+    rerender(
+      <ConfirmProvider>
+        <WorkbenchShell
+          state={{ ...baseState, scope: undefined }}
+          onScope={onScope}
+          onExecutionSelect={onExecutionSelect}
+          onReturnToDesk={onReturnToDesk}
+          onResumeAutoFollow={onResumeAutoFollow}
+          onClose={vi.fn()}
+          onViewChange={vi.fn()}
+        />
+      </ConfirmProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: '返回执行记录' }));
+    fireEvent.click(screen.getByRole('button', { name: '返回工作桌' }));
+    expect(onScope).toHaveBeenCalledWith({ kind: 'resident', id: 0 });
+    expect(onResumeAutoFollow).not.toHaveBeenCalled();
+
+    // Direct detail without a resident scope returns via onReturnToDesk, not onResumeAutoFollow.
+    rerender(
+      <ConfirmProvider>
+        <WorkbenchShell
+          key="direct"
+          state={{ ...baseState, scope: undefined }}
+          onScope={onScope}
+          onExecutionSelect={onExecutionSelect}
+          onReturnToDesk={onReturnToDesk}
+          onResumeAutoFollow={onResumeAutoFollow}
+          onClose={vi.fn()}
+          onViewChange={vi.fn()}
+        />
+      </ConfirmProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: '返回工作桌' }));
+    expect(onReturnToDesk).toHaveBeenCalledTimes(1);
+    expect(onResumeAutoFollow).not.toHaveBeenCalled();
   });
 
   it('lists deliverables and opens in-workbench preview from the card', async () => {

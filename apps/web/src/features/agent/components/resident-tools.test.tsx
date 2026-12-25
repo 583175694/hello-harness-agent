@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { ToolCallView, WorkbenchState } from '../model/types';
 import { projectWorkspaceDesk } from '../model/workspace-projection';
 import { assignment } from './town/projection';
-import { ResidentDeskView } from './workspace-desk';
+import { GlobalDeskView, ResidentDeskView } from './workspace-desk';
 import { WorkbenchShell } from './workbench-views';
 
 function tool(toolName: string, patch: Partial<ToolCallView> = {}): ToolCallView {
@@ -139,5 +139,29 @@ describe('resident tool coverage', () => {
     expect(screen.getByText('report.md')).toBeVisible();
     expect(screen.getByRole('button', { name: /ppt_export/ })).toBeVisible();
     expect(screen.getByRole('button', { name: /create_file/ })).toBeVisible();
+  });
+
+  it('shows 排查详情 in the drawer footer for failed image_search tools', () => {
+    const failed = tool('image_search', {
+      status: 'failed',
+      title: '搜索配图',
+      inputSummary: '上海外滩',
+      outputSummary: '图片搜索服务超时',
+    });
+    const onSelectTool = vi.fn();
+    render(
+      <GlobalDeskView
+        projection={projectWorkspaceDesk(state([failed]))}
+        sources={[]}
+        onSelectTool={onSelectTool}
+        onOpenLog={vi.fn()}
+        renderFallbackTool={() => null}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /搜索配图/ }));
+    const inspectBtn = screen.getByRole('button', { name: '排查详情' });
+    expect(inspectBtn).toBeVisible();
+    fireEvent.click(inspectBtn);
+    expect(onSelectTool).toHaveBeenCalledWith(failed);
   });
 });

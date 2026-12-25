@@ -360,6 +360,57 @@ describe('workspace focus', () => {
     }
   });
 
+  it('returns to the desk on the active historical run without jumping to the latest run', () => {
+    const past = changePanel(session(), { type: 'focus', target: { kind: 'activity', runId: 'A' } });
+    const returnedPast = changePanel(past, { type: 'desk' });
+    expect(visibleWorkbench(returnedPast)).toMatchObject({
+      runId: 'A',
+      activeView: 'tool_results',
+      followMode: 'pinned',
+      open: true,
+    });
+    expect(visibleWorkbench(returnedPast)?.scope).toBeUndefined();
+    expect(visibleWorkbench(returnedPast)?.focusTarget).toBeUndefined();
+
+    const scopedCurrent = changePanel(session(), {
+      type: 'scope',
+      scope: { kind: 'resident', id: 2 },
+    });
+    const returnedCurrent = changePanel(scopedCurrent, { type: 'desk' });
+    expect(visibleWorkbench(returnedCurrent)).toMatchObject({
+      runId: 'B',
+      activeView: 'tool_results',
+      followMode: 'auto',
+      open: true,
+    });
+    expect(visibleWorkbench(returnedCurrent)?.scope).toBeUndefined();
+  });
+
+  it('restores resident id 6 (阿启) and rejects out-of-range resident ids', () => {
+    const scoped = changePanel(session(), {
+      type: 'scope',
+      scope: { kind: 'resident', id: 6, toolCallId: '1' },
+    });
+    savePanel('demo', 'mcp', scoped);
+    expect(visibleWorkbench(restorePanel('demo', 'mcp', session()))?.scope).toEqual({
+      kind: 'resident',
+      id: 6,
+      toolCallId: '1',
+    });
+
+    sessionStorage.setItem(
+      'pipishrimp.wb.v1.demo:bad-scope',
+      JSON.stringify({
+        viewingRunId: 'B',
+        open: true,
+        followMode: 'pinned',
+        activeView: 'tool_results',
+        scope: { kind: 'resident', id: 7 },
+      }),
+    );
+    expect(visibleWorkbench(restorePanel('demo', 'bad-scope', session()))?.scope).toBeUndefined();
+  });
+
   it('distinguishes a new run on reload from looking back during the same run', () => {
     const pinned = changePanel(session(), pin);
     savePanel('test', 'one', pinned);

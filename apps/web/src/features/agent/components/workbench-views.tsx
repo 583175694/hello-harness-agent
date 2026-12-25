@@ -303,6 +303,13 @@ export const WorkbenchShell = memo(function WorkbenchShell({
     if (resident?.id === scope.id) onResumeAutoFollow?.();
     else onScope?.(scope);
   };
+  const hasFooter = workspace && records.length > 0 && recordIndex >= 0;
+  const showResumeFloat = workspace ? pinned : Boolean(resumeText);
+  const resumeButtonLabel = workspace
+    ? resumeText?.startsWith('回到最新')
+      ? resumeText
+      : '回到最新'
+    : (resumeText ?? '回到最新');
   return (
     <aside
       className={`resource-workspace flex h-full min-h-0 min-w-0 flex-col text-text-primary ${state.open ? 'is-open' : ''}`}
@@ -388,11 +395,7 @@ export const WorkbenchShell = memo(function WorkbenchShell({
                   key={state.runId}
                   snapshot={snapshot}
                   selected={selected}
-                  scope={state.scope}
                   onScope={selectScope}
-                  pinned={pinned}
-                  onResume={onResumeAutoFollow}
-                  resumeText={resumeText}
                 >
                   {scoped && (
                     <ScopeContents
@@ -408,18 +411,26 @@ export const WorkbenchShell = memo(function WorkbenchShell({
                 activeView
               )}
             </div>
-            {!workspace && resumeText ? (
-              <div className="workbench-follow-resume-float">
+            {showResumeFloat ? (
+              <div
+                className={
+                  workspace
+                    ? hasFooter
+                      ? 'workbench-follow-resume-float workbench-follow-resume-float--above-footer'
+                      : 'workbench-follow-resume-float workbench-follow-resume-float--bottom'
+                    : 'workbench-follow-resume-float'
+                }
+              >
                 <button
                   type="button"
                   className="workbench-follow-resume-fab"
                   onClick={onResumeAutoFollow}
                 >
-                  {resumeText ?? '回到最新'}
+                  {resumeButtonLabel}
                 </button>
               </div>
             ) : null}
-            {workspace && records.length > 0 && recordIndex >= 0 ? (
+            {hasFooter ? (
               <ToolCallSliderFooter
                 executions={records}
                 label={resident && scoped ? scoped.name + '的记录' : '执行记录'}

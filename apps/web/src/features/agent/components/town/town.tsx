@@ -1,5 +1,4 @@
 import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
-import { Radio, Pin } from 'lucide-react';
 import type { SpaceScope } from '../../model/workbench-interaction';
 import type { projectTown } from './projection';
 import { home, createMotion, type Frame } from './motion';
@@ -101,12 +100,8 @@ function Actor({
 type Props = {
   snapshot: Snapshot;
   selected?: number;
-  scope?: SpaceScope;
   onScope: (scope: SpaceScope) => void;
   children: ReactNode;
-  pinned: boolean;
-  onResume?: () => void;
-  resumeText?: string;
 };
 function Scene({
   snapshot,
@@ -137,18 +132,10 @@ export default function Town({
   snapshot,
   selected,
   children,
-  scope,
   onScope,
-  pinned,
-  onResume,
-  resumeText,
 }: Props) {
-  const { people, status, live, fileCount } = snapshot;
-  const person = selected === undefined ? undefined : people[selected];
+  const { people, fileCount } = snapshot;
   const [step] = useState(() => createMotion(snapshot));
-  const name = person?.name;
-  const action = person?.detail;
-  const fixed = scope?.toolCallId;
   return (
     <>
       <Scene step={step} snapshot={snapshot} selected={selected} onScope={onScope} />
@@ -184,24 +171,6 @@ export default function Town({
                 </span>
               </button>
             ))}
-          </div>
-          <div className="town-context">
-            {pinned ? <Pin size={14} /> : <Radio size={15} />}
-            <strong>{name ?? '工作现场'}</strong>
-            <span>
-              {scope ? '关注中 · ' : ''}
-              {fixed || (pinned && !scope) ? '已固定' : (action ?? status)}
-            </span>
-            <div className="town-spacer" />
-            {pinned ? (
-              <button type="button" onClick={onResume}>
-                {resumeText?.startsWith('回到最新') ? resumeText : '回到最新'}
-              </button>
-            ) : (
-              <small>
-                {live ? '自动跟随' : people.reduce((n, p) => n + p.history.length, 0) + ' 次调用'}
-              </small>
-            )}
           </div>
         </div>
         {children}

@@ -1,13 +1,19 @@
 import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 import type { SpaceScope } from '../../model/workbench-interaction';
-import type { projectTown } from './projection';
+import { residents, type projectTown } from './projection';
 import { home, createMotion, type Frame } from './motion';
 import map from './map.png';
 import './town.css';
 
 type Person = ReturnType<typeof projectTown>['people'][number];
 function portrait(id: number) {
-  return <span className="town-face" aria-hidden style={{ backgroundPositionY: id * 20 + '%' }} />;
+  return (
+    <span
+      className="town-face"
+      aria-hidden
+      style={{ backgroundPositionY: (id * 100) / (residents.length - 1) + '%' }}
+    />
+  );
 }
 
 type Snapshot = ReturnType<typeof projectTown>;

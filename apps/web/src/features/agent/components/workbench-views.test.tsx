@@ -103,8 +103,9 @@ describe('Workbench views', () => {
     expect(screen.getByRole('complementary', { name: '工作空间 · 网页检索' })).toBeInTheDocument();
   });
 
-  it('shows resident history before scrolling and keeps step selection inside that history', () => {
+  it('renders resident desk in-place and drills into execution log and step detail', () => {
     const onScope = vi.fn();
+    const onExecutionSelect = vi.fn();
     const resume = vi.fn();
     const scope = { kind: 'resident', id: 0 } as const;
     const executions = ['web_search', 'web_fetch', 'web_search'].map((toolName, i) => ({
@@ -116,7 +117,7 @@ describe('Workbench views', () => {
       detail: '',
       status: 'completed' as const,
       elapsed: '1s',
-      inputSummary: '',
+      inputSummary: 'query ' + i,
     }));
     renderWorkbench(
       <WorkbenchShell
@@ -136,13 +137,15 @@ describe('Workbench views', () => {
         onResumeAutoFollow={resume}
         onClose={vi.fn()}
         onViewChange={vi.fn()}
-        onExecutionSelect={vi.fn()}
+        onExecutionSelect={onExecutionSelect}
       />,
     );
-    expect(screen.getByRole('button', { name: /小麦的记录 2 \/ 2/ })).toBeVisible();
-    expect(screen.getByRole('slider')).toHaveAttribute('aria-valuenow', '1');
-    fireEvent.click(screen.getByRole('button', { name: '上一步' }));
-    expect(onScope).toHaveBeenCalledWith({ ...scope, toolCallId: '0' });
+    expect(screen.getByText('检索关键词')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: /小麦的执行记录/ }));
+    expect(screen.getByRole('button', { name: '返回工作桌' })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: /step 0/ }));
+    expect(onExecutionSelect).toHaveBeenCalledWith(executions[0]);
+    expect(screen.getByRole('button', { name: '返回执行记录' })).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: '关注小麦' }));
     expect(resume).toHaveBeenCalledOnce();
   });
@@ -301,7 +304,8 @@ describe('Workbench views', () => {
     expect(screen.queryByRole('tab', { name: 'Context' })).not.toBeInTheDocument();
   });
 
-  it('shows tool summaries in 工作空间 and opens file preview from the 文件 tab', async () => {
+  it('shows deliverable cards in 工作空间 and opens file preview from 查看', async () => {
+    const onSelectArtifact = vi.fn();
     renderWorkbench(
       <WorkbenchShell
         state={{
@@ -344,11 +348,15 @@ describe('Workbench views', () => {
         onClose={() => undefined}
         onViewChange={() => undefined}
         onExecutionSelect={() => undefined}
+        onSelectArtifact={onSelectArtifact}
       />,
     );
 
-    expect(screen.getByText('结果摘要')).toBeVisible();
+    expect(screen.getByText('交付文件')).toBeVisible();
+    expect(screen.getByText('report.md')).toBeVisible();
     expect(screen.queryByRole('region', { name: 'report.md 预览' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '查看' }));
+    expect(onSelectArtifact).toHaveBeenCalledWith('artifact-report');
   });
 
   it('opens artifact detail when focus target points at a deliverable', async () => {
@@ -559,7 +567,13 @@ describe('Workbench views', () => {
                 outputPreviewTruncated: true,
               },
             ],
-            followMode: 'auto',
+            followMode: 'pinned',
+            focusTarget: {
+              kind: 'tool_call',
+              runId: 'run-mcp',
+              stepId: 'call-mcp-1',
+              toolCallId: 'call-mcp-1',
+            },
             sources: [],
             open: true,
           }}
@@ -605,7 +619,13 @@ describe('Workbench views', () => {
               outputPreview: '{"lines":[{"lineNumber":1,"text":"hello"}]}',
             },
           ],
-          followMode: 'auto',
+          followMode: 'pinned',
+          focusTarget: {
+            kind: 'tool_call',
+            runId: 'run-builtin-preview',
+            stepId: 'call-read-1',
+            toolCallId: 'call-read-1',
+          },
           sources: [],
           open: true,
         }}
@@ -616,9 +636,9 @@ describe('Workbench views', () => {
     );
 
     expect(screen.queryByText('执行中，结果尚未生成')).not.toBeInTheDocument();
-    expect(screen.getByText('文件读取已完成')).toBeInTheDocument();
+    expect(screen.getByText('读取 1 行文件内容')).toBeVisible();
     expect(screen.getByRole('region', { name: '工具返回 JSON' })).toBeInTheDocument();
-    expect(screen.getByText('"hello"')).toBeInTheDocument();
+    expect(screen.getByText('hello')).toBeInTheDocument();
   });
 
   it('renders web_fetch JSON responses with JsonViewer and summary banner', () => {
@@ -644,7 +664,13 @@ describe('Workbench views', () => {
               outputSummary: '成功 1 个，失败 1 个，跳过 0 个，网络请求 2 次，提取 1 段原文',
             },
           ],
-          followMode: 'auto',
+          followMode: 'pinned',
+          focusTarget: {
+            kind: 'tool_call',
+            runId: 'run-fetch-json',
+            stepId: 'call-fetch-1',
+            toolCallId: 'call-fetch-1',
+          },
           sources: [
             {
               id: 'F1',
@@ -711,7 +737,13 @@ describe('Workbench views', () => {
               outputSummary: '成功 1 个，失败 0 个，跳过 0 个，网络请求 1 次，提取 1 段原文',
             },
           ],
-          followMode: 'auto',
+          followMode: 'pinned',
+          focusTarget: {
+            kind: 'tool_call',
+            runId: 'run-fetch-article',
+            stepId: 'call-fetch-2',
+            toolCallId: 'call-fetch-2',
+          },
           sources: [
             {
               id: 'F1',
@@ -790,7 +822,13 @@ describe('Workbench views', () => {
               }),
             },
           ],
-          followMode: 'auto',
+          followMode: 'pinned',
+          focusTarget: {
+            kind: 'tool_call',
+            runId: 'run-fetch-failed',
+            stepId: 'call-fetch-fail',
+            toolCallId: 'call-fetch-fail',
+          },
           sources: [
             {
               id: 'F1',

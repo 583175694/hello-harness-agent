@@ -1,0 +1,224 @@
+import type { ArtifactRef, PlanSnapshot } from '@harness/agent-protocol';
+import type { SourceView, ToolCallView, WorkbenchState } from './types';
+import { active, assignment, residents } from '../components/town/projection';
+import { runOutputs } from './workbench-selection';
+import { parseJsonPreviewText } from '../../../lib/parse-json-preview';
+
+export type WebFetchOutcomeItem = {
+  requestedUrl: string;
+  status: 'succeeded' | 'failed' | 'skipped';
+  title?: string;
+  code?: string;
+  detail?: string;
+};
+
+export type WorkspacePlanSummary = {
+  items: PlanSnapshot['plan'];
+  completed: number;
+  total: number;
+};
+
+export type WorkspaceDeskProjection = {
+  runExecutions: ToolCallView[];
+  live: boolean;
+  runFailed: boolean;
+  activeTools: ToolCallView[];
+  failedTools: ToolCallView[];
+  files: ArtifactRef[];
+  plan?: WorkspacePlanSummary;
+  searchQueries: string[];
+  allSources: SourceView[];
+  fetchedSources: SourceView[];
+  failedFetchItems: WebFetchOutcomeItem[];
+  computeTools: ToolCallView[];
+  mcpTools: ToolCallView[];
+  leadTools: ToolCallView[];
+  byResident: ToolCallView[][];
+  totalDurationMs: number;
+  totalDurationLabel: string;
+  hasStructuredOutcomes: boolean;
+};
+
+const HOUSEKEEPING_TOOLS = new Set([
+  'get_current_time',
+  'tool_search',
+  'deferred_search',
+  'update_plan',
+  'list_mcp_resources',
+  'list_mcp_resource_templates',
+]);
+
+/** Strictly scope sources to the given tool call without leaking global run sources. */
+export function sourcesForTool(tool: ToolCallView, sources: SourceView[]): SourceView[] {
+  return sources.filter((source) => source.toolCallIds?.includes(tool.toolCallId));
+}
+
+export function parseWebFetchOutcomes(outputPreview: string | undefined): WebFetchOutcomeItem[] {
+  if (!outputPreview) return [];
+  const trimmed = outputPreview.trimStart();
+  if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return [];
+  const parsed = parseJsonPreviewText(outputPreview);
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return [];
+  if ('_unparsed' in parsed) return [];
+  const items = (parsed as { items?: unknown }).items;
+  if (!Array.isArray(items)) return [];
+  return items.filter(
+    (item): item is WebFetchOutcomeItem =>
+      typeof item === 'object' &&
+      item !== null &&
+      typeof (item as { requestedUrl?: unknown }).requestedUrl === 'string' &&
+      ((item as { status?: unknown }).status === 'succeeded' ||
+        (item as { status?: unknown }).status === 'failed' ||
+        (item as { status?: unknown }).status === 'skipped'),
+  );
+}
+
+function sourceKey(source: SourceView): string {
+  return source.normalizedUrl || source.url || source.id;
+}
+
+function sourceRank(source: SourceView): number {
+  if (source.kind === 'fetched' && source.used) return 3;
+  if (source.kind === 'fetched') return 2;
+  return 1;
+}
+
+function mergeSources(sources: SourceView[]): SourceView[] {
+  const byKey = new Map<string, SourceView>();
+  for (const source of sources) {
+    const key = sourceKey(source);
+    const existing = byKey.get(key);
+    if (!existing) {
+      byKey.set(key, source);
+      continue;
+    }
+    const preferNew = sourceRank(source) > sourceRank(existing);
+    const primary = preferNew ? source : existing;
+    const secondary = preferNew ? existing : source;
+    const mergedIds = Array.from(
+      new Set([...(primary.toolCallIds ?? []), ...(secondary.toolCallIds ?? [])]),
+    );
+    byKey.set(key, {
+      ...secondary,
+      ...primary,
+      used: Boolean(primary.used || secondary.used),
+      passages: primary.passages?.length ? primary.passages : secondary.passages,
+      toolCallIds: mergedIds.length ? mergedIds : undefined,
+    });
+  }
+  return [...byKey.values()];
+}
+
+export function formatDurationMs(totalMs: number): string {
+  if (!Number.isFinite(totalMs) || totalMs <= 0) return '';
+  if (totalMs < 1000) return `${Math.round(totalMs)} 毫秒`;
+  const totalSeconds = Math.round(totalMs / 1000);
+  if (totalSeconds < 60) return `${totalSeconds} 秒`;
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return seconds > 0 ? `${minutes} 分 ${seconds} 秒` : `${minutes} 分`;
+}
+
+export function formatToolSourceMeta(tool: ToolCallView): string {
+  const [residentId] = assignment(tool);
+  const residentName = residents[residentId]?.[0] ?? '小满';
+  const mcpMatch = /^mcp__(.+?)__(.+)$/.exec(tool.toolName);
+  if (mcpMatch) {
+    const server = mcpMatch[1]!.replace(/Mcp$/i, '');
+    return `${residentName} · ${server}`;
+  }
+  if (tool.toolName === 'bash' || tool.toolName === 'execute_command') {
+    return `${residentName} · 终端`;
+  }
+  if (tool.toolName === 'web_search') return `${residentName} · 网页检索`;
+  if (tool.toolName === 'web_fetch') return `${residentName} · 网页阅读`;
+  return residentName;
+}
+
+export function pickFallbackTool(executions: ToolCallView[]): ToolCallView | undefined {
+  for (let i = executions.length - 1; i >= 0; i -= 1) {
+    const tool = executions[i]!;
+    if (!HOUSEKEEPING_TOOLS.has(tool.toolName)) return tool;
+  }
+  return executions.at(-1);
+}
+
+export function projectWorkspaceDesk(state: WorkbenchState): WorkspaceDeskProjection {
+  const runExecutions = state.executions.filter((tool) => tool.runId === state.runId);
+  const status = state.activeInterrupt ? 'waiting_for_user' : state.activityStatus;
+  const live = status === 'running' || status === 'final_answer' || status === 'resuming';
+  const runFailed = status === 'failed';
+
+  const byResident: ToolCallView[][] = residents.map(() => []);
+  const activeTools: ToolCallView[] = [];
+  const failedTools: ToolCallView[] = [];
+  const searchQueriesSet = new Set<string>();
+  const failedFetchMap = new Map<string, WebFetchOutcomeItem>();
+  let totalDurationMs = 0;
+
+  for (const tool of runExecutions) {
+    const [residentId] = assignment(tool);
+    byResident[residentId]!.push(tool);
+    if (active(tool)) activeTools.push(tool);
+    if (tool.status === 'failed') failedTools.push(tool);
+    if (typeof tool.durationMs === 'number' && Number.isFinite(tool.durationMs)) {
+      totalDurationMs += tool.durationMs;
+    }
+    if (tool.toolName === 'web_search' && tool.inputSummary.trim()) {
+      searchQueriesSet.add(tool.inputSummary.trim());
+    }
+    if (tool.toolName === 'web_fetch') {
+      for (const item of parseWebFetchOutcomes(tool.outputPreview)) {
+        if (item.status !== 'succeeded' && !failedFetchMap.has(item.requestedUrl)) {
+          failedFetchMap.set(item.requestedUrl, item);
+        }
+      }
+    }
+  }
+
+  const allSources = mergeSources(state.sources);
+  const fetchedSources = allSources.filter((s) => s.kind === 'fetched');
+  const files = runOutputs(state);
+  const planItems = state.plan?.plan;
+  const plan: WorkspacePlanSummary | undefined = planItems?.length
+    ? {
+        items: planItems,
+        completed: planItems.filter((item) => item.status === 'completed').length,
+        total: planItems.length,
+      }
+    : undefined;
+
+  const computeTools = byResident[2] ?? [];
+  const mcpTools = byResident[6] ?? [];
+  const leadTools = byResident[5] ?? [];
+  const failedFetchItems = [...failedFetchMap.values()];
+  const hasStructuredOutcomes = Boolean(
+    files.length > 0 ||
+      computeTools.length > 0 ||
+      mcpTools.length > 0 ||
+      allSources.length > 0 ||
+      failedFetchItems.length > 0 ||
+      plan?.total,
+  );
+
+  return {
+    runExecutions,
+    live,
+    runFailed,
+    activeTools,
+    failedTools,
+    files,
+    plan,
+    searchQueries: [...searchQueriesSet],
+    allSources,
+    fetchedSources,
+    failedFetchItems,
+    computeTools,
+    mcpTools,
+    leadTools,
+    byResident,
+    totalDurationMs,
+    totalDurationLabel: formatDurationMs(totalDurationMs),
+    hasStructuredOutcomes,
+  };
+}

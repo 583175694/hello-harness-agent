@@ -4,10 +4,26 @@ import { assignment, projectTown } from './town/projection';
 import Town from './town/town';
 import { runOutputs } from '../model/workbench-selection';
 import {
+  formatToolSourceMeta,
+  parseWebFetchOutcomes,
+  projectWorkspaceDesk,
+  sourcesForTool,
+} from '../model/workspace-projection';
+import { extractStructuredData, StructuredDataView } from './structured-data-view';
+import {
+  DeskDeliverableCard,
+  GlobalDeskView,
+  ResidentDeskView,
+  SourcesView,
+  TOOL_STATUS_COPY,
+  WebFetchFailureList,
+  WebFetchSourceCard,
+} from './workspace-desk';
+import { WorkspaceLogView, type LogFilter } from './workspace-log-view';
+import {
   ArrowUpRight,
   BookOpen,
   ChevronLeft,
-  ChevronRight,
   Download,
   Ellipsis,
   Eye,
@@ -15,9 +31,6 @@ import {
   FileText,
   Globe,
   Image as ImageIcon,
-  Link2,
-  ListOrdered,
-  ChevronDown,
   PanelRight,
   Pencil,
   Presentation,
@@ -37,7 +50,6 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { MarkdownContent } from '../../../components/markdown-content';
 import {
   DeliverableMarkdownPanel,
   DeliverablePreviewSkeleton,
@@ -57,7 +69,6 @@ import {
   DropdownMenuTrigger,
 } from '../../../components/ui/dropdown-menu';
 import { JsonViewer } from '../../../components/ui/json-viewer';
-import { Slider } from '../../../components/ui/slider';
 
 import type {
   ReportView,
@@ -81,7 +92,6 @@ import {
 import { toast } from '../../../components/ui/toast';
 import { parseJsonPreviewText } from '../../../lib/parse-json-preview';
 import { AGENT_UI_COPY } from '../config/ui.constants';
-import { isMcpPublicToolName } from '../model/tool-copy';
 
 const WORKBENCH_TABS: Array<{ id: WorkspaceView; label: string }> = [
   { id: 'tool_results', label: AGENT_UI_COPY.workbenchTabLabels.toolResults },
@@ -111,54 +121,10 @@ export function workbenchTablistAriaLabel(
   return tabs.map((tab) => tab.label).join('、');
 }
 
-function buildSourceSummary(items: SourceView[]): string {
-  const usedCount = items.filter((source) => source.kind === 'fetched' && source.used).length;
-  const fetchedCount = items.filter((source) => source.kind === 'fetched').length;
-  const clueCount = items.filter((source) => source.kind === 'clue').length;
-  return fetchedCount
-    ? `${usedCount} 个回答采用 · ${fetchedCount} 个已读取 · ${clueCount} 个搜索线索`
-    : `${clueCount} 个搜索线索`;
-}
-
-export function resolveToolCallIndex(
-  executions: ToolCallView[],
-  focusTarget?: WorkbenchFocusTarget,
-  artifacts?: ArtifactRef[],
-): number {
-  if (!executions.length) return 0;
-  if (focusTarget?.kind === 'tool_call') {
-    const index = executions.findIndex((tool) => tool.toolCallId === focusTarget.toolCallId);
-    if (index >= 0) return index;
-  }
-  if (focusTarget?.kind === 'artifact') {
-    const byArtifactId = executions.findIndex((tool) => tool.artifactId === focusTarget.artifactId);
-    if (byArtifactId >= 0) return byArtifactId;
-    const artifact = artifacts?.find((item) => item.artifactId === focusTarget.artifactId);
-    if (artifact) {
-      const byFileName = executions.findIndex(
-        (tool) =>
-          ARTIFACT_TOOL_NAMES.has(tool.toolName) &&
-          (tool.title.includes(artifact.fileName) || tool.inputSummary.includes(artifact.fileName)),
-      );
-      if (byFileName >= 0) return byFileName;
-    }
-  }
-  return executions.length - 1;
-}
-
-const ARTIFACT_TOOL_NAMES = new Set(['create_file', 'create_report', 'ppt_export']);
-
-export function resolveArtifactForTool(
-  tool: ToolCallView,
-  artifacts?: ArtifactRef[],
-): ArtifactRef | undefined {
-  if (!artifacts?.length) return undefined;
-  if (tool.artifactId) {
-    return artifacts.find((item) => item.artifactId === tool.artifactId);
-  }
-  if (!ARTIFACT_TOOL_NAMES.has(tool.toolName)) return undefined;
-  return undefined;
-}
+type DeskSubview =
+  | null
+  | { kind: 'log'; filter: LogFilter }
+  | { kind: 'detail'; toolCallId: string; returnToLog?: LogFilter };
 
 type WorkbenchShellProps = {
   offsets?: Map<string, number>;
@@ -224,30 +190,62 @@ export const WorkbenchShell = memo(function WorkbenchShell({
   onDownloadAll,
 }: WorkbenchShellProps) {
   const snapshot = useMemo(() => projectTown(state), [state]);
+  const desk = useMemo(() => projectWorkspaceDesk(state), [state]);
   const workspace = state.activeView === 'tool_results';
   const currentTool = focusedCall(state);
-  const toolIndex = currentTool
-    ? state.executions.indexOf(currentTool)
-    : resolveToolCallIndex(state.executions, state.focusTarget, state.artifacts);
   const selected = state.scope?.id ?? (currentTool ? assignment(currentTool)[0] : undefined);
-  const scoped = state.scope ? snapshot.people[state.scope.id] : undefined;
-  const pinned = state.followMode === 'pinned';
   const resident = state.scope;
-  const records = resident ? (scoped?.history ?? []) : state.executions;
-  const recordIndex = resident && currentTool ? records.indexOf(currentTool) : toolIndex;
-  const selectRecord = (tool: ToolCallView) => {
-    if (resident) onScope?.({ ...resident, toolCallId: tool.toolCallId });
-    else onExecutionSelect(tool);
-  };
+  const pinned = state.followMode === 'pinned';
+
+  const [subview, setSubview] = useState<DeskSubview>(() =>
+    state.followMode === 'pinned' &&
+    !state.scope &&
+    state.focusTarget?.kind === 'tool_call'
+      ? { kind: 'detail', toolCallId: state.focusTarget.toolCallId }
+      : null,
+  );
+  const internalSelectRef = useRef<string | null>(null);
   const previousRun = useRef<string | undefined>(undefined);
   const intent = useRef(false);
   const viewport = useRef<HTMLDivElement>(null);
+
+  // Sync subview with external focus jumps (e.g. clicking a tool in the left conversation) and run/follow resets.
+  const externalToolFocusId =
+    state.followMode === 'pinned' && !state.scope && state.focusTarget?.kind === 'tool_call'
+      ? state.focusTarget.toolCallId
+      : undefined;
+
+  useEffect(() => {
+    if (state.followMode === 'auto') {
+      setSubview((prev) => (prev?.kind === 'detail' ? null : prev));
+      return;
+    }
+    if (!externalToolFocusId) return;
+    if (internalSelectRef.current === externalToolFocusId) {
+      internalSelectRef.current = null;
+      return;
+    }
+    setSubview({ kind: 'detail', toolCallId: externalToolFocusId });
+  }, [externalToolFocusId, state.followMode]);
+
+  useEffect(() => {
+    setSubview(
+      state.followMode === 'pinned' && !state.scope && state.focusTarget?.kind === 'tool_call'
+        ? { kind: 'detail', toolCallId: state.focusTarget.toolCallId }
+        : null,
+    );
+  }, [state.runId]);
+
   const readingId =
     state.activeView === 'deliverables'
       ? state.focusTarget?.kind === 'artifact'
         ? state.focusTarget.artifactId
         : 'list'
-      : currentTool?.toolCallId;
+      : subview?.kind === 'detail'
+        ? subview.toolCallId
+        : subview?.kind === 'log'
+          ? 'log'
+          : 'desk';
   const scrollKey = JSON.stringify([
     state.runId,
     state.activeView,
@@ -262,7 +260,7 @@ export const WorkbenchShell = memo(function WorkbenchShell({
     previousRun.current = state.open && workspace ? state.runId : undefined;
     if (!panel || !state.open) return;
     if (workspace && sameRun) {
-      // Keep any visible part of the map. Only rewind the previous tool's content.
+      // Keep any visible part of the map. Only rewind the lower content area.
       const map = panel.querySelector<HTMLElement>('.town-top');
       if (map) panel.scrollTop = Math.min(panel.scrollTop, map.offsetHeight);
       return;
@@ -285,25 +283,39 @@ export const WorkbenchShell = memo(function WorkbenchShell({
     observer.observe(panel, { childList: true, subtree: true });
     return () => observer.disconnect();
   }, [scrollKey, offsets, state.open, state.activeView, state.runId, workspace]);
+
   const tabListId = useId();
   const visibleTabs = WORKBENCH_TABS;
-  const activeView = (
-    <WorkbenchActiveView
-      state={state}
-      toolIndex={toolIndex}
-      onReviseArtifact={onReviseArtifact}
-      onRestoreArtifact={onRestoreArtifact}
-      onSelectArtifact={onSelectArtifact}
-      thisRunOnly={thisRunOnly}
-      onArtifactDetailClose={onArtifactDetailClose}
-      onDownloadAll={onDownloadAll}
-    />
-  );
   const selectScope = (scope: SpaceScope) => {
+    setSubview(null);
     if (resident?.id === scope.id) onResumeAutoFollow?.();
     else onScope?.(scope);
   };
-  const hasFooter = workspace && records.length > 0 && recordIndex >= 0;
+  const openDetailFromDesk = (tool: ToolCallView, returnToLog?: LogFilter) => {
+    internalSelectRef.current = tool.toolCallId;
+    onExecutionSelect(tool);
+    setSubview({ kind: 'detail', toolCallId: tool.toolCallId, returnToLog });
+  };
+  const openLogFromDesk = (filter: LogFilter = 'all') => {
+    setSubview({ kind: 'log', filter });
+  };
+  const handleBackFromDetail = (returnToLog?: LogFilter) => {
+    if (returnToLog !== undefined) {
+      setSubview({ kind: 'log', filter: returnToLog });
+      return;
+    }
+    setSubview(null);
+    if (state.followMode === 'pinned' && !state.scope) {
+      onResumeAutoFollow?.();
+    }
+  };
+
+  const detailTool =
+    subview?.kind === 'detail'
+      ? (desk.runExecutions.find((t) => t.toolCallId === subview.toolCallId) ??
+        state.executions.find((t) => t.toolCallId === subview.toolCallId))
+      : undefined;
+
   const showResumeFloat = workspace ? pinned : Boolean(resumeText);
   const resumeButtonLabel = workspace
     ? resumeText?.startsWith('回到最新')
@@ -373,16 +385,10 @@ export const WorkbenchShell = memo(function WorkbenchShell({
                   offsets.set(scrollKey, el.scrollTop);
                   if (offsets.size > 100) offsets.delete(offsets.keys().next().value!);
                 }
-                if (!intent.current || (pinned && (!resident || resident.toolCallId))) return;
-                if (workspace && el !== e.currentTarget) return;
+                if (!intent.current || workspace) return;
                 if (el.scrollHeight <= el.clientHeight) return;
                 intent.current = false;
-                if (state.activeView === 'tool_results' && currentTool) {
-                  selectRecord(currentTool);
-                } else if (
-                  state.activeView === 'deliverables' &&
-                  state.focusTarget?.kind === 'artifact'
-                )
+                if (state.activeView === 'deliverables' && state.focusTarget?.kind === 'artifact')
                   onSelectArtifact?.(state.focusTarget.artifactId);
               }}
               className="workbench-tabpanel workbench-tabpanel--animated min-h-0 flex-1 overflow-y-auto"
@@ -397,49 +403,85 @@ export const WorkbenchShell = memo(function WorkbenchShell({
                   selected={selected}
                   onScope={selectScope}
                 >
-                  {scoped && (
-                    <ScopeContents
-                      key={state.scope?.kind + String(scoped.id)}
-                      state={state}
-                      person={scoped}
-                      onFile={onSelectArtifact}
+                  {subview?.kind === 'detail' && detailTool ? (
+                    <ToolDetailView
+                      key={detailTool.toolCallId}
+                      tool={detailTool}
+                      sources={state.sources}
+                      artifacts={state.artifacts}
+                      target={state.focusTarget}
+                      onBack={() => handleBackFromDetail(subview.returnToLog)}
+                      backLabel={subview.returnToLog !== undefined ? '返回执行记录' : '返回工作桌'}
+                      onSelectArtifact={onSelectArtifact}
+                    />
+                  ) : subview?.kind === 'log' ? (
+                    <WorkspaceLogView
+                      projection={desk}
+                      initialFilter={subview.filter}
+                      onBack={() => setSubview(null)}
+                      onSelectTool={(tool, activeFilter) => openDetailFromDesk(tool, activeFilter)}
+                    />
+                  ) : resident ? (
+                    <ResidentDeskView
+                      key={`resident-${resident.id}`}
+                      residentId={resident.id}
+                      projection={desk}
+                      focusTarget={state.focusTarget}
+                      onSelectArtifact={onSelectArtifact}
+                      onSelectTool={(tool) => openDetailFromDesk(tool)}
+                      onOpenLog={openLogFromDesk}
+                    />
+                  ) : (
+                    <GlobalDeskView
+                      projection={desk}
+                      focusTarget={state.focusTarget}
+                      onSelectArtifact={onSelectArtifact}
+                      onSelectTool={(tool) => openDetailFromDesk(tool)}
+                      onOpenLog={openLogFromDesk}
+                      renderFallbackTool={(tool) => (
+                        <ToolDetailView
+                          key={tool.toolCallId}
+                          tool={tool}
+                          sources={state.sources}
+                          artifacts={state.artifacts}
+                          target={state.focusTarget}
+                          onSelectArtifact={onSelectArtifact}
+                        />
+                      )}
                     />
                   )}
-                  {(!scoped || currentTool) && activeView}
                 </Town>
               ) : (
-                activeView
+                <DeliverablesView
+                  state={state}
+                  onRevise={onReviseArtifact}
+                  onRestore={onRestoreArtifact}
+                  onSelectArtifact={onSelectArtifact}
+                  thisRunOnly={thisRunOnly}
+                  onDetailClose={onArtifactDetailClose}
+                  onDownloadAll={onDownloadAll}
+                />
               )}
             </div>
             {showResumeFloat ? (
               <div
                 className={
                   workspace
-                    ? hasFooter
-                      ? 'workbench-follow-resume-float workbench-follow-resume-float--above-footer'
-                      : 'workbench-follow-resume-float workbench-follow-resume-float--bottom'
+                    ? 'workbench-follow-resume-float workbench-follow-resume-float--bottom'
                     : 'workbench-follow-resume-float'
                 }
               >
                 <button
                   type="button"
                   className="workbench-follow-resume-fab"
-                  onClick={onResumeAutoFollow}
+                  onClick={() => {
+                    setSubview(null);
+                    onResumeAutoFollow?.();
+                  }}
                 >
                   {resumeButtonLabel}
                 </button>
               </div>
-            ) : null}
-            {hasFooter ? (
-              <ToolCallSliderFooter
-                executions={records}
-                label={resident && scoped ? scoped.name + '的记录' : '执行记录'}
-                index={recordIndex}
-                onIndexChange={(nextIndex) => {
-                  const tool = records[nextIndex];
-                  if (tool) selectRecord(tool);
-                }}
-              />
             ) : null}
           </div>
         </>
@@ -552,256 +594,67 @@ function WorkbenchTabList({
   );
 }
 
-function ToolCallSliderFooter({
-  label,
-  executions,
-  index,
-  onIndexChange,
-}: {
-  executions: ToolCallView[];
-  index: number;
-  label: string;
-  onIndexChange: (index: number) => void;
-}) {
-  const max = Math.max(0, executions.length - 1);
-  const canPrev = index > 0;
-  const canNext = index < max;
-  return (
-    <footer className="workbench-tool-slider">
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <button type="button" className="workbench-tool-slider__label wb-history-trigger">
-            <ListOrdered size={15} aria-hidden /> {label} {index + 1} / {executions.length}
-            <ChevronDown size={14} aria-hidden />
-          </button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent side="top" align="start" className="wb-history" aria-label={label}>
-          {executions.map((item, i) => (
-            <DropdownMenuItem
-              className="wb-history-item"
-              key={item.toolCallId}
-              aria-current={i === index ? 'step' : undefined}
-              onSelect={() => onIndexChange(i)}
-            >
-              <span>{i + 1}</span>
-              <span className="wb-history-title" title={item.title}>
-                {item.title}
-              </span>
-              <span data-status={item.status}>{TOOL_STATUS_COPY[item.status]}</span>
-              <span>{item.status === 'running' ? '' : item.elapsed}</span>
-            </DropdownMenuItem>
-          ))}
-        </DropdownMenuContent>
-      </DropdownMenu>
-      <div className="workbench-tool-slider__row">
-        <button
-          className="icon-button workbench-tool-slider__step"
-          type="button"
-          aria-label="上一步"
-          disabled={!canPrev}
-          onClick={() => onIndexChange(index - 1)}
-        >
-          <ChevronLeft size={18} />
-        </button>
-        <Slider
-          className="workbench-tool-slider__control"
-          min={0}
-          disabled={max === 0}
-          max={max || 1}
-          step={1}
-          value={[index]}
-          onValueChange={(value) => {
-            const next = value[0];
-            if (next !== undefined) onIndexChange(next);
-          }}
-        />
-        <button
-          className="icon-button workbench-tool-slider__step"
-          type="button"
-          aria-label="下一步"
-          disabled={!canNext}
-          onClick={() => onIndexChange(index + 1)}
-        >
-          <ChevronRight size={18} />
-        </button>
-      </div>
-    </footer>
-  );
-}
-
-function ScopeContents({
-  state,
-  person,
-  onFile,
-}: {
-  state: WorkbenchState;
-  person: ReturnType<typeof projectTown>['people'][number];
-  onFile?: (id: string) => void;
-}) {
-  const { id, history } = person;
-  const files = id === 3 || id === 4 ? runOutputs(state) : [];
-  const sources =
-    id < 2 ? state.sources.filter((s) => id === 0 || s.kind === 'fetched') : [];
-  const plan = id === 5 ? state.plan?.plan : undefined;
-  if (history.length && !files.length && !plan?.length && !sources.length) return null;
-  return (
-    <div className="space-contents">
-      {plan?.length ? (
-        <ol className="space-plan">
-          {plan.map((p, i) => (
-            <li key={i} aria-current={p.status === 'in_progress' ? 'step' : undefined}>
-              <span>{p.status === 'completed' ? '✓' : i + 1}</span>
-              {p.step}
-            </li>
-          ))}
-        </ol>
-      ) : null}
-      {files.map((f) => (
-        <button
-          key={f.artifactId}
-          className="space-record"
-          type="button"
-          onClick={() => onFile?.(f.artifactId)}
-        >
-          <FileText size={16} />
-          <span>{f.fileName}</span>
-          <small>查看文件</small>
-        </button>
-      ))}
-      {sources.length > 0 && (
-        <details>
-          <summary>{id === 0 ? '全部来源' : '已读来源'} · {sources.length}</summary>
-          <SourcesView sources={sources} />
-        </details>
-      )}
-      {!history.length && !sources.length && !files.length && !plan?.length && (
-        <p>{person.name} · {person.detail}</p>
-      )}
-    </div>
-  );
-}
-
-function WorkbenchActiveView({
-  state,
-  toolIndex,
-  onReviseArtifact,
-  onRestoreArtifact,
-  onSelectArtifact,
-  thisRunOnly,
-  onArtifactDetailClose,
-  onDownloadAll,
-}: {
-  state: WorkbenchState;
-  toolIndex: number;
-  onReviseArtifact?: (artifact: ArtifactRef) => void;
-  onRestoreArtifact?: (artifact: ArtifactRef) => void;
-  onSelectArtifact?: (id: string) => void;
-  thisRunOnly?: boolean;
-  onArtifactDetailClose?: () => void;
-  onDownloadAll?: () => void;
-}) {
-  if (state.activeView === 'deliverables') {
-    return (
-      <DeliverablesView
-        state={state}
-        onRevise={onReviseArtifact}
-        onRestore={onRestoreArtifact}
-        onSelectArtifact={onSelectArtifact}
-        thisRunOnly={thisRunOnly}
-        onDetailClose={onArtifactDetailClose}
-        onDownloadAll={onDownloadAll}
-      />
-    );
-  }
-  return (
-    <ToolResultsView
-      key={state.executions[toolIndex]?.toolCallId}
-      target={state.focusTarget}
-      executions={state.executions}
-      sources={state.sources}
-      toolIndex={toolIndex}
-    />
-  );
-}
-
-function ToolResultsView({
-  target,
-  executions,
-  sources,
-  toolIndex,
-}: {
-  executions: ToolCallView[];
-  sources: SourceView[];
-  target?: WorkbenchFocusTarget;
-  toolIndex: number;
-}) {
-  const selectedTool = executions[toolIndex];
-  const relatedSources = useMemo(() => {
-    if (!selectedTool) return sources;
-    const scoped = sources.filter((source) =>
-      source.toolCallIds?.includes(selectedTool.toolCallId),
-    );
-    if (selectedTool.toolName === 'web_fetch') return scoped;
-    return scoped.length ? scoped : sources;
-  }, [selectedTool, sources]);
-
-  if (!executions.length) {
-    if (sources.length) return <SourcesView sources={sources} />;
-    return (
-      <div className="execution-empty workbench-empty-state m-4">
-        <span className="workbench-empty-state__title">暂无过程记录</span>
-        <span className="workbench-empty-state__hint">
-          助手的检索、读取与命令执行会显示在这里。
-        </span>
-      </div>
-    );
-  }
-
-  return (
-    <div className="tool-results-view tool-results-view--fill">
-      {selectedTool &&
-        (selectedTool.terminal ||
-          selectedTool.toolName === 'web_fetch' ||
-          selectedTool.toolName === 'web_search') && (
-          <DeliverablesPageHeader
-            title={
-              <>
-                <span className="deliverables-page-header__filename">
-                  {selectedTool?.title ?? selectedTool?.toolName ?? '执行步骤'}
-                </span>
-                {selectedTool?.elapsed ? (
-                  <span className="deliverables-page-header__version">{selectedTool.elapsed}</span>
-                ) : null}
-              </>
-            }
-          />
-        )}
-      {selectedTool ? (
-        <ToolResultBody target={target} tool={selectedTool} sources={relatedSources} />
-      ) : (
-        <div className="execution-empty workbench-empty-state">
-          <span className="workbench-empty-state__title">执行详情暂不可用</span>
-          <span className="workbench-empty-state__hint">
-            请切换上一步或下一步，或等待当前工具完成。
-          </span>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function ToolResultBody({
-  target,
+function ToolDetailView({
   tool,
   sources,
+  artifacts,
+  target,
+  onBack,
+  backLabel = '返回工作桌',
+  onSelectArtifact,
 }: {
   tool: ToolCallView;
-  target?: WorkbenchFocusTarget;
   sources: SourceView[];
   artifacts?: ArtifactRef[];
+  target?: WorkbenchFocusTarget;
+  onBack?: () => void;
+  backLabel?: string;
+  onSelectArtifact?: (id: string) => void;
 }) {
+  const [openingFullOutput, setOpeningFullOutput] = useState(false);
+  const toolSources = useMemo(() => sourcesForTool(tool, sources), [tool, sources]);
+  const failedItems = useMemo(
+    () =>
+      tool.toolName === 'web_fetch'
+        ? parseWebFetchOutcomes(tool.outputPreview).filter((item) => item.status !== 'succeeded')
+        : [],
+    [tool.outputPreview, tool.toolName],
+  );
+  const structuredData = useMemo(() => extractStructuredData(tool.outputPreview), [tool.outputPreview]);
+  const parsedJson = useMemo(() => parseStrictJsonPreview(tool.outputPreview), [tool.outputPreview]);
+  const canOpenFullOutput = Boolean(tool.outputRef ?? tool.outputPreviewTruncated);
+  const linkedArtifact = useMemo(
+    () =>
+      tool.artifactId
+        ? artifacts?.find((item) => item.artifactId === tool.artifactId && item.status !== 'deleted')
+        : undefined,
+    [artifacts, tool.artifactId],
+  );
+
+  async function openFullOutput(): Promise<void> {
+    if (openingFullOutput) return;
+    setOpeningFullOutput(true);
+    try {
+      const payload = await getRunToolOutputUrl(tool.runId, tool.toolCallId);
+      window.open(payload.url, '_blank', 'noopener,noreferrer');
+    } catch {
+      toast.error('无法获取完整工具输出，请稍后重试。');
+    } finally {
+      setOpeningFullOutput(false);
+    }
+  }
+
+  const statusLabel = TOOL_STATUS_COPY[tool.status] ?? tool.status;
+  const isInFlight =
+    tool.status === 'running' || tool.status === 'pending' || tool.status === 'waiting';
+  const showMarket =
+    target?.kind === 'tool_call' &&
+    target.toolCallId === tool.toolCallId &&
+    Boolean(target.marketPoint);
+
+  let body: ReactNode = null;
   if (tool.toolName === 'bash' && tool.terminal) {
-    return (
+    body = (
       <BashTerminalPanel
         key={tool.toolCallId}
         terminal={tool.terminal}
@@ -809,67 +662,140 @@ function ToolResultBody({
         contextLabel={tool.runId.slice(0, 8)}
       />
     );
-  }
-  if (
+  } else if (
     tool.toolName === 'web_fetch' &&
-    (sources.length > 0 || parseWebFetchItems(tool.outputPreview).length > 0)
+    (toolSources.length > 0 || failedItems.length > 0)
   ) {
-    return <WebFetchResultView tool={tool} sources={sources} />;
-  }
-  if (tool.toolName === 'web_search' && sources.length) {
-    return <SourcesView sources={sources} compact />;
-  }
-  if (isMcpPublicToolName(tool.toolName)) {
-    return (
-      <McpToolResultView
-        target={target}
-        key={
-          tool.toolCallId + (target?.kind === 'tool_call' ? (target.marketPoint?.date ?? '') : '')
-        }
-        tool={tool}
-      />
+    body = (
+      <div className="web-fetch-view">
+        {tool.outputSummary ? (
+          <div className="web-fetch-view__summary">
+            <span className="web-fetch-view__summary-text">{tool.outputSummary}</span>
+          </div>
+        ) : null}
+        {toolSources.length > 0 ? (
+          <div className="web-fetch-view__list">
+            {toolSources.map((source) => (
+              <WebFetchSourceCard key={source.id} source={source} />
+            ))}
+          </div>
+        ) : null}
+        <WebFetchFailureList items={failedItems} />
+      </div>
+    );
+  } else if (tool.toolName === 'web_search') {
+    body = (
+      <div className="tool-detail-search">
+        {tool.inputSummary ? (
+          <div className="desk-query-chips">
+            <span className="desk-query-chip">{tool.inputSummary}</span>
+          </div>
+        ) : null}
+        {toolSources.length > 0 ? (
+          <SourcesView sources={toolSources} compact />
+        ) : (
+          <div className="desk-empty">未匹配到搜索结果</div>
+        )}
+      </div>
+    );
+  } else {
+    const summaryText = tool.outputSummary
+      ? tool.outputSummary
+      : isInFlight
+        ? '执行中，结果尚未生成'
+        : tool.detail || '已完成';
+    body = (
+      <div className="tool-detail-body">
+        {showMarket ? (
+          <Suspense fallback={null}>
+            <LazyMarketPoint tool={tool} target={target} />
+          </Suspense>
+        ) : null}
+        {linkedArtifact ? (
+          <DeskDeliverableCard artifact={linkedArtifact} onSelectArtifact={onSelectArtifact} />
+        ) : null}
+        {structuredData ? (
+          <StructuredDataView data={structuredData} truncated={tool.outputPreviewTruncated} />
+        ) : (
+          <p className="tool-detail-summary">{summaryText}</p>
+        )}
+        {structuredData && tool.outputSummary && tool.outputSummary !== tool.title ? (
+          <p className="tool-detail-summary tool-detail-summary--muted">{tool.outputSummary}</p>
+        ) : null}
+      </div>
     );
   }
-  const isInFlight =
-    tool.status === 'running' || tool.status === 'pending' || tool.status === 'waiting';
+
+  const hasRawSection = Boolean(tool.inputSummary || tool.outputPreview || canOpenFullOutput);
+
   return (
-    <article className="execution-detail" key={tool.toolCallId} tabIndex={-1}>
-      <div className="execution-detail-heading">
-        <div className="execution-detail-heading__copy">
-          <span className="tool-name">{tool.toolName}</span>
-          <div className="execution-detail-heading__title">{tool.title}</div>
+    <div className="desk-view tool-detail-view" tabIndex={-1}>
+      {onBack ? (
+        <div className="desk-subview-header">
+          <button type="button" className="desk-back-btn" onClick={onBack}>
+            <ChevronLeft size={16} aria-hidden="true" />
+            <span>{backLabel}</span>
+          </button>
+          <span className={`execution-status execution-status--${tool.status}`}>{statusLabel}</span>
         </div>
-        <span className={`execution-status execution-status--${tool.status}`}>
-          {TOOL_STATUS_COPY[tool.status] ?? tool.status}
-        </span>
-      </div>
-      <p>{tool.detail}</p>
-      <dl>
-        <div>
-          <dt>业务输入</dt>
-          <dd>{tool.inputSummary || '—'}</dd>
+      ) : null}
+
+      <header className="tool-detail-header">
+        <div className="tool-detail-header__main">
+          <h3 className="tool-detail-header__title">{tool.title || tool.toolName}</h3>
+          <div className="tool-detail-meta">
+            <span>{formatToolSourceMeta(tool)}</span>
+            {tool.elapsed ? <span>· {tool.elapsed}</span> : null}
+            {tool.outputBytes !== undefined ? (
+              <span>· {tool.outputBytes.toLocaleString('zh-CN')} 字节</span>
+            ) : null}
+          </div>
         </div>
-        <div>
-          <dt>结果摘要</dt>
-          <dd>
-            {tool.outputSummary
-              ? tool.outputSummary
-              : isInFlight
-                ? '执行中，结果尚未生成'
-                : tool.detail || '已完成'}
-          </dd>
-        </div>
-        <div className="execution-metrics">
-          <span>耗时 {tool.elapsed}</span>
-          {tool.resultCount !== undefined ? <span>{tool.resultCount} 条结果</span> : null}
-          {tool.sourceCount !== undefined ? <span>{tool.sourceCount} 个来源</span> : null}
-          {tool.outputBytes !== undefined ? (
-            <span>{tool.outputBytes.toLocaleString('zh-CN')} 字节</span>
+        {!onBack ? (
+          <span className={`execution-status execution-status--${tool.status}`}>{statusLabel}</span>
+        ) : null}
+      </header>
+
+      {body}
+
+      {hasRawSection ? (
+        <div className="tool-detail-footer">
+          <details className="tool-raw-disclosure">
+            <summary>查看原始参数与返回数据</summary>
+            <div className="tool-raw-disclosure__body">
+              {tool.inputSummary ? (
+                <div className="tool-raw-disclosure__input">
+                  <span className="tool-raw-disclosure__label">调用参数</span>
+                  <p>{tool.inputSummary}</p>
+                </div>
+              ) : null}
+              {parsedJson ? (
+                <div className="mcp-tool-result-json">
+                  <JsonViewer
+                    value={parsedJson}
+                    label="工具返回"
+                    copyAriaLabel="复制工具返回 JSON"
+                    regionAriaLabel="工具返回 JSON"
+                  />
+                </div>
+              ) : tool.outputPreview ? (
+                <pre className="execution-detail__output-pre">{tool.outputPreview}</pre>
+              ) : null}
+            </div>
+          </details>
+          {canOpenFullOutput ? (
+            <button
+              type="button"
+              className="mcp-tool-result-open-full"
+              disabled={openingFullOutput}
+              onClick={() => void openFullOutput()}
+            >
+              {openingFullOutput ? '正在获取链接…' : '查看完整输出'}
+            </button>
           ) : null}
         </div>
-      </dl>
-      {tool.outputPreview ? <ToolOutputPreviewSection tool={tool} /> : null}
-    </article>
+      ) : null}
+    </div>
   );
 }
 
@@ -882,459 +808,6 @@ function parseStrictJsonPreview(text: string | undefined): unknown {
     return null;
   }
   return parsed;
-}
-
-function ToolOutputPreviewSection({ tool }: { tool: ToolCallView }) {
-  const [openingFullOutput, setOpeningFullOutput] = useState(false);
-  const parsedOutput = useMemo(
-    () => parseStrictJsonPreview(tool.outputPreview),
-    [tool.outputPreview],
-  );
-  const canOpenFullOutput = Boolean(tool.outputRef ?? tool.outputPreviewTruncated);
-
-  async function openFullOutput(): Promise<void> {
-    if (openingFullOutput) return;
-    setOpeningFullOutput(true);
-    try {
-      const payload = await getRunToolOutputUrl(tool.runId, tool.toolCallId);
-      window.open(payload.url, '_blank', 'noopener,noreferrer');
-    } catch {
-      toast.error('无法获取完整工具输出，请稍后重试。');
-    } finally {
-      setOpeningFullOutput(false);
-    }
-  }
-
-  return (
-    <div className="execution-detail__output">
-      {parsedOutput ? (
-        <div className="mcp-tool-result-json">
-          <JsonViewer
-            value={parsedOutput}
-            label="工具返回"
-            copyAriaLabel="复制工具返回 JSON"
-            regionAriaLabel="工具返回 JSON"
-          />
-        </div>
-      ) : (
-        <div className="execution-detail__output-text">
-          <div className="mcp-tool-result-call__label">工具返回</div>
-          <pre className="execution-detail__output-pre">{tool.outputPreview}</pre>
-        </div>
-      )}
-      {canOpenFullOutput ? (
-        <button
-          type="button"
-          className="mcp-tool-result-open-full"
-          disabled={openingFullOutput}
-          onClick={() => void openFullOutput()}
-        >
-          {openingFullOutput ? '正在获取链接…' : '查看完整输出'}
-        </button>
-      ) : null}
-    </div>
-  );
-}
-
-function McpToolResultView({
-  tool,
-  target,
-}: {
-  tool: ToolCallView;
-  target?: WorkbenchFocusTarget;
-}) {
-  const [openingFullOutput, setOpeningFullOutput] = useState(false);
-  const callDescription = tool.outputSummary ?? tool.inputSummary;
-  const parsedOutput = useMemo(
-    () =>
-      tool.outputPreview !== undefined && tool.outputPreview.length > 0
-        ? parseJsonPreviewText(tool.outputPreview)
-        : null,
-    [tool.outputPreview],
-  );
-  const canOpenFullOutput = Boolean(tool.outputRef ?? tool.outputPreviewTruncated);
-
-  async function openFullOutput(): Promise<void> {
-    if (openingFullOutput) return;
-    setOpeningFullOutput(true);
-    try {
-      const payload = await getRunToolOutputUrl(tool.runId, tool.toolCallId);
-      window.open(payload.url, '_blank', 'noopener,noreferrer');
-    } catch {
-      toast.error('无法获取完整工具输出，请稍后重试。');
-    } finally {
-      setOpeningFullOutput(false);
-    }
-  }
-
-  return (
-    <article
-      className="execution-detail execution-detail--mcp execution-detail--mcp-panel"
-      key={tool.toolCallId}
-      tabIndex={-1}
-    >
-      <div className="execution-detail-heading mcp-tool-result-header">
-        <div className="execution-detail-heading__copy">
-          <div className="execution-detail-heading__title">{tool.title}</div>
-        </div>
-        <span className={`execution-status execution-status--${tool.status}`}>
-          {TOOL_STATUS_COPY[tool.status] ?? tool.status}
-        </span>
-      </div>
-      {target?.kind === 'tool_call' && target.toolCallId === tool.toolCallId && target.marketPoint ? (
-        <Suspense fallback={null}>
-          <LazyMarketPoint tool={tool} target={target} />
-        </Suspense>
-      ) : null}
-      <div className="mcp-tool-result-call">
-        <span className="mcp-tool-result-call__label">调用说明</span>
-        <p className="mcp-tool-result-call__text" title={callDescription || undefined}>
-          {callDescription || '—'}
-        </p>
-      </div>
-      {parsedOutput ? (
-        <div className="mcp-tool-result-json">
-          <JsonViewer
-            value={parsedOutput}
-            label="工具返回"
-            copyAriaLabel="复制工具返回 JSON"
-            regionAriaLabel="MCP 工具返回 JSON"
-          />
-        </div>
-      ) : tool.status === 'completed' ? (
-        <p className="execution-detail__empty mcp-tool-result-empty">暂无可展示的 JSON 预览。</p>
-      ) : null}
-      {canOpenFullOutput ? (
-        <button
-          type="button"
-          className="mcp-tool-result-open-full"
-          disabled={openingFullOutput}
-          onClick={() => void openFullOutput()}
-        >
-          {openingFullOutput ? '正在获取链接…' : '查看完整输出'}
-        </button>
-      ) : null}
-      <footer className="mcp-tool-result-footer execution-metrics">
-        <span>耗时 {tool.elapsed}</span>
-        {tool.outputBytes !== undefined ? <span>{tool.outputBytes.toLocaleString('zh-CN')} 字节</span> : null}
-      </footer>
-    </article>
-  );
-}
-
-function sourceCaption(source: SourceView): string {
-  if (source.kind === 'clue') return '搜索线索，尚未读取正文';
-  if (source.used) return '回答采用的已读来源';
-  return '已读取并保存相关原文';
-}
-
-const TOOL_STATUS_COPY: Record<ToolCallView['status'], string> = {
-  pending: '等待中',
-  running: '执行中',
-  waiting: '等待确认',
-  cancelling: '取消中',
-  completed: '已完成',
-  failed: '失败',
-  cancelled: '已取消',
-};
-
-type WebFetchOutcomeItem = {
-  requestedUrl: string;
-  status: 'succeeded' | 'failed' | 'skipped';
-  title?: string;
-  code?: string;
-  detail?: string;
-};
-
-function parseWebFetchItems(outputPreview: string | undefined): WebFetchOutcomeItem[] {
-  if (!outputPreview) return [];
-  const parsed = parseStrictJsonPreview(outputPreview);
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return [];
-  const items = (parsed as { items?: unknown }).items;
-  if (!Array.isArray(items)) return [];
-  return items.filter(
-    (item): item is WebFetchOutcomeItem =>
-      typeof item === 'object' &&
-      item !== null &&
-      typeof (item as { requestedUrl?: unknown }).requestedUrl === 'string' &&
-      ((item as { status?: unknown }).status === 'succeeded' ||
-        (item as { status?: unknown }).status === 'failed' ||
-        (item as { status?: unknown }).status === 'skipped'),
-  );
-}
-
-function WebFetchResultView({ tool, sources }: { tool: ToolCallView; sources: SourceView[] }) {
-  const statusLabel = TOOL_STATUS_COPY[tool.status] ?? tool.status;
-  const failedItems = useMemo(
-    () => parseWebFetchItems(tool.outputPreview).filter((item) => item.status !== 'succeeded'),
-    [tool.outputPreview],
-  );
-  return (
-    <div className="web-fetch-view">
-      <div className="web-fetch-view__summary">
-        <div className="web-fetch-view__summary-top">
-          <span className={`execution-status execution-status--${tool.status}`}>{statusLabel}</span>
-          {tool.outputSummary ? (
-            <span className="web-fetch-view__summary-text">{tool.outputSummary}</span>
-          ) : null}
-        </div>
-        {tool.inputSummary ? (
-          <div className="web-fetch-view__query" title={tool.inputSummary}>
-            {tool.inputSummary}
-          </div>
-        ) : null}
-      </div>
-      {sources.length ? (
-        <div className="web-fetch-view__list">
-          {sources.map((source) => (
-            <WebFetchSourceCard key={source.id} source={source} />
-          ))}
-        </div>
-      ) : null}
-      {failedItems.length ? (
-        <div className="web-fetch-failures" role="region" aria-label="未读取成功的网页">
-          {failedItems.map((item) => (
-            <div className="web-fetch-failure-row" key={`${item.status}:${item.requestedUrl}`}>
-              <div className="web-fetch-failure-row__top">
-                <span
-                  className={`execution-status execution-status--${item.status === 'skipped' ? 'cancelled' : 'failed'}`}
-                >
-                  {item.status === 'skipped' ? '已跳过' : '读取失败'}
-                </span>
-                <a
-                  className="web-fetch-failure-row__url"
-                  href={item.requestedUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  {item.requestedUrl}
-                </a>
-              </div>
-              {item.detail || item.code ? (
-                <div className="web-fetch-failure-row__detail">
-                  {item.detail ?? '无法读取网页内容。'}
-                  {item.code ? <span className="web-fetch-failure-row__code">{item.code}</span> : null}
-                </div>
-              ) : null}
-            </div>
-          ))}
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
-function isLikelyJsonText(text: string): boolean {
-  const trimmed = text.trimStart();
-  return trimmed.startsWith('{') || trimmed.startsWith('[');
-}
-
-function WebFetchTextContent({ text, contentType }: { text: string; contentType?: string }) {
-  const looksJson = Boolean(contentType?.toLowerCase().includes('json') || isLikelyJsonText(text));
-  const parsedJson = useMemo(() => parseStrictJsonPreview(text), [text]);
-  if (parsedJson) {
-    return (
-      <div className="mcp-tool-result-json">
-        <JsonViewer
-          value={parsedJson}
-          label="响应 JSON"
-          copyAriaLabel="复制网页 JSON"
-          regionAriaLabel="网页返回 JSON"
-        />
-      </div>
-    );
-  }
-  if (looksJson) {
-    return <pre className="web-fetch-card__pre">{text}</pre>;
-  }
-  return <MarkdownContent>{text}</MarkdownContent>;
-}
-
-function WebFetchSourceCard({ source }: { source: SourceView }) {
-  const passages = useMemo(
-    () =>
-      [...(source.passages ?? [])].sort(
-        (left, right) => left.locator.position.start - right.locator.position.start,
-      ),
-    [source.passages],
-  );
-  const primaryPassages = passages.slice(0, 2);
-  const extraPassages = passages.slice(2);
-  const metaItems = [
-    source.contentType,
-    source.cacheStatus ? (source.cacheStatus === 'hit' ? '缓存命中' : '实时读取') : undefined,
-    source.used ? '回答采用' : undefined,
-    source.truncated ? '正文已截断' : undefined,
-    passages.length ? `${passages.length} 段原文` : undefined,
-  ].filter((item): item is string => Boolean(item));
-
-  return (
-    <article className="web-fetch-card">
-      <div className="web-fetch-card__header">
-        <a
-          className="source-result-row__title web-fetch-card__title"
-          href={source.url}
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Link2 className="source-result-row__icon" size={15} aria-hidden />
-          <span>{source.title}</span>
-          <ArrowUpRight className="web-fetch-card__external" size={14} aria-hidden />
-        </a>
-        {source.domain && source.domain !== source.title ? (
-          <span className="web-fetch-card__domain">{source.domain}</span>
-        ) : null}
-      </div>
-      {metaItems.length ? (
-        <div className="web-fetch-card__meta">
-          {metaItems.map((item) => (
-            <span key={item} className="web-fetch-card__badge">
-              {item}
-            </span>
-          ))}
-        </div>
-      ) : null}
-      <div className="web-fetch-card__body">
-        {passages.length === 1 ? (
-          <div className="web-fetch-card__passage">
-            {passages[0]!.locator.sectionPath?.length ? (
-              <div className="passage-section">{passages[0]!.locator.sectionPath.join(' / ')}</div>
-            ) : null}
-            <WebFetchTextContent text={passages[0]!.text} contentType={source.contentType} />
-          </div>
-        ) : passages.length > 1 ? (
-          <>
-            {primaryPassages.map((passage) => (
-              <div className="web-fetch-card__passage" key={passage.passageId}>
-                {passage.locator.sectionPath?.length ? (
-                  <div className="passage-section">{passage.locator.sectionPath.join(' / ')}</div>
-                ) : null}
-                <WebFetchTextContent text={passage.text} contentType={source.contentType} />
-              </div>
-            ))}
-            {extraPassages.length ? (
-              <details className="candidate-passages">
-                <summary>展开其余 {extraPassages.length} 段原文</summary>
-                <div className="candidate-passage-list">
-                  {extraPassages.map((passage) => (
-                    <div className="candidate-passage" key={passage.passageId}>
-                      {passage.locator.sectionPath?.length ? (
-                        <div className="passage-section">
-                          {passage.locator.sectionPath.join(' / ')}
-                        </div>
-                      ) : null}
-                      <WebFetchTextContent text={passage.text} contentType={source.contentType} />
-                    </div>
-                  ))}
-                </div>
-              </details>
-            ) : null}
-          </>
-        ) : source.excerpt ? (
-          <WebFetchTextContent text={source.excerpt} contentType={source.contentType} />
-        ) : null}
-      </div>
-    </article>
-  );
-}
-
-function SourcesView({ sources: items, compact }: { sources: SourceView[]; compact?: boolean }) {
-  if (compact) {
-    return (
-      <div className="sources-view sources-view--compact">
-        <ul className="source-result-list" role="list">
-          {items.map((source) => (
-            <li className="source-result-row" key={source.id}>
-              <a
-                className="source-result-row__title"
-                href={source.url}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                <Link2 className="source-result-row__icon" size={15} aria-hidden />
-                <span>{source.title}</span>
-              </a>
-              {source.excerpt ? (
-                <p className="source-result-row__snippet">{source.excerpt}</p>
-              ) : null}
-            </li>
-          ))}
-        </ul>
-      </div>
-    );
-  }
-
-  const sourceSummary = buildSourceSummary(items);
-  return (
-    <div className="sources-view">
-      <div className="sources-view__summary">
-        <div className="sources-view__summary-text">
-          <span className="sources-view__summary-label">来源</span>
-          <span>{sourceSummary}</span>
-        </div>
-      </div>
-      <div className="source-list">
-        {items.map((source) => (
-          <article className="source-item" key={source.id}>
-            <div className="source-item-top">
-              <span className="source-id">{source.id}</span>
-              <span className="source-domain">{source.domain}</span>
-              <a
-                href={source.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                aria-label={`打开来源 ${source.title}`}
-              >
-                <ArrowUpRight size={14} />
-              </a>
-            </div>
-            <h3>{source.title}</h3>
-            <p>{source.excerpt}</p>
-            {source.kind === 'fetched' ? (
-              <>
-                <div className="candidate-meta">
-                  {source.author ? <span>{source.author}</span> : null}
-                  {source.publishedAt ? <span>{source.publishedAt}</span> : null}
-                  {source.contentType ? <span>{source.contentType}</span> : null}
-                  {source.cacheStatus ? (
-                    <span>{source.cacheStatus === 'hit' ? '缓存命中' : '实时读取'}</span>
-                  ) : null}
-                  {source.truncated ? <span>正文已截断</span> : null}
-                </div>
-                <span className="candidate-label">
-                  {source.used ? '回答采用的已读来源' : '已读取网页'}
-                </span>
-                {source.passages?.length ? (
-                  <details className="candidate-passages">
-                    <summary>查看 {source.passages.length} 段原文</summary>
-                    <div className="candidate-passage-list">
-                      {source.passages.map((passage) => (
-                        <article className="candidate-passage" key={passage.passageId}>
-                          {passage.locator.sectionPath?.length ? (
-                            <div className="passage-section">
-                              {passage.locator.sectionPath.join(' / ')}
-                            </div>
-                          ) : null}
-                          <MarkdownContent>{passage.text}</MarkdownContent>
-                          <small>
-                            位置 {passage.locator.position.start}–{passage.locator.position.end}
-                          </small>
-                        </article>
-                      ))}
-                    </div>
-                  </details>
-                ) : null}
-              </>
-            ) : null}
-            <small>
-              {source.provider ? `${source.provider} · ` : ''}
-              {source.time} · {sourceCaption(source)}
-            </small>
-          </article>
-        ))}
-      </div>
-    </div>
-  );
 }
 
 const artifactOperationCopy = {

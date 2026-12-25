@@ -7,6 +7,7 @@ const cast = [
   ['阿森', '#414038', '#656558', '#96957b', '#548eaf', '#396282'],
   ['阿枫', '#893f30', '#c36240', '#f69d66', '#478d88', '#236462'],
   ['小满', '#533632', '#875044', '#c77e60', '#6dc7ae', '#348b83'],
+  ['阿启', '#353d56', '#56638a', '#96a8d6', '#7e6ed4', '#5243a3'],
 ];
 // dir: 0 front, 1 right, -1 left, 2 back. 9 is the neutral pose.
 function draw(id, dir, act = 9) {
@@ -246,7 +247,31 @@ function draw(id, dir, act = 9) {
       );
     rows(18, ['gggggg', 'gggggg', 'gggggg', 'gggggg', 'gggggg', 'dddddd'], -2);
   }
+  if (id === 6) {
+    head.splice(
+      0,
+      7,
+      '.......######......',
+      '.....##mmllmm##....',
+      '....#mmllllllmm#...',
+      '...#mmmmmmmmmmmm#..',
+      '..#mmhmmmmmmmmhmm#.',
+      '.#mmmmmmmmmmmmmmmm#',
+      '.#mmmmmmmmmmmmmmmm#',
+    );
+    if (side) {
+      head[9] = '#hmmmmmmhmmfhhmmh#.';
+      head[10] = '#hmmmmhhfhffffhhf#.';
+    }
+  }
   rows(1, head, -9);
+  if (id === 6 && dir !== 2) {
+    rows(10, ['gg', 'gg'], side ? 0 : 7);
+    if (!side) {
+      g.fillStyle = '#70efd2';
+      g.fillRect(8, 11, 1, 1);
+    }
+  }
 
   if (id === 2 && dir !== 2) {
     rows(12, ['#hmmh#', '#hmmh#', '#hmmh#', '#hmhh#', '.#hmh#', '..#hh#', '...##.'], -9);
@@ -290,7 +315,7 @@ function draw(id, dir, act = 9) {
 // The studio drew Xiaokui before Asen. The workbench uses the opposite row order.
 window.drawTownPeople = function drawTownPeople() {
   const canvas = document.createElement('canvas');
-  const order = [0, 1, 3, 2, 4, 5];
+  const order = [0, 1, 3, 2, 4, 5, 6];
   canvas.width = 96;
   canvas.height = 32 * order.length;
   const ctx = canvas.getContext('2d');

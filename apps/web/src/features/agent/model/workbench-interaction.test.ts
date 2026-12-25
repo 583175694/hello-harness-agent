@@ -427,29 +427,31 @@ describe('town projection', () => {
 
 describe('town motion', () => {
   const start = projectTown({ ...research(), executions: [] });
-  it('routes tool discovery and external calls to different residents', () => {
+  it('routes tool discovery and external calls to 阿启 while keeping web_search on 小麦', () => {
     const { people } = projectTown({
       ...research(),
       executions: [
+        { ...tool('0'), toolName: 'web_search' },
         { ...tool('1'), toolName: 'tool_search' },
         { ...tool('2'), toolName: 'mcp__tushareMcp__index_daily' },
       ],
     });
-    expect(people[0]?.action).toBe('检索工具');
-    expect(people[2]?.action).toBe('查询行情');
+    expect(people[0]?.action).toBe('搜索网页');
+    expect(people[6]?.history.map((t) => t.toolCallId)).toEqual(['1', '2']);
+    expect(people[6]?.action).toBe('查询行情');
     expect(people[5]?.tool).toBeUndefined();
   });
   it.each([
-    ['mcp__tinyfish__search', 0],
-    ['mcp__docs__readPage', 1],
-    ['mcp__quotes__daily', 2],
-    ['mcp__tushareMcp__moneyflow', 2],
-    ['mcp__tushareMcp__trade_cal', 2],
-    ['mcp__postgres__execute_sql', 2],
-    ['mcp__art__generate-image', 3],
-    ['mcp__drive__upload_file', 4],
-    ['mcp__other__ping', 5],
-    ['external_tool', 5],
+    ['mcp__tinyfish__search', 6],
+    ['mcp__docs__readPage', 6],
+    ['mcp__quotes__daily', 6],
+    ['mcp__tushareMcp__moneyflow', 6],
+    ['mcp__tushareMcp__trade_cal', 6],
+    ['mcp__postgres__execute_sql', 6],
+    ['mcp__art__generate-image', 6],
+    ['mcp__drive__upload_file', 6],
+    ['mcp__other__ping', 6],
+    ['external_tool', 6],
   ] as const)('assigns %s consistently while running and in history', (toolName, id) => {
     for (const status of ['running', 'completed'] as const) {
       const t = { ...tool('m'), toolName, status };
@@ -458,18 +460,20 @@ describe('town motion', () => {
       expect(people[id]?.working).toBe(status === 'running');
     }
   });
-  it('returns to the data room before handing off a fast market result', () => {
+  it('returns to the relay hub before handing off a fast market result', () => {
     const step = createMotion(start);
-    for (let i = 0; i < 35; i++) step(start, 0.1);
+    for (let i = 0; i < 50; i++) step(start, 0.1);
     const market = projectTown({
       ...research(),
       executions: [{ ...tool('a'), toolName: 'mcp__tushareMcp__index_daily' }],
     });
     const frames = Array.from({ length: 85 }, () => step(market, 0.1));
-    const desk = frames.findIndex((f) => f[2]?.x === 716 && f[2].hint === '查询行情完成');
+    const desk = frames.findIndex(
+      (f) => f[6]?.x === 972 && f[6]?.y === 558 && f[6].hint === '查询行情完成',
+    );
     expect(desk).toBeGreaterThan(0);
-    expect(frames.findIndex((f) => f[2]?.hint === '交结果')).toBeGreaterThan(desk + 8);
-    expect(frames.some((f) => f[5]?.prop === 2)).toBe(true);
+    expect(frames.findIndex((f) => f[6]?.hint === '交结果')).toBeGreaterThan(desk + 8);
+    expect(frames.some((f) => f[5]?.prop === 6)).toBe(true);
   });
   it('walks to a meeting and transfers the prop only once for a burst of searches', () => {
     const step = createMotion(start);

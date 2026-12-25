@@ -918,10 +918,6 @@ summary:focus-visible,
   padding: 0 16px;
   pointer-events: none;
 }
-.workbench-follow-resume-float--above-footer {
-  bottom: 60px;
-  z-index: 6;
-}
 .workbench-follow-resume-float--bottom {
   bottom: 16px;
   z-index: 6;

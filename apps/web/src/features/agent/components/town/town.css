@@ -23,7 +23,7 @@
 }
 .town-face {
   display: block;
-  background: url('./people.png') 0 0/300% 600%;
+  background: url('./people.png') 0 0/300% 700%;
   image-rendering: pixelated;
   flex: none;
   width: 32px;
@@ -91,6 +91,10 @@
 .prop-4 {
   background: #fdcf7b;
 }
+.prop-6 {
+  background: #7e6ed4;
+  border-bottom: 2px solid #5243a3;
+}
 .busy .town-prop {
   animation: town-work 0.8s steps(2) infinite;
 }
@@ -152,15 +156,12 @@
   container-type: inline-size;
   font-size: 13px;
 }
-.town button:not(:where(.town-map button)),
-.space-record,
-.space-plan li {
+.town button:not(:where(.town-map button)) {
   display: flex;
   align-items: center;
   gap: 7px;
 }
-.town button:not(:where(.town-map button)),
-.space-record {
+.town button:not(:where(.town-map button)) {
   border: 0;
   cursor: pointer;
   color: inherit;
@@ -170,17 +171,14 @@
   min-width: 0;
   font-size: inherit;
 }
-.town button:not(:where(.town-map button)):hover,
-.space-record:hover {
+.town button:not(:where(.town-map button)):hover {
   background: color-mix(in srgb, currentColor 6%, transparent);
 }
-.town-list small,
-.space-record small {
+.town-list small {
   font-size: 12px;
   opacity: 0.7;
 }
-.town-list .busy small,
-.space-plan [aria-current] {
+.town-list .busy small {
   color: var(--accent);
   opacity: 1;
 }
@@ -197,7 +195,7 @@
 .town-list {
   width: 100%;
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 3px;
 }
 .town .town-list button {
@@ -214,8 +212,7 @@
   flex: 0 1 52px;
   min-width: 0;
 }
-.town-list small,
-.space-record span {
+.town-list small {
   display: block;
   white-space: nowrap;
   overflow: hidden;
@@ -233,33 +230,6 @@
 .town svg {
   flex: none;
   white-space: nowrap;
-}
-.space-contents {
-  padding: 10px 16px;
-  font-size: 13px;
-}
-.space-contents summary {
-  cursor: pointer;
-  padding: 6px 0;
-}
-.space-record {
-  width: 100%;
-  text-align: left;
-  min-height: 38px;
-}
-.space-record span {
-  flex: 1;
-}
-.space-plan {
-  padding: 0;
-  display: grid;
-  gap: 8px;
-  margin: 8px 0;
-}
-.space-plan li span {
-  flex: none;
-  text-align: center;
-  width: 20px;
 }
 .town-list .town-face {
   width: clamp(22px, 5.1cqw, 32px);

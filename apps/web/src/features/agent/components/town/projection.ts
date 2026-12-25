@@ -9,17 +9,18 @@ export const residents = [
   ['小葵', '创作'],
   ['阿枫', '交付'],
   ['小满', '统筹'],
+  ['阿启', '外联'],
 ] as const;
 
 const jobs = new Map<string, [number, string]>(
   Object.entries<[number, string]>({
-    tool_search: [0, '检索工具'],
-    deferred_search: [0, '检索工具'],
-    external_tool: [5, '协调工具'],
+    tool_search: [6, '检索工具'],
+    deferred_search: [6, '检索工具'],
+    external_tool: [6, '外部调用'],
     image_search: [0, '搜索图片'],
-    list_mcp_resources: [0, '查找资源'],
-    list_mcp_resource_templates: [0, '查找资源'],
-    read_mcp_resource: [1, '读取资源'],
+    list_mcp_resources: [6, '查找资源'],
+    list_mcp_resource_templates: [6, '查找资源'],
+    read_mcp_resource: [6, '读取资源'],
     get_current_time: [5, '核对时间'],
     web_search: [0, '搜索网页'],
     search_file: [0, '搜索文件'],
@@ -71,18 +72,23 @@ export function assignment(tool: ToolCallView): Job {
     .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
     .replaceAll('-', '_')
     .toLowerCase();
-  if (tool.market || name.startsWith('tushare_')) return [2, '查询行情'];
+  if (name === 'external_tool') return [6, '外部调用'];
   const mcp = /^mcp__(.+?)__(.+)$/.exec(name);
-  if (!mcp) return jobs.get(name) ?? [5, '处理任务'];
-  const server = mcp[1]!,
-    operation = mcp[2]!;
-  const known = jobs.get(operation);
-  if (known) return known;
-  const match = capabilities.find(([pattern]) => pattern.test(operation));
-  if (match) return match[1];
-  if (/tushare|quotes|eastmoney|akshare|ifind/.test(server)) return [2, '查询行情'];
-  if (/postgres|mysql|sqlite|clickhouse|database/.test(server)) return [2, '分析数据'];
-  return [5, '协调工具'];
+  if (mcp) {
+    const server = mcp[1]!,
+      operation = mcp[2]!;
+    const known = jobs.get(operation);
+    if (known) return [6, known[1]];
+    const match = capabilities.find(([pattern]) => pattern.test(operation));
+    if (match) return [6, match[1][1]];
+    if (tool.market || /tushare|quotes|eastmoney|akshare|ifind/.test(server)) {
+      return [6, '查询行情'];
+    }
+    if (/postgres|mysql|sqlite|clickhouse|database/.test(server)) return [6, '分析数据'];
+    return [6, '外部调用'];
+  }
+  if (tool.market || name.startsWith('tushare_')) return [2, '查询行情'];
+  return jobs.get(name) ?? [5, '处理任务'];
 }
 export const active = (t: ToolCallView) =>
   ['pending', 'running', 'waiting', 'cancelling'].includes(t.status);

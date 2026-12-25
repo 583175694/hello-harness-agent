@@ -28,6 +28,7 @@ const streets = [
   street(2, [940, 116], [940, 204], [752, 204], [373, 204], [373, 239]),
   street(3, [144, 538], [144, 449], [341, 449], [341, 239]),
   street(1, [551, 125], [551, 182], [551, 239]),
+  street(2, [972, 558], [972, 490], [972, 454], [835, 454], [835, 239], [583, 239]),
 ];
 export const home = (id: number) => streets[id]!.at(0);
 export type Frame = {
@@ -77,7 +78,7 @@ export function createMotion(initial: Snapshot) {
           : p.completed > 1
             ? '累计完成 ' + p.completed + ' 项'
             : result.action + '完成';
-        if (!result.success || p.id >= 3) continue;
+        if (!result.success || (p.id >= 3 && p.id !== 6)) continue;
         // Before the swap, the sender can take more results on this trip.
         if (report?.from === p.id && report.arrived < SWAP) {
           report.count++;
@@ -185,7 +186,7 @@ export function createMotion(initial: Snapshot) {
         b.direction = a.x < b.x ? 'west' : 'east';
         a.hideBubble = pair.arrived >= SWAP;
         b.hideBubble = !a.hideBubble;
-        a.hint = ['交资料', '交笔记', '交结果', '交文件'][pair.from];
+        a.hint = ['交资料', '交笔记', '交结果', '交文件', '交文件', '交进度', '交结果'][pair.from];
         b.hint = '收到啦';
       }
       const prop = pair.to === 4 ? 4 : pair.from;

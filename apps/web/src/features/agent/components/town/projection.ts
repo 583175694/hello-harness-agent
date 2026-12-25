@@ -1,7 +1,7 @@
 import type { WorkbenchState, ToolCallView } from '../../model/types';
 import { runOutputs } from '../../model/workbench-selection';
 
-// The order matches the six rows of people.png.
+// The order matches the seven rows of people.png.
 export const residents = [
   ['小麦', '检索'],
   ['小悠', '阅读'],
@@ -29,6 +29,14 @@ const jobs = new Map<string, [number, string]>(
     read_file_lines: [1, '阅读文件'],
     bash: [2, '执行命令'],
     execute_command: [2, '执行命令'],
+    job_output: [2, '读取后台任务输出'],
+    job_list: [2, '查看后台任务'],
+    job_kill: [2, '终止后台任务'],
+    mcp_add_server: [6, '配置外部服务'],
+    'skills.list': [5, '查找技能'],
+    'skills.read': [5, '读取技能'],
+    memory_write: [5, '写入记忆'],
+    approval_test: [5, '确认审批'],
     create_file: [3, '生成文件'],
     create_report: [3, '撰写报告'],
     ppt_export: [3, '导出演示文稿'],
@@ -87,6 +95,7 @@ export function assignment(tool: ToolCallView): Job {
     if (/postgres|mysql|sqlite|clickhouse|database/.test(server)) return [6, '分析数据'];
     return [6, '外部调用'];
   }
+  if (tool.isExternal) return [6, tool.market ? '查询行情' : '外部调用'];
   if (tool.market || name.startsWith('tushare_')) return [2, '查询行情'];
   return jobs.get(name) ?? [5, '处理任务'];
 }

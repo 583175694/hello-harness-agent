@@ -1,18 +1,21 @@
+import { fileToolResult } from './file-tool-result';
 import type { SpaceScope, SpaceState } from '../model/workbench-interaction';
-import { focusedCall } from '../model/workspace-focus';
 import { assignment, projectTown } from './town/projection';
 import Town from './town/town';
 import { runOutputs } from '../model/workbench-selection';
 import {
   formatToolSourceMeta,
+  parseStrictJsonPreview,
   parseWebFetchOutcomes,
   projectWorkspaceDesk,
+  resolveToolDetailDisplay,
   sourcesForTool,
 } from '../model/workspace-projection';
 import {
   DeskDeliverableCard,
   DeskSearchHitList,
   GlobalDeskView,
+  ImageSearchResults,
   ResidentDeskView,
   TOOL_STATUS_COPY,
   WebFetchFailureList,
@@ -78,7 +81,6 @@ import type {
   WorkspaceView,
 } from '../model/types';
 import type { ArtifactRef } from '@harness/agent-protocol';
-import { getRunToolOutputUrl } from '../../../api/client';
 import { BashTerminalPanel } from '../elements/bash-terminal-panel';
 import { ArtifactShareDialog } from './artifact-share-dialog';
 import {
@@ -89,7 +91,6 @@ import {
   loadArtifactPreviewImageObjectUrl,
 } from '../../../api/client';
 import { toast } from '../../../components/ui/toast';
-import { parseJsonPreviewText } from '../../../lib/parse-json-preview';
 import { AGENT_UI_COPY } from '../config/ui.constants';
 
 const WORKBENCH_TABS: Array<{ id: WorkspaceView; label: string }> = [
@@ -191,18 +192,27 @@ export const WorkbenchShell = memo(function WorkbenchShell({
   const snapshot = useMemo(() => projectTown(state), [state]);
   const desk = useMemo(() => projectWorkspaceDesk(state), [state]);
   const workspace = state.activeView === 'tool_results';
-  const currentTool = focusedCall(state);
-  const selected = state.scope?.id ?? (currentTool ? assignment(currentTool)[0] : undefined);
   const resident = state.scope;
   const pinned = state.followMode === 'pinned';
 
   const [subview, setSubview] = useState<DeskSubview>(() =>
-    state.followMode === 'pinned' &&
-    !state.scope &&
-    state.focusTarget?.kind === 'tool_call'
+    state.followMode === 'pinned' && !state.scope && state.focusTarget?.kind === 'tool_call'
       ? { kind: 'detail', toolCallId: state.focusTarget.toolCallId }
       : null,
   );
+  const detailTool =
+    subview?.kind === 'detail'
+      ? (desk.runExecutions.find((t) => t.toolCallId === subview.toolCallId) ??
+        state.executions.find((t) => t.toolCallId === subview.toolCallId))
+      : undefined;
+  const selected =
+    subview?.kind === 'detail' && detailTool
+      ? assignment(detailTool)[0]
+      : subview?.kind === 'log'
+        ? typeof subview.filter === 'number'
+          ? subview.filter
+          : undefined
+        : resident?.id;
   const internalSelectRef = useRef<string | null>(null);
   const previousRun = useRef<string | undefined>(undefined);
   const intent = useRef(false);
@@ -286,9 +296,13 @@ export const WorkbenchShell = memo(function WorkbenchShell({
   const tabListId = useId();
   const visibleTabs = WORKBENCH_TABS;
   const selectScope = (scope: SpaceScope) => {
+    if (selected === scope.id) return;
     setSubview(null);
-    if (resident?.id === scope.id) onResumeAutoFollow?.();
-    else onScope?.(scope);
+    onScope?.(scope);
+  };
+  const selectAll = () => {
+    setSubview(null);
+    if (resident || pinned) onResumeAutoFollow?.();
   };
   const openDetailFromDesk = (tool: ToolCallView, returnToLog?: LogFilter) => {
     internalSelectRef.current = tool.toolCallId;
@@ -308,12 +322,6 @@ export const WorkbenchShell = memo(function WorkbenchShell({
       onResumeAutoFollow?.();
     }
   };
-
-  const detailTool =
-    subview?.kind === 'detail'
-      ? (desk.runExecutions.find((t) => t.toolCallId === subview.toolCallId) ??
-        state.executions.find((t) => t.toolCallId === subview.toolCallId))
-      : undefined;
 
   const showResumeFloat = workspace ? pinned : Boolean(resumeText);
   const resumeButtonLabel = workspace
@@ -401,6 +409,8 @@ export const WorkbenchShell = memo(function WorkbenchShell({
                   snapshot={snapshot}
                   selected={selected}
                   onScope={selectScope}
+                  onSelectAll={selectAll}
+                  totalCount={desk.runExecutions.length}
                 >
                   {subview?.kind === 'detail' && detailTool ? (
                     <ToolDetailView
@@ -419,6 +429,7 @@ export const WorkbenchShell = memo(function WorkbenchShell({
                       initialFilter={subview.filter}
                       onBack={() => setSubview(null)}
                       onSelectTool={(tool, activeFilter) => openDetailFromDesk(tool, activeFilter)}
+                      onFilterChange={(filter) => setSubview({ kind: 'log', filter })}
                     />
                   ) : resident ? (
                     <ResidentDeskView
@@ -612,7 +623,6 @@ function ToolDetailView({
   backLabel?: string;
   onSelectArtifact?: (id: string) => void;
 }) {
-  const [openingFullOutput, setOpeningFullOutput] = useState(false);
   const toolSources = useMemo(() => sourcesForTool(tool, sources), [tool, sources]);
   const failedItems = useMemo(
     () =>
@@ -621,28 +631,19 @@ function ToolDetailView({
         : [],
     [tool.outputPreview, tool.toolName],
   );
-  const parsedJson = useMemo(() => parseStrictJsonPreview(tool.outputPreview), [tool.outputPreview]);
-  const canOpenFullOutput = Boolean(tool.outputRef ?? tool.outputPreviewTruncated);
+  const parsedJson = useMemo(
+    () => parseStrictJsonPreview(tool.outputPreview),
+    [tool.outputPreview],
+  );
   const linkedArtifact = useMemo(
     () =>
       tool.artifactId
-        ? artifacts?.find((item) => item.artifactId === tool.artifactId && item.status !== 'deleted')
+        ? artifacts?.find(
+            (item) => item.artifactId === tool.artifactId && item.status !== 'deleted',
+          )
         : undefined,
     [artifacts, tool.artifactId],
   );
-
-  async function openFullOutput(): Promise<void> {
-    if (openingFullOutput) return;
-    setOpeningFullOutput(true);
-    try {
-      const payload = await getRunToolOutputUrl(tool.runId, tool.toolCallId);
-      window.open(payload.url, '_blank', 'noopener,noreferrer');
-    } catch {
-      toast.error('无法获取完整工具输出，请稍后重试。');
-    } finally {
-      setOpeningFullOutput(false);
-    }
-  }
 
   const statusLabel = TOOL_STATUS_COPY[tool.status] ?? tool.status;
   const isInFlight =
@@ -651,21 +652,35 @@ function ToolDetailView({
     target?.kind === 'tool_call' &&
     target.toolCallId === tool.toolCallId &&
     Boolean(target.marketPoint);
+  const display = useMemo(
+    () =>
+      resolveToolDetailDisplay(tool, {
+        parsedJson,
+        hasLinkedArtifact: Boolean(linkedArtifact),
+        hasMarket: showMarket,
+      }),
+    [tool, parsedJson, linkedArtifact, showMarket],
+  );
 
+  const fileResult = fileToolResult(tool.toolName, parsedJson);
   let body: ReactNode = null;
-  if (tool.toolName === 'bash' && tool.terminal) {
+  if (fileResult) {
+    body = fileResult;
+  } else if (tool.toolName === 'bash' && tool.terminal) {
     body = (
-      <BashTerminalPanel
-        key={tool.toolCallId}
-        terminal={tool.terminal}
-        status={tool.status}
-        contextLabel={tool.runId.slice(0, 8)}
-      />
+      <>
+        {linkedArtifact && (
+          <DeskDeliverableCard artifact={linkedArtifact} onSelectArtifact={onSelectArtifact} />
+        )}
+        <BashTerminalPanel
+          key={tool.toolCallId}
+          terminal={tool.terminal}
+          status={tool.status}
+          contextLabel={tool.runId.slice(0, 8)}
+        />
+      </>
     );
-  } else if (
-    tool.toolName === 'web_fetch' &&
-    (toolSources.length > 0 || failedItems.length > 0)
-  ) {
+  } else if (tool.toolName === 'web_fetch' && (toolSources.length > 0 || failedItems.length > 0)) {
     body = (
       <div className="web-fetch-view">
         {toolSources.length > 0 ? (
@@ -678,20 +693,20 @@ function ToolDetailView({
         <WebFetchFailureList items={failedItems} />
       </div>
     );
-  } else if (tool.toolName === 'web_search') {
-    body = toolSources.length > 0 ? (
-      <div className="desk-surface-list tool-detail-hit-card">
-        <DeskSearchHitList sources={toolSources} />
-      </div>
-    ) : (
-      <div className="desk-empty">未匹配到搜索结果</div>
-    );
+  } else if (tool.toolName === 'image_search') {
+    body = <ImageSearchResults tool={tool} />;
+  } else if (tool.toolName === 'web_search' && tool.status === 'completed') {
+    body =
+      toolSources.length > 0 ? (
+        <div className="desk-surface-list tool-detail-hit-card">
+          <DeskSearchHitList sources={toolSources} />
+        </div>
+      ) : (
+        <div className="desk-empty">
+          {tool.resultCount ? '该记录未保存网页预览' : '未匹配到搜索结果'}
+        </div>
+      );
   } else {
-    const summaryText = tool.outputSummary
-      ? tool.outputSummary
-      : isInFlight
-        ? '执行中，结果尚未生成'
-        : tool.detail || '已完成';
     body = (
       <div className="tool-detail-body">
         {showMarket ? (
@@ -704,8 +719,10 @@ function ToolDetailView({
             <DeskDeliverableCard artifact={linkedArtifact} onSelectArtifact={onSelectArtifact} />
           </div>
         ) : null}
-        {summaryText && summaryText !== tool.title ? (
-          <p className="tool-detail-summary">{summaryText}</p>
+        {display.summaryText ? (
+          <p className={`tool-detail-summary ${tool.status === 'failed' ? 'is-error' : ''}`}>
+            {display.summaryText}
+          </p>
         ) : null}
         {parsedJson ? (
           <div className="mcp-tool-result-json">
@@ -716,21 +733,29 @@ function ToolDetailView({
               regionAriaLabel="工具返回 JSON"
             />
           </div>
-        ) : tool.outputPreview ? (
-          <pre className="execution-detail__output-pre">{tool.outputPreview}</pre>
+        ) : display.plainPreviewText ? (
+          display.isMultilinePreview ? (
+            <pre className="execution-detail__output-pre">{display.plainPreviewText}</pre>
+          ) : (
+            <div className="tool-detail-text-card">{display.plainPreviewText}</div>
+          )
         ) : null}
       </div>
     );
   }
 
-  const showInputDisclosure = Boolean(
-    tool.inputSummary &&
-      tool.toolName !== 'bash' &&
-      tool.toolName !== 'web_fetch' &&
-      !tool.title?.includes(tool.inputSummary),
-  );
-  const hasFooterSection = Boolean(showInputDisclosure || canOpenFullOutput);
+  const hasFooterSection = Boolean(display.showInputDisclosure);
   const showStatusPill = tool.status !== 'completed';
+  const metaParts = [formatToolSourceMeta(tool)];
+  if (tool.toolName === 'web_search' && toolSources.length > 0) {
+    metaParts.push(`${toolSources.length} 条结果`);
+  }
+  if (tool.elapsed && !(isInFlight && tool.elapsed === '进行中')) {
+    metaParts.push(tool.elapsed);
+  }
+  if (tool.outputBytes !== undefined) {
+    metaParts.push(`${tool.outputBytes.toLocaleString('zh-CN')} 字节`);
+  }
 
   return (
     <div className="desk-view tool-detail-view" tabIndex={-1}>
@@ -741,7 +766,9 @@ function ToolDetailView({
             <span>{backLabel}</span>
           </button>
           {showStatusPill ? (
-            <span className={`execution-status execution-status--${tool.status}`}>{statusLabel}</span>
+            <span className={`execution-status execution-status--${tool.status}`}>
+              {statusLabel}
+            </span>
           ) : null}
         </div>
       ) : null}
@@ -749,10 +776,9 @@ function ToolDetailView({
       <header className="tool-detail-header">
         <div className="tool-detail-header__main">
           <h3 className="tool-detail-header__title">{tool.title || tool.toolName}</h3>
+          <div className="tool-detail-meta">{metaParts.join(' · ')}</div>
           {tool.toolName === 'web_fetch' && tool.outputSummary ? (
-            <div className="tool-detail-meta">
-              <span>{tool.outputSummary}</span>
-            </div>
+            <p className="tool-detail-header__summary">{tool.outputSummary}</p>
           ) : null}
         </div>
         {!onBack && showStatusPill ? (
@@ -764,7 +790,7 @@ function ToolDetailView({
 
       {hasFooterSection ? (
         <div className="tool-detail-footer">
-          {showInputDisclosure ? (
+          {display.showInputDisclosure ? (
             <details className="tool-raw-disclosure">
               <summary>查看调用参数</summary>
               <div className="tool-raw-disclosure__body">
@@ -774,43 +800,10 @@ function ToolDetailView({
               </div>
             </details>
           ) : null}
-          {canOpenFullOutput ? (
-            <button
-              type="button"
-              className="mcp-tool-result-open-full"
-              disabled={openingFullOutput}
-              onClick={() => void openFullOutput()}
-            >
-              {openingFullOutput ? '正在获取链接…' : '查看完整输出'}
-            </button>
-          ) : null}
         </div>
       ) : null}
-
-
-      <div className="tool-detail-meta">
-        <span>{formatToolSourceMeta(tool)}</span>
-        {tool.toolName === 'web_search' && toolSources.length > 0 ? (
-          <span>· {toolSources.length} 条结果</span>
-        ) : null}
-        {tool.elapsed ? <span>· {tool.elapsed}</span> : null}
-        {tool.outputBytes !== undefined ? (
-          <span>· {tool.outputBytes.toLocaleString('zh-CN')} 字节</span>
-        ) : null}
-      </div>
     </div>
   );
-}
-
-function parseStrictJsonPreview(text: string | undefined): unknown {
-  if (!text) return null;
-  const trimmed = text.trimStart();
-  if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return null;
-  const parsed = parseJsonPreviewText(text);
-  if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && '_unparsed' in parsed) {
-    return null;
-  }
-  return parsed;
 }
 
 const artifactOperationCopy = {
@@ -1228,43 +1221,46 @@ function sameArtifactPreview(prev: ArtifactRef, next: ArtifactRef): boolean {
   );
 }
 
-const ArtifactPreviewBody = memo(function ArtifactPreviewBody({ artifact }: { artifact: ArtifactRef }) {
-  const previewUrl = getArtifactPreviewUrl(artifact.artifactId);
-  const isHtml = isHtmlFilePreview(artifact.fileKind, artifact.mediaType, artifact.fileName);
-  const isImage = isArtifactImagePreview(
-    artifact.fileKind,
-    artifact.mediaType,
-    artifact.fileName,
-  );
-  const isInlineText =
-    artifact.fileKind === 'markdown' ||
-    artifact.fileKind === 'text' ||
-    artifact.fileKind === 'json' ||
-    artifact.fileKind === 'csv' ||
-    (artifact.mediaType?.startsWith('text/') ?? false);
-  const isNormalizedDocument = isNormalizedDocumentPreview(artifact.fileKind, artifact.fileName);
+const ArtifactPreviewBody = memo(
+  function ArtifactPreviewBody({ artifact }: { artifact: ArtifactRef }) {
+    const previewUrl = getArtifactPreviewUrl(artifact.artifactId);
+    const isHtml = isHtmlFilePreview(artifact.fileKind, artifact.mediaType, artifact.fileName);
+    const isImage = isArtifactImagePreview(
+      artifact.fileKind,
+      artifact.mediaType,
+      artifact.fileName,
+    );
+    const isInlineText =
+      artifact.fileKind === 'markdown' ||
+      artifact.fileKind === 'text' ||
+      artifact.fileKind === 'json' ||
+      artifact.fileKind === 'csv' ||
+      (artifact.mediaType?.startsWith('text/') ?? false);
+    const isNormalizedDocument = isNormalizedDocumentPreview(artifact.fileKind, artifact.fileName);
 
-  return (
-    <section
-      className="artifact-workbench-preview artifact-workbench-preview--detail"
-      aria-label={`${artifact.logicalName ?? artifact.fileName} 预览`}
-    >
-      {isHtml ? (
-        <ArtifactHtmlPreview artifact={artifact} previewUrl={previewUrl} />
-      ) : isImage ? (
-        <ArtifactImagePreview artifact={artifact} previewUrl={previewUrl} />
-      ) : isInlineText || isNormalizedDocument ? (
-        <ArtifactTextPreview
-          artifactId={artifact.artifactId}
-          fileKind={artifact.fileKind}
-          fileName={artifact.fileName}
-        />
-      ) : (
-        <ArtifactFallbackPreview artifact={artifact} previewUrl={previewUrl} />
-      )}
-    </section>
-  );
-}, (prev, next) => sameArtifactPreview(prev.artifact, next.artifact));
+    return (
+      <section
+        className="artifact-workbench-preview artifact-workbench-preview--detail"
+        aria-label={`${artifact.logicalName ?? artifact.fileName} 预览`}
+      >
+        {isHtml ? (
+          <ArtifactHtmlPreview artifact={artifact} previewUrl={previewUrl} />
+        ) : isImage ? (
+          <ArtifactImagePreview artifact={artifact} previewUrl={previewUrl} />
+        ) : isInlineText || isNormalizedDocument ? (
+          <ArtifactTextPreview
+            artifactId={artifact.artifactId}
+            fileKind={artifact.fileKind}
+            fileName={artifact.fileName}
+          />
+        ) : (
+          <ArtifactFallbackPreview artifact={artifact} previewUrl={previewUrl} />
+        )}
+      </section>
+    );
+  },
+  (prev, next) => sameArtifactPreview(prev.artifact, next.artifact),
+);
 
 const ArtifactTextPreview = memo(function ArtifactTextPreview({
   artifactId,
@@ -1293,7 +1289,8 @@ const ArtifactTextPreview = memo(function ArtifactTextPreview({
         if (controller.signal.aborted) return;
         setState({
           status: 'error',
-          message: error instanceof Error ? error.message : '预览加载失败，请下载或在 new window 打开。',
+          message:
+            error instanceof Error ? error.message : '预览加载失败，请下载或在 new window 打开。',
         });
       }
     })();
@@ -1361,9 +1358,7 @@ function ArtifactHtmlDetailActions({ artifact }: { artifact: ArtifactRef }) {
       await exportArtifactPptx(artifact.artifactId);
       toast.success('PPTX 已开始下载');
     } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : 'PPTX 导出失败，请稍后重试。',
-      );
+      toast.error(error instanceof Error ? error.message : 'PPTX 导出失败，请稍后重试。');
     } finally {
       setIsExporting(false);
     }
@@ -1423,26 +1418,28 @@ function ArtifactHtmlDetailActions({ artifact }: { artifact: ArtifactRef }) {
   );
 }
 
-const ArtifactHtmlPreview = memo(function ArtifactHtmlPreview({
-  artifact,
-  previewUrl,
-}: {
-  artifact: ArtifactRef;
-  previewUrl: string;
-}) {
-  return (
-    <HtmlPreviewPanel
-      previewKey={artifact.artifactId}
-      fileName={artifact.fileName}
-      previewUrl={previewUrl}
-      errorHint={`请使用「在新窗口打开」或「下载」查看 ${artifact.fileName}。`}
-      errorActions={<ArtifactHtmlDetailActions artifact={artifact} />}
-    />
-  );
-}, (prev, next) =>
-  prev.previewUrl === next.previewUrl &&
-  prev.artifact.artifactId === next.artifact.artifactId &&
-  prev.artifact.fileName === next.artifact.fileName,
+const ArtifactHtmlPreview = memo(
+  function ArtifactHtmlPreview({
+    artifact,
+    previewUrl,
+  }: {
+    artifact: ArtifactRef;
+    previewUrl: string;
+  }) {
+    return (
+      <HtmlPreviewPanel
+        previewKey={artifact.artifactId}
+        fileName={artifact.fileName}
+        previewUrl={previewUrl}
+        errorHint={`请使用「在新窗口打开」或「下载」查看 ${artifact.fileName}。`}
+        errorActions={<ArtifactHtmlDetailActions artifact={artifact} />}
+      />
+    );
+  },
+  (prev, next) =>
+    prev.previewUrl === next.previewUrl &&
+    prev.artifact.artifactId === next.artifact.artifactId &&
+    prev.artifact.fileName === next.artifact.fileName,
 );
 
 const ArtifactImagePreview = memo(

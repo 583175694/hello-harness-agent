@@ -1128,6 +1128,9 @@ export class ChatService {
             });
           }
         } else if (executeCommandResult || bashBackgroundResult) {
+          const preview = isBash
+            ? undefined
+            : externalToolOutputPreview(executeCommandResult ?? bashBackgroundResult);
           projection.recordExecuteCommandCompleted({
             toolCallId: event.toolCallId,
             toolName: isBash ? AGENT_TOOL_NAMES.bash : AGENT_TOOL_NAMES.executeCommand,
@@ -1135,6 +1138,8 @@ export class ChatService {
             completedAt: event.completedAt,
             durationMs: event.durationMs,
             result: executeCommandResult,
+            outputPreview: preview?.preview,
+            outputCharCount: preview?.charCount,
           });
           if (executeCommandResult?.collection?.status === 'collected') {
             conversation.appendArtifact({

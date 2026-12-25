@@ -1,28 +1,23 @@
+import { fileToolResult } from './file-tool-result';
 import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { ArtifactRef } from '@harness/agent-protocol';
-import {
-  ArrowUpRight,
-  Check,
-  ChevronRight,
-  Circle,
-  Link2,
-  Loader2,
-} from 'lucide-react';
+import { ArrowUpRight, Check, ChevronRight, Circle, Link2, Loader2, Search } from 'lucide-react';
 import { MarkdownContent } from '../../../components/markdown-content';
 import { JsonViewer } from '../../../components/ui/json-viewer';
-import { parseJsonPreviewText } from '../../../lib/parse-json-preview';
 import { BashTerminalPanel } from '../elements/bash-terminal-panel';
 import type { SourceView, ToolCallView, WorkbenchFocusTarget } from '../model/types';
 import {
   formatToolHeadline,
   formatToolRowMeta,
+  parseStrictJsonPreview,
+  parseWebFetchOutcomes,
   pickFallbackTool,
   sourcesForTool,
   type WebFetchOutcomeItem,
   type WorkspaceDeskProjection,
   type WorkspacePlanSummary,
 } from '../model/workspace-projection';
-import { residents } from './town/projection';
+import { active, residents } from './town/projection';
 
 const LazyMarketPoint = lazy(() => import('../slots/market/market-point'));
 
@@ -104,29 +99,12 @@ export function DeskDeliverableCard({
   );
 }
 
-function parseStrictJsonPreview(text: string | undefined): unknown {
-  if (!text) return null;
-  const trimmed = text.trimStart();
-  if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return null;
-  const parsed = parseJsonPreviewText(text);
-  if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && '_unparsed' in parsed) {
-    return null;
-  }
-  return parsed;
-}
-
 function isLikelyJsonText(text: string): boolean {
   const trimmed = text.trimStart();
   return trimmed.startsWith('{') || trimmed.startsWith('[');
 }
 
-export function WebFetchTextContent({
-  text,
-  contentType,
-}: {
-  text: string;
-  contentType?: string;
-}) {
+export function WebFetchTextContent({ text, contentType }: { text: string; contentType?: string }) {
   const looksJson = Boolean(contentType?.toLowerCase().includes('json') || isLikelyJsonText(text));
   const parsedJson = useMemo(() => parseStrictJsonPreview(text), [text]);
   if (parsedJson) {
@@ -238,7 +216,13 @@ function buildSourceSummary(items: SourceView[]): string {
     : `${clueCount} 个搜索线索`;
 }
 
-export function SourcesView({ sources: items, compact }: { sources: SourceView[]; compact?: boolean }) {
+export function SourcesView({
+  sources: items,
+  compact,
+}: {
+  sources: SourceView[];
+  compact?: boolean;
+}) {
   if (compact) {
     return (
       <div className="sources-view sources-view--compact">
@@ -301,13 +285,7 @@ export function SourcesView({ sources: items, compact }: { sources: SourceView[]
   );
 }
 
-function DeskDrawerCollapse({
-  open,
-  children,
-}: {
-  open: boolean;
-  children: ReactNode;
-}) {
+function DeskDrawerCollapse({ open, children }: { open: boolean; children: ReactNode }) {
   const [rendered, setRendered] = useState(open);
   const [expanded, setExpanded] = useState(open);
 
@@ -350,8 +328,7 @@ function DeskPlanRow({
 }) {
   const [open, setOpen] = useState(defaultOpen);
   const activeStep = plan.items.find((item) => item.status === 'in_progress');
-  const headline =
-    activeStep?.step ?? (live ? '按计划推进中' : '全部计划步骤已完成');
+  const headline = activeStep?.step ?? (live ? '按计划推进中' : '全部计划步骤已完成');
   const statusLabel = live ? '进行中' : '已完成';
 
   return (
@@ -373,7 +350,11 @@ function DeskPlanRow({
             {headline}
           </span>
           <span className={`desk-list-row__meta ${live ? 'is-live' : ''}`}>{statusLabel}</span>
-          <span className="desk-list-row__chev" data-open={open ? 'true' : 'false'} aria-hidden="true">
+          <span
+            className="desk-list-row__chev"
+            data-open={open ? 'true' : 'false'}
+            aria-hidden="true"
+          >
             <ChevronRight size={15} />
           </span>
         </button>
@@ -409,12 +390,7 @@ export function DeskSearchHitList({ sources }: { sources: SourceView[] }) {
     <ul className="desk-hit-list" role="list">
       {sources.map((source, index) => (
         <li className="desk-hit-item" key={source.id}>
-          <a
-            className="desk-hit-row"
-            href={source.url}
-            target="_blank"
-            rel="noopener noreferrer"
-          >
+          <a className="desk-hit-row" href={source.url} target="_blank" rel="noopener noreferrer">
             <span className="desk-hit-row__index" aria-hidden="true">
               {index + 1}
             </span>
@@ -442,7 +418,10 @@ function ToolDrawerBody({
   inlineAction?: ReactNode;
 }) {
   const toolSources = useMemo(() => sourcesForTool(tool, sources), [tool, sources]);
-  const parsedJson = useMemo(() => parseStrictJsonPreview(tool.outputPreview), [tool.outputPreview]);
+  const parsedJson = useMemo(
+    () => parseStrictJsonPreview(tool.outputPreview),
+    [tool.outputPreview],
+  );
   const showMarket =
     target?.kind === 'tool_call' &&
     target.toolCallId === tool.toolCallId &&
@@ -457,8 +436,33 @@ function ToolDrawerBody({
       />
     );
   }
-  if ((tool.toolName === 'web_fetch' || tool.toolName === 'web_search') && toolSources.length > 0) {
+  const fileResult = fileToolResult(tool.toolName, parsedJson);
+  if (fileResult) return fileResult;
+  if (tool.toolName === 'image_search') return <ImageSearchResults tool={tool} />;
+  if (tool.toolName === 'web_fetch') {
+    const failures = parseWebFetchOutcomes(tool.outputPreview).filter(
+      (item) => item.status !== 'succeeded',
+    );
+    if (failures.length || toolSources.length)
+      return (
+        <>
+          {toolSources.length > 0 && <DeskSearchHitList sources={toolSources} />}
+          <WebFetchFailureList items={failures} />
+        </>
+      );
+  }
+  if (tool.toolName === 'web_search' && toolSources.length > 0) {
     return <DeskSearchHitList sources={toolSources} />;
+  }
+  if (tool.toolName === 'tool_search' && !parsedJson) {
+    return (
+      <div className="desk-drawer-inline">
+        <p className="desk-drawer-summary">
+          {tool.outputPreview || tool.outputSummary || tool.detail || '已完成'}
+        </p>
+        {inlineAction}
+      </div>
+    );
   }
 
   return (
@@ -493,10 +497,11 @@ function ToolDrawerBody({
 
 function drawerDetailAction(tool: ToolCallView): string | null {
   if (tool.status === 'failed') return '排查详情';
+  if (['search_file', 'read_file', 'read_file_lines'].includes(tool.toolName)) return '查看详情';
   if (tool.toolName === 'web_search') return null;
   if (tool.toolName === 'web_fetch') return '查看详情';
   if (tool.toolName === 'bash') return '查看完整终端';
-  if (tool.outputRef || tool.outputPreviewTruncated) return '查看完整输出';
+  if (tool.outputRef || tool.outputPreviewTruncated) return '查看详情';
   return null;
 }
 
@@ -523,14 +528,10 @@ function ToolAccordionRow({
     (tool.toolName === 'web_fetch' && toolSources.length > 0) ||
     (tool.toolName === 'web_search' && toolSources.length > 0) ||
     Boolean(parseStrictJsonPreview(tool.outputPreview)) ||
-    Boolean(tool.outputPreview)
+    (tool.toolName !== 'tool_search' && Boolean(tool.outputPreview))
   );
   const actionButton = detailAction ? (
-    <button
-      type="button"
-      className="desk-drawer-link"
-      onClick={() => onSelectTool(tool)}
-    >
+    <button type="button" className="desk-drawer-link" onClick={() => onSelectTool(tool)}>
       {detailAction}
       <ChevronRight size={13} aria-hidden="true" />
     </button>
@@ -554,7 +555,11 @@ function ToolAccordionRow({
         >
           {meta.text}
         </span>
-        <span className="desk-list-row__chev" data-open={open ? 'true' : 'false'} aria-hidden="true">
+        <span
+          className="desk-list-row__chev"
+          data-open={open ? 'true' : 'false'}
+          aria-hidden="true"
+        >
           <ChevronRight size={15} />
         </span>
       </button>
@@ -616,11 +621,7 @@ function ToolAccordionList({
         ))}
       </div>
       {hasHidden ? (
-        <button
-          type="button"
-          className="desk-more-btn"
-          onClick={() => setShowAll((prev) => !prev)}
-        >
+        <button type="button" className="desk-more-btn" onClick={() => setShowAll((prev) => !prev)}>
           {showAll ? '收起部分结果' : moreLabel}
         </button>
       ) : null}
@@ -665,11 +666,7 @@ function CompactSourceList({
         )}
       </div>
       {hasMore ? (
-        <button
-          type="button"
-          className="desk-more-btn"
-          onClick={() => setShowAll((prev) => !prev)}
-        >
+        <button type="button" className="desk-more-btn" onClick={() => setShowAll((prev) => !prev)}>
           {showAll ? '收起部分来源' : `查看全部 ${sources.length} 篇来源`}
         </button>
       ) : null}
@@ -703,7 +700,11 @@ function FetchedArticleAccordionRow({
           {source.domain}
           {source.used ? ' · 采用' : ''}
         </span>
-        <span className="desk-list-row__chev" data-open={open ? 'true' : 'false'} aria-hidden="true">
+        <span
+          className="desk-list-row__chev"
+          data-open={open ? 'true' : 'false'}
+          aria-hidden="true"
+        >
           <ChevronRight size={15} />
         </span>
       </button>
@@ -776,12 +777,7 @@ export function GlobalDeskView({
     hasStructuredOutcomes,
   } = projection;
 
-  if (
-    runExecutions.length === 0 &&
-    allSources.length === 0 &&
-    files.length === 0 &&
-    !plan?.total
-  ) {
+  if (runExecutions.length === 0 && allSources.length === 0 && files.length === 0 && !plan?.total) {
     return (
       <div className="execution-empty workbench-empty-state m-4">
         <span className="workbench-empty-state__title">暂无过程记录</span>
@@ -862,6 +858,233 @@ export function GlobalDeskView({
   );
 }
 
+function SearchImage({ url, alt }: { url: string; alt: string }) {
+  const [failed, setFailed] = useState(false);
+  if (failed || !/^\/api\/media\/images\/[\w-]+\.(?:jpe?g|png|webp)$/i.test(url)) {
+    return <span className="desk-image-unavailable">图片已失效</span>;
+  }
+  return (
+    <a href={url} target="_blank" rel="noreferrer" title="查看原图">
+      <img src={url} alt={alt} loading="lazy" onError={() => setFailed(true)} />
+    </a>
+  );
+}
+
+export function ImageSearchResults({ tool }: { tool: ToolCallView }) {
+  if (!tool.imageResults?.length) {
+    const missing = tool.status === 'completed' && tool.resultCount;
+    return (
+      <p className="desk-drawer-summary">
+        {missing
+          ? `找到 ${tool.resultCount} 张配图，历史记录未保存图片预览`
+          : tool.status === 'completed'
+            ? '未找到匹配的配图'
+            : tool.outputSummary || tool.detail || TOOL_STATUS_COPY[tool.status]}
+      </p>
+    );
+  }
+  return (
+    <div className="desk-image-grid">
+      {tool.imageResults.map((image, index) => (
+        <SearchImage
+          key={image.url}
+          url={image.url}
+          alt={image.alt || `${tool.inputSummary} · 配图 ${index + 1}`}
+        />
+      ))}
+    </div>
+  );
+}
+
+const emptyDesks = [
+  ['暂无检索记录', '检索过的关键词和找到的来源'],
+  ['暂无阅读记录', '读过的网页'],
+  ['暂无计算记录', '处理数据的过程和计算结果'],
+  ['暂无创作成果', '创作的内容'],
+  ['暂无待交付文件', '收到的待交付文件'],
+  ['暂无统筹记录', '整理的计划和任务进度'],
+  ['暂无外部工具调用', '调用外部工具的记录'],
+] as const;
+
+function EmptyResidentDesk({ id, live }: { id: number; live: boolean }) {
+  const [title, description] = emptyDesks[id]!;
+  return (
+    <div className="desk-resident-empty">
+      <div className="desk-resident-empty__scene" aria-hidden>
+        <ResidentFace id={id} />
+      </div>
+      <strong>{id === 5 && live ? '小满正在统筹全局' : title}</strong>
+      <span>
+        {residents[id]![0]}
+        {description}会显示在这里
+      </span>
+    </div>
+  );
+}
+
+function SearchResidentDesk({
+  empty,
+  residentTools,
+  projection,
+}: {
+  empty: ReactNode;
+  residentTools: ToolCallView[];
+  projection: WorkspaceDeskProjection;
+}) {
+  const [selectedQuery, setSelectedQuery] = useState<string | null>(null);
+  const [showAllQueries, setShowAllQueries] = useState(false);
+
+  const searchSources = useMemo(
+    () =>
+      projection.allSources.filter(
+        (s) =>
+          s.kind !== 'fetched' || residentTools.some((t) => s.toolCallIds?.includes(t.toolCallId)),
+      ),
+    [projection.allSources, residentTools],
+  );
+
+  const queryItems = useMemo(
+    () =>
+      projection.searchQueries.map((query) => {
+        const matchedTools = residentTools.filter(
+          (t) => t.toolName === 'web_search' && t.inputSummary.trim() === query,
+        );
+        const callIds = new Set(matchedTools.map((t) => t.toolCallId));
+        const linkedSources = searchSources.filter((s) =>
+          s.toolCallIds?.some((id) => callIds.has(id)),
+        );
+        let meta: { text: string; tone?: 'live' | 'fail' } | undefined;
+        if (matchedTools.some((t) => active(t))) {
+          meta = { text: '检索中…', tone: 'live' };
+        } else if (matchedTools.length > 0 && matchedTools.every((t) => t.status === 'failed')) {
+          meta = { text: '未成功', tone: 'fail' };
+        } else if (linkedSources.length > 0) {
+          meta = { text: `${linkedSources.length} 条` };
+        } else if (matchedTools.some((t) => t.resultCount !== undefined)) {
+          const sum = matchedTools.reduce((acc, t) => acc + (t.resultCount ?? 0), 0);
+          meta = { text: `${sum} 条` };
+        }
+        return {
+          query,
+          linkedSources,
+          meta,
+          filterable: linkedSources.length > 0 && projection.searchQueries.length > 1,
+        };
+      }),
+    [projection.searchQueries, residentTools, searchSources],
+  );
+
+  if (queryItems.length === 0 && searchSources.length === 0) {
+    return empty;
+  }
+
+  const activeQueryItem = selectedQuery
+    ? queryItems.find((item) => item.query === selectedQuery && item.filterable)
+    : undefined;
+  const displayedSources = activeQueryItem ? activeQueryItem.linkedSources : searchSources;
+  const visibleQueries = showAllQueries ? queryItems : queryItems.slice(0, 5);
+  const hasMoreQueries = queryItems.length > 5;
+
+  return (
+    <>
+      {queryItems.length > 0 ? (
+        <section className="desk-section" aria-label="检索关键词">
+          <div className="desk-section__header">
+            <span className="desk-section__title">检索关键词</span>
+            <span className="desk-section__count">{queryItems.length} 组</span>
+          </div>
+          <div className="desk-surface-list">
+            {visibleQueries.map((item) => {
+              const isSelected = activeQueryItem?.query === item.query;
+              const inner = (
+                <>
+                  <Search
+                    size={14}
+                    strokeWidth={1.75}
+                    className="desk-query-row__icon"
+                    aria-hidden="true"
+                  />
+                  <span className="desk-query-row__text">{item.query}</span>
+                  {item.meta ? (
+                    <span
+                      className={`desk-query-row__meta ${
+                        item.meta.tone === 'live'
+                          ? 'is-live'
+                          : item.meta.tone === 'fail'
+                            ? 'is-fail'
+                            : ''
+                      }`}
+                    >
+                      {item.meta.text}
+                    </span>
+                  ) : null}
+                </>
+              );
+              if (item.filterable) {
+                return (
+                  <button
+                    key={item.query}
+                    type="button"
+                    className={`desk-query-row is-interactive ${isSelected ? 'is-selected' : ''}`}
+                    aria-pressed={isSelected}
+                    onClick={() =>
+                      setSelectedQuery((prev) => (prev === item.query ? null : item.query))
+                    }
+                  >
+                    {inner}
+                  </button>
+                );
+              }
+              return (
+                <div key={item.query} className="desk-query-row">
+                  {inner}
+                </div>
+              );
+            })}
+          </div>
+          {hasMoreQueries ? (
+            <button
+              type="button"
+              className="desk-more-btn"
+              onClick={() => setShowAllQueries((prev) => !prev)}
+            >
+              {showAllQueries ? '收起部分关键词' : `查看全部 ${queryItems.length} 组关键词`}
+            </button>
+          ) : null}
+        </section>
+      ) : null}
+      {searchSources.length > 0 ? (
+        <section className="desk-section" aria-label="检索来源">
+          <div className="desk-section__header">
+            <span className="desk-section__title">已发现来源</span>
+            <div className="desk-section__actions">
+              {activeQueryItem ? (
+                <button
+                  type="button"
+                  className="desk-section__reset"
+                  onClick={() => setSelectedQuery(null)}
+                >
+                  显示全部
+                </button>
+              ) : null}
+              <span className="desk-section__count">
+                {activeQueryItem
+                  ? `${displayedSources.length} / ${searchSources.length} 条`
+                  : `${searchSources.length} 条`}
+              </span>
+            </div>
+          </div>
+          <CompactSourceList
+            key={activeQueryItem?.query ?? '__all__'}
+            sources={displayedSources}
+            defaultVisible={8}
+          />
+        </section>
+      ) : null}
+    </>
+  );
+}
+
 export function ResidentDeskView({
   residentId,
   projection,
@@ -882,127 +1105,119 @@ export function ResidentDeskView({
   const residentName = residents[residentId]?.[0] ?? '小满';
   const residentTools = projection.byResident[residentId] ?? [];
 
-  let body: ReactNode = null;
+  const empty = <EmptyResidentDesk id={residentId} live={projection.live} />;
+  function toolSection(title: string, tools: ToolCallView[]) {
+    if (!tools.length) return null;
+    return (
+      <section className="desk-section" aria-label={title}>
+        <div className="desk-section__header">
+          <span className="desk-section__title">{title}</span>
+          <span className="desk-section__count">{tools.length} 项</span>
+        </div>
+        <ToolAccordionList
+          tools={tools}
+          sources={sources}
+          target={focusTarget}
+          live={projection.live}
+          moreLabel={`查看全部 ${tools.length} 项调用`}
+          onSelectTool={onSelectTool}
+        />
+      </section>
+    );
+  }
+  let body: ReactNode;
 
   if (residentId === 0) {
     // 小麦：信息检索（统一极简清单，不混入小悠纯 web_fetch 的已读网页）
-    const searchSources = projection.allSources.filter(
-      (s) =>
-        s.kind !== 'fetched' ||
-        residentTools.some((t) => s.toolCallIds?.includes(t.toolCallId)),
+    const otherSearches = residentTools.filter(
+      (tool) =>
+        tool.toolName !== 'image_search' &&
+        (tool.toolName !== 'web_search' ||
+          !tool.inputSummary.trim() ||
+          tool.status !== 'completed'),
     );
-    if (projection.searchQueries.length === 0 && searchSources.length === 0) {
-      body = <div className="desk-empty">{residentName}暂未执行检索</div>;
-    } else {
-      body = (
-        <>
-          {projection.searchQueries.length > 0 ? (
-            <section className="desk-section" aria-label="检索关键词">
-              <div className="desk-section__header">
-                <span className="desk-section__title">检索关键词</span>
-                <span className="desk-section__count">{projection.searchQueries.length} 组</span>
+    const searches = residentTools.filter((tool) => tool.toolName === 'image_search');
+    body = (
+      <>
+        <SearchResidentDesk
+          empty={residentTools.length ? null : empty}
+          residentTools={residentTools}
+          projection={projection}
+        />
+        {toolSection('检索记录', otherSearches)}
+        {searches.length > 0 && (
+          <section className="desk-section" aria-label="配图检索">
+            <div className="desk-section__header">
+              <span className="desk-section__title">配图检索</span>
+              <span className="desk-section__count">{searches.length} 次</span>
+            </div>
+            {searches.map((tool) => (
+              <div key={tool.toolCallId} className="desk-surface-list desk-image-search">
+                <button
+                  type="button"
+                  className="desk-query-row is-interactive"
+                  onClick={() => onSelectTool(tool)}
+                >
+                  <span className="desk-query-row__text">{tool.inputSummary || tool.title}</span>
+                  <span className="desk-query-row__meta">{formatToolRowMeta(tool).text}</span>
+                  <ChevronRight size={14} />
+                </button>
+                <ImageSearchResults tool={tool} />
               </div>
-              <div className="desk-query-chips">
-                {projection.searchQueries.map((query) => (
-                  <span key={query} className="desk-query-chip" title={query}>
-                    {query}
-                  </span>
+            ))}
+          </section>
+        )}
+      </>
+    );
+  } else if (residentId === 1) {
+    const { fetchedSources, failedFetchItems } = projection;
+    const reads = residentTools.filter((tool) => {
+      if (tool.toolName !== 'web_fetch' || tool.status !== 'completed') return true;
+      return (
+        !sourcesForTool(tool, fetchedSources).length &&
+        !parseWebFetchOutcomes(tool.outputPreview).some((item) => item.status !== 'succeeded')
+      );
+    });
+    body =
+      fetchedSources.length || failedFetchItems.length || reads.length ? (
+        <>
+          {fetchedSources.length > 0 && (
+            <section className="desk-section" aria-label="已读网页">
+              <div className="desk-section__header">
+                <span className="desk-section__title">已读网页</span>
+                <span className="desk-section__count">{fetchedSources.length} 篇</span>
+              </div>
+              <div className="desk-surface-list">
+                {fetchedSources.map((source) => (
+                  <FetchedArticleAccordionRow
+                    key={source.id}
+                    source={source}
+                    defaultOpen={fetchedSources.length === 1}
+                  />
                 ))}
               </div>
             </section>
-          ) : null}
-          {searchSources.length > 0 ? (
-            <section className="desk-section" aria-label="检索来源">
-              <div className="desk-section__header">
-                <span className="desk-section__title">已发现来源</span>
-                <span className="desk-section__count">{searchSources.length} 条</span>
-              </div>
-              <CompactSourceList sources={searchSources} defaultVisible={8} />
-            </section>
-          ) : null}
+          )}
+          <WebFetchFailureList items={failedFetchItems} />
+          {toolSection('阅读记录', reads)}
         </>
+      ) : (
+        empty
       );
-    }
-  } else if (residentId === 1) {
-    // 小悠：阅读资料（统一极简可展开列表）
-    if (projection.fetchedSources.length === 0) {
-      body = <div className="desk-empty">{residentName}暂未阅读资料</div>;
-    } else {
-      body = (
-        <section className="desk-section" aria-label="已读网页">
-          <div className="desk-section__header">
-            <span className="desk-section__title">已读网页</span>
-            <span className="desk-section__count">{projection.fetchedSources.length} 篇</span>
-          </div>
-          <div className="desk-surface-list">
-            {projection.fetchedSources.map((source) => (
-              <FetchedArticleAccordionRow
-                key={source.id}
-                source={source}
-                defaultOpen={projection.fetchedSources.length === 1}
-              />
-            ))}
-          </div>
-        </section>
-      );
-    }
-  } else if (residentId === 2) {
-    // 阿森：数据计算
-    if (projection.computeTools.length === 0) {
-      body = <div className="desk-empty">{residentName}暂未进行数据计算</div>;
-    } else {
-      body = (
-        <section className="desk-section" aria-label="数据与计算">
-          <div className="desk-section__header">
-            <span className="desk-section__title">数据与计算</span>
-            <span className="desk-section__count">{projection.computeTools.length} 项</span>
-          </div>
-          <ToolAccordionList
-            tools={projection.computeTools}
-            sources={sources}
-            target={focusTarget}
-            live={projection.live}
-            moreLabel={`查看全部 ${projection.computeTools.length} 项调用`}
-            onSelectTool={onSelectTool}
-          />
-        </section>
-      );
-    }
   } else if (residentId === 3 || residentId === 4) {
-    // 小葵（创作）/ 阿枫（交付）
-    const activeWork = residentTools.filter(
-      (t) => t.status === 'running' || t.status === 'pending' || t.status === 'waiting',
+    const pending = residentTools.filter(active);
+    const remaining = residentTools.filter(
+      (tool) => !active(tool) && projection.deskTools.includes(tool),
     );
-    if (projection.files.length === 0 && activeWork.length === 0) {
-      body = (
-        <div className="desk-empty">
-          {residentId === 3 ? '小葵暂未创作内容' : '阿枫暂未收到待交付文件'}
-        </div>
-      );
-    } else {
-      body = (
+    const title = residentId === 3 ? '创作成果' : '交付文件';
+    body =
+      projection.files.length || residentTools.length ? (
         <>
-          {activeWork.length > 0 ? (
-            <section className="desk-section" aria-label="正在处理">
+          {toolSection('正在处理', pending)}
+          {projection.files.length > 0 && (
+            <section className="desk-section" aria-label={title}>
               <div className="desk-section__header">
-                <span className="desk-section__title">正在处理</span>
-              </div>
-              <ToolAccordionList
-                tools={activeWork}
-                sources={sources}
-                target={focusTarget}
-                live={projection.live}
-                moreLabel={`查看全部 ${activeWork.length} 项`}
-                onSelectTool={onSelectTool}
-              />
-            </section>
-          ) : null}
-          {projection.files.length > 0 ? (
-            <section className="desk-section" aria-label="交付文件">
-              <div className="desk-section__header">
-                <span className="desk-section__title">
-                  {residentId === 3 ? '创作成果' : '交付文件'}
-                </span>
+                <span className="desk-section__title">{title}</span>
                 <span className="desk-section__count">{projection.files.length} 份</span>
               </div>
               <div className="desk-surface-list">
@@ -1015,65 +1230,24 @@ export function ResidentDeskView({
                 ))}
               </div>
             </section>
-          ) : null}
+          )}
+          {toolSection(residentId === 3 ? '创作记录' : '交付记录', remaining)}
         </>
+      ) : (
+        empty
       );
-    }
-  } else if (residentId === 6) {
-    // 阿启：外部工具 (MCP)
-    if (projection.mcpTools.length === 0) {
-      body = <div className="desk-empty">{residentName}暂未调用外部工具</div>;
-    } else {
-      body = (
-        <section className="desk-section" aria-label="外部工具">
-          <div className="desk-section__header">
-            <span className="desk-section__title">外部工具</span>
-            <span className="desk-section__count">{projection.mcpTools.length} 项</span>
-          </div>
-          <ToolAccordionList
-            tools={projection.mcpTools}
-            sources={sources}
-            target={focusTarget}
-            live={projection.live}
-            moreLabel={`查看全部 ${projection.mcpTools.length} 项调用`}
-            onSelectTool={onSelectTool}
-          />
-        </section>
-      );
-    }
   } else {
-    // 小满：任务统筹
-    if (!projection.plan?.total && projection.leadTools.length === 0) {
-      body = (
-        <div className="desk-empty">
-          {projection.live ? '小满正在统筹全局' : '小满暂未记录统筹事项'}
-        </div>
-      );
-    } else {
-      body = (
+    const plan = residentId === 5 ? projection.plan : undefined;
+    const title = residentId === 2 ? '数据与计算' : residentId === 6 ? '外部工具' : '统筹记录';
+    body =
+      plan || residentTools.length ? (
         <>
-          {projection.plan?.total ? (
-            <DeskPlanRow plan={projection.plan} live={projection.live} defaultOpen />
-          ) : null}
-          {projection.leadTools.length > 0 ? (
-            <section className="desk-section" aria-label="统筹记录">
-              <div className="desk-section__header">
-                <span className="desk-section__title">统筹记录</span>
-                <span className="desk-section__count">{projection.leadTools.length} 项</span>
-              </div>
-              <ToolAccordionList
-                tools={projection.leadTools}
-                sources={sources}
-                target={focusTarget}
-                live={projection.live}
-                moreLabel={`查看全部 ${projection.leadTools.length} 项`}
-                onSelectTool={onSelectTool}
-              />
-            </section>
-          ) : null}
+          {plan && <DeskPlanRow plan={plan} live={projection.live} defaultOpen />}
+          {toolSection(title, residentTools)}
         </>
+      ) : (
+        empty
       );
-    }
   }
 
   return (

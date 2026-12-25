@@ -636,6 +636,107 @@ describe('R1 workbench shell', () => {
     ).toBe(false);
   });
 
+  it('restores the exact artifact for each call even with duplicate filenames', () => {
+    const createdAt = '2026-09-08T04:00:01.000Z';
+    const fileName = 'report.md';
+    const ids = ['first', 'second'];
+    const restored = workbenchFromPersistedMessage({
+      id: 'assistant', sessionId: 'session', role: 'assistant', kind: 'assistant_delivery',
+      content: '报告', runId: 'run', createdAt,
+      metadata: {
+        model: 'deepseek-v4-flash',
+        blocks: ids.map((id) => ({
+          type: 'artifact', id, artifactId: id, fileId: id, fileName, createdAt,
+          mediaType: 'text/markdown', fileKind: 'markdown', size: 12, status: 'ready',
+        })),
+        agent: {
+          toolCallCount: 2, sources: [],
+          executions: ids.map((id) => ({
+            toolCallId: id, toolName: 'create_file', status: 'completed', artifactId: id,
+            input: { fileName, contentCharacterCount: 12, contentByteCount: 12 },
+            startedAt: createdAt, completedAt: createdAt, durationMs: 0,
+          })),
+        },
+      },
+    });
+    expect(restored?.executions.map((tool) => tool.artifactId)).toEqual(ids);
+  });
+
+  it('keeps image search previews and counts through streaming and history restore', () => {
+    const call = { toolCallId: 'images', toolName: 'image_search' as const };
+    const event = {
+      ...call,
+      messageId: 'assistant',
+      blockId: 'block',
+      roundId: 'round',
+      roundSequence: 1,
+      blockSequence: 0,
+    };
+    const input = { query: '上海夜景' };
+    const startedAt = '2026-09-08T04:00:00.000Z';
+    const completedAt = '2026-09-08T04:00:01.000Z';
+    const results = [
+      {
+        id: '1',
+        provider: 'pexels',
+        url: '/api/media/images/pexels-1.jpg',
+        width: 800,
+        height: 600,
+      },
+    ];
+    const started = applyToolEvent(
+      undefined,
+      { ...event, type: 'tool.started', title: '搜索配图', input, startedAt },
+      true,
+    );
+    const live = applyToolEvent(
+      started,
+      {
+        ...event,
+        type: 'tool.completed',
+        completedAt,
+        durationMs: 1000,
+        result: { ...input, providers: ['pexels'], results },
+      },
+      true,
+    );
+    const history = workbenchFromPersistedMessage({
+      id: 'assistant',
+      sessionId: 'session',
+      role: 'assistant',
+      kind: 'assistant_delivery',
+      content: '图片',
+      runId: 'run',
+      createdAt: completedAt,
+      metadata: {
+        model: 'deepseek-v4-flash',
+        agent: {
+          toolCallCount: 1,
+          sources: [],
+          executions: [
+            {
+              ...call,
+              input,
+              startedAt,
+              completedAt,
+              durationMs: 1000,
+              status: 'completed',
+              resultCount: 1,
+              imageResults: results,
+            },
+          ],
+        },
+      },
+    });
+    for (const state of [live, history]) {
+      expect(state?.executions[0]).toMatchObject({
+        imageResults: results,
+        resultCount: 1,
+        outputSummary: '返回 1 张配图',
+      });
+    }
+  });
+
   it('labels file-only tool activity as file reading in streaming and recovery', () => {
     const started: ToolStreamEvent = {
       type: 'tool.started',

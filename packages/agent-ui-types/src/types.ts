@@ -1,4 +1,5 @@
 import type {
+  ImageSearchResultItem,
   MessageWidget,
   AssistantContentBlock,
   BashTerminalView,
@@ -109,6 +110,8 @@ export type ConversationItem =
     };
 
 export type ToolCallView = {
+  imageResults?: ImageSearchResultItem[];
+  isExternal?: boolean;
   toolCallId: string;
   runId: string;
   stepId: string;

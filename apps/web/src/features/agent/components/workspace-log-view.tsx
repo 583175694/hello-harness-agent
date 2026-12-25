@@ -24,13 +24,20 @@ export function WorkspaceLogView({
   initialFilter = 'all',
   onBack,
   onSelectTool,
+  onFilterChange,
 }: {
   projection: WorkspaceDeskProjection;
   initialFilter?: LogFilter;
   onBack: () => void;
   onSelectTool: (tool: ToolCallView, activeFilter: LogFilter) => void;
+  onFilterChange?: (filter: LogFilter) => void;
 }) {
   const [filter, setFilter] = useState<LogFilter>(initialFilter);
+
+  const handleFilterChange = (next: LogFilter) => {
+    setFilter(next);
+    onFilterChange?.(next);
+  };
 
   const filteredTools = useMemo(() => {
     if (filter === 'all') return projection.runExecutions;
@@ -55,7 +62,7 @@ export function WorkspaceLogView({
           role="tab"
           aria-selected={filter === 'all'}
           className={`desk-log-chip ${filter === 'all' ? 'is-active' : ''}`}
-          onClick={() => setFilter('all')}
+          onClick={() => handleFilterChange('all')}
         >
           全部 {projection.runExecutions.length}
         </button>
@@ -69,7 +76,7 @@ export function WorkspaceLogView({
               role="tab"
               aria-selected={filter === id}
               className={`desk-log-chip ${filter === id ? 'is-active' : ''}`}
-              onClick={() => setFilter(id)}
+              onClick={() => handleFilterChange(id)}
             >
               {name} {count}
             </button>

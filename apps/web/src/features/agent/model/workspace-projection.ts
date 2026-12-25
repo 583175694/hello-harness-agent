@@ -49,6 +49,123 @@ const HOUSEKEEPING_TOOLS = new Set([
   'list_mcp_resource_templates',
 ]);
 
+/** Strictly parse JSON preview text that starts with `{` or `[`. */
+export function parseStrictJsonPreview(text: string | undefined): unknown {
+  if (!text) return null;
+  const trimmed = text.trimStart();
+  if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return null;
+  const parsed = parseJsonPreviewText(text);
+  if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && '_unparsed' in parsed) {
+    return null;
+  }
+  return parsed;
+}
+
+/** Normalize punctuation and whitespace when checking whether two tool detail strings duplicate. */
+export function normalizeToolDetailText(text: string): string {
+  return text
+    .trim()
+    .replace(/\s+/g, ' ')
+    .replace(/：/g, ':')
+    .replace(/，/g, ',')
+    .replace(/（/g, '(')
+    .replace(/）/g, ')')
+    .replace(/\s*([:,·])\s*/g, '$1')
+    .toLowerCase();
+}
+
+export type ToolDetailDisplay = {
+  summaryText: string | null;
+  plainPreviewText: string | null;
+  isMultilinePreview: boolean;
+  showInputDisclosure: boolean;
+};
+
+/** Resolve non-duplicated summary, plain preview, and input disclosure state for ToolDetailView. */
+export function resolveToolDetailDisplay(
+  tool: ToolCallView,
+  options: {
+    parsedJson: unknown;
+    hasLinkedArtifact: boolean;
+    hasMarket: boolean;
+  },
+): ToolDetailDisplay {
+  const isInFlight =
+    tool.status === 'running' || tool.status === 'pending' || tool.status === 'waiting';
+  const rawPreview = tool.outputPreview?.trim() || '';
+  const hasParsedJson = Boolean(options.parsedJson);
+  const hasStructuredOutput = Boolean(
+    hasParsedJson || rawPreview || options.hasLinkedArtifact || options.hasMarket,
+  );
+  const normalizedTitle = normalizeToolDetailText(tool.title || tool.toolName);
+  const normalizedPreview = rawPreview ? normalizeToolDetailText(rawPreview) : '';
+  const normalizedInput = tool.inputSummary?.trim()
+    ? normalizeToolDetailText(tool.inputSummary)
+    : '';
+
+  const trimmedSummary = tool.outputSummary?.trim() || '';
+  let candidate: string | null;
+  if (trimmedSummary) {
+    candidate = trimmedSummary;
+  } else if (isInFlight && !hasStructuredOutput) {
+    candidate = '执行中，结果尚未生成';
+  } else if (!hasStructuredOutput) {
+    candidate = tool.detail?.trim() || '已完成';
+  } else {
+    candidate = null;
+  }
+
+  let summaryText = candidate;
+  if (summaryText) {
+    const normalizedSummary = normalizeToolDetailText(summaryText);
+    const matchesTitle = normalizedSummary === normalizedTitle;
+    const isRawJsonAboveViewer = hasParsedJson && parseStrictJsonPreview(summaryText) !== null;
+    const matchesPreview = Boolean(normalizedPreview) && normalizedSummary === normalizedPreview;
+    const matchesInputWithOutput =
+      hasStructuredOutput && Boolean(normalizedInput) && normalizedSummary === normalizedInput;
+    const isGenericDoneWithOutput = hasStructuredOutput && summaryText === '已完成';
+    if (
+      matchesTitle ||
+      isRawJsonAboveViewer ||
+      matchesPreview ||
+      matchesInputWithOutput ||
+      isGenericDoneWithOutput
+    ) {
+      summaryText = null;
+    }
+  }
+
+  let plainPreviewText: string | null = null;
+  let isMultilinePreview = false;
+  if (!hasParsedJson && rawPreview) {
+    isMultilinePreview = tool.outputPreview!.includes('\n');
+    if (
+      !isMultilinePreview &&
+      trimmedSummary &&
+      normalizeToolDetailText(trimmedSummary) === normalizedPreview
+    ) {
+      plainPreviewText = trimmedSummary;
+    } else {
+      plainPreviewText = tool.outputPreview!;
+    }
+  }
+
+  const showInputDisclosure = Boolean(
+    normalizedInput &&
+    tool.toolName !== 'bash' &&
+    tool.toolName !== 'web_fetch' &&
+    !normalizedTitle.includes(normalizedInput) &&
+    (!summaryText || normalizeToolDetailText(summaryText) !== normalizedInput),
+  );
+
+  return {
+    summaryText,
+    plainPreviewText,
+    isMultilinePreview,
+    showInputDisclosure,
+  };
+}
+
 /** Strictly scope sources to the given tool call without leaking global run sources. */
 export function sourcesForTool(tool: ToolCallView, sources: SourceView[]): SourceView[] {
   return sources.filter((source) => source.toolCallIds?.includes(tool.toolCallId));
@@ -131,6 +248,7 @@ export function formatToolSourceMeta(tool: ToolCallView): string {
   if (tool.toolName === 'bash' || tool.toolName === 'execute_command') {
     return `${residentName} · 终端`;
   }
+  if (tool.toolName === 'image_search') return `${residentName} · 配图检索`;
   if (tool.toolName === 'web_search') return `${residentName} · 网页检索`;
   if (tool.toolName === 'web_fetch') return `${residentName} · 网页阅读`;
   return residentName;
@@ -160,6 +278,10 @@ export function formatToolRowMeta(tool: ToolCallView): {
   if (active(tool)) return { text: '执行中…', tone: 'live' };
   if (tool.status === 'failed') return { text: '未成功', tone: 'fail' };
   if (tool.status === 'cancelled') return { text: '已取消' };
+  if (tool.resultCount !== undefined && (tool.toolName === 'read_file' || tool.toolName === 'read_file_lines'))
+    return { text: `${tool.resultCount} 行` };
+  if (tool.toolName === 'image_search')
+    return { text: `${tool.imageResults?.length ?? tool.resultCount ?? 0} 张配图` };
   if (tool.resultCount !== undefined) return { text: `${tool.resultCount} 条结果` };
   if (tool.sourceCount !== undefined) return { text: `${tool.sourceCount} 条来源` };
   if (tool.elapsed) return { text: tool.elapsed };
@@ -222,18 +344,23 @@ export function projectWorkspaceDesk(state: WorkbenchState): WorkspaceDeskProjec
   const computeTools = byResident[2] ?? [];
   const mcpTools = byResident[6] ?? [];
   const leadTools = byResident[5] ?? [];
-  const deskTools = runExecutions.filter(
-    (tool) =>
-      tool.toolName !== 'update_plan' &&
-      !(files.length > 0 && FILE_OUTPUT_TOOLS.has(tool.toolName)),
-  );
+  const delivered = new Set(files.map((file) => file.artifactId));
+  const deskTools = runExecutions.filter((tool) => {
+    if (tool.status !== 'completed') return true;
+    if (tool.toolName === 'update_plan') return !plan;
+    return !(
+      FILE_OUTPUT_TOOLS.has(tool.toolName) &&
+      tool.artifactId &&
+      delivered.has(tool.artifactId)
+    );
+  });
   const failedFetchItems = [...failedFetchMap.values()];
   const hasStructuredOutcomes = Boolean(
     files.length > 0 ||
-      deskTools.length > 0 ||
-      allSources.length > 0 ||
-      failedFetchItems.length > 0 ||
-      plan?.total,
+    deskTools.length > 0 ||
+    allSources.length > 0 ||
+    failedFetchItems.length > 0 ||
+    plan?.total,
   );
 
   return {

@@ -283,6 +283,8 @@ const toolExecutionBaseSchema = z.object({
   skippedCount: z.number().int().nonnegative().optional(),
   passageCount: z.number().int().nonnegative().optional(),
   networkAttemptCount: z.number().int().nonnegative().optional(),
+  artifactId: z.string().min(1).optional(),
+  previewArtifactId: z.string().min(1).optional(),
   outputRef: z.string().min(1).optional(),
   outputBytes: z.number().int().nonnegative().optional(),
   outputPreview: z.string().optional(),
@@ -351,6 +353,7 @@ export const toolExecutionSnapshotSchema = z.discriminatedUnion('toolName', [
   toolExecutionBaseSchema.extend({
     toolName: z.literal(AGENT_TOOL_NAMES.imageSearch),
     input: imageSearchInputSummarySchema,
+    imageResults: imageSearchToolResultSchema.shape.results.optional(),
   }),
   toolExecutionBaseSchema.extend({
     toolName: z.literal(AGENT_TOOL_NAMES.toolSearch),

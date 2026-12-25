@@ -3,7 +3,10 @@ import type { WorkbenchState } from './types';
 import {
   formatToolHeadline,
   formatToolRowMeta,
+  normalizeToolDetailText,
+  parseStrictJsonPreview,
   projectWorkspaceDesk,
+  resolveToolDetailDisplay,
   sourcesForTool,
 } from './workspace-projection';
 import { extractStructuredData } from '../components/structured-data-view';
@@ -229,5 +232,176 @@ describe('formatToolHeadline and formatToolRowMeta', () => {
       text: '10 条结果',
     });
     expect(formatToolRowMeta({ ...base, status: 'completed' })).toEqual({ text: '1.5 秒' });
+  });
+});
+
+describe('normalizeToolDetailText and resolveToolDetailDisplay', () => {
+  it('normalizes whitespace and full-width punctuation for deduplication', () => {
+    expect(normalizeToolDetailText('  找到 1 个工具：tushareMcp · trade_cal ')).toBe(
+      normalizeToolDetailText('找到 1 个工具: tushareMcp · trade_cal'),
+    );
+  });
+
+  it('suppresses raw JSON outputSummary when JsonViewer parses outputPreview', () => {
+    const rawJson =
+      '{"iso":"2026-12-25T12:04:08.809Z","date":"2026-12-25","time":"20:04:08","weekday":"星期五","timezone":"Asia/Shanghai"}';
+    const parsedJson = parseStrictJsonPreview(rawJson);
+    const display = resolveToolDetailDisplay(
+      {
+        toolCallId: 't-time',
+        runId: 'run-1',
+        stepId: 's1',
+        toolName: 'get_current_time',
+        title: '获取当前日期和时间',
+        detail: '工具调用已完成',
+        status: 'completed',
+        elapsed: '7 毫秒',
+        inputSummary: '获取当前日期和时间',
+        outputSummary: rawJson,
+        outputPreview: rawJson,
+      },
+      { parsedJson, hasLinkedArtifact: false, hasMarket: false },
+    );
+
+    expect(display).toEqual({
+      summaryText: null,
+      plainPreviewText: null,
+      isMultilinePreview: false,
+      showInputDisclosure: false,
+    });
+  });
+
+  it('deduplicates punctuation-variant plain text and prefers outputSummary', () => {
+    const display = resolveToolDetailDisplay(
+      {
+        toolCallId: 't-search',
+        runId: 'run-1',
+        stepId: 's1',
+        toolName: 'tool_search',
+        title: '检索工具：trade_cal',
+        detail: '工具检索已完成',
+        status: 'completed',
+        elapsed: '3 毫秒',
+        inputSummary: 'trade_cal',
+        outputSummary: '找到 1 个工具：tushareMcp · trade_cal',
+        outputPreview: '找到 1 个工具: tushareMcp · trade_cal',
+      },
+      { parsedJson: null, hasLinkedArtifact: false, hasMarket: false },
+    );
+
+    expect(display).toEqual({
+      summaryText: null,
+      plainPreviewText: '找到 1 个工具：tushareMcp · trade_cal',
+      isMultilinePreview: false,
+      showInputDisclosure: false,
+    });
+  });
+
+  it('suppresses MCP outputSummary matching inputSummary while keeping disclosure', () => {
+    const rawJson = '{"items":[["000001.SH",3300]]}';
+    const display = resolveToolDetailDisplay(
+      {
+        toolCallId: 't-mcp',
+        runId: 'run-1',
+        stepId: 's1',
+        toolName: 'mcp__tushareMcp__index_daily',
+        title: 'tushareMcp · index_daily',
+        detail: '工具调用已完成',
+        status: 'completed',
+        elapsed: '120 毫秒',
+        inputSummary: 'ts_code=000001.SH',
+        outputSummary: 'ts_code=000001.SH',
+        outputPreview: rawJson,
+      },
+      { parsedJson: parseStrictJsonPreview(rawJson), hasLinkedArtifact: false, hasMarket: false },
+    );
+
+    expect(display).toEqual({
+      summaryText: null,
+      plainPreviewText: null,
+      isMultilinePreview: false,
+      showInputDisclosure: true,
+    });
+  });
+
+  it('preserves informative distinct outputSummary above JSON', () => {
+    const rawJson = '{"lines":[{"lineNumber":1,"text":"hello"}]}';
+    const display = resolveToolDetailDisplay(
+      {
+        toolCallId: 't-read',
+        runId: 'run-1',
+        stepId: 's1',
+        toolName: 'read_file',
+        title: '读取文件',
+        detail: '文件读取已完成',
+        status: 'completed',
+        elapsed: '200 毫秒',
+        inputSummary: 'file-1 · 1-20 行',
+        outputSummary: '读取 1 行文件内容',
+        outputPreview: rawJson,
+      },
+      { parsedJson: parseStrictJsonPreview(rawJson), hasLinkedArtifact: false, hasMarket: false },
+    );
+
+    expect(display.summaryText).toBe('读取 1 行文件内容');
+    expect(display.showInputDisclosure).toBe(true);
+  });
+
+  it('preserves failed tool outputSummary even when it equals detail', () => {
+    const display = resolveToolDetailDisplay(
+      {
+        toolCallId: 't-fail',
+        runId: 'run-1',
+        stepId: 's1',
+        toolName: 'mcp__tushareMcp__daily',
+        title: 'tushareMcp · daily',
+        detail: 'tushare API 错误 [40203]: 没有权限',
+        status: 'failed',
+        elapsed: '45 毫秒',
+        inputSummary: 'ts_code=000001.SZ',
+        outputSummary: 'tushare API 错误 [40203]: 没有权限',
+      },
+      { parsedJson: null, hasLinkedArtifact: false, hasMarket: false },
+    );
+
+    expect(display.summaryText).toBe('tushare API 错误 [40203]: 没有权限');
+  });
+
+  it('hides generic fallback when structured output exists and shows it when no output exists', () => {
+    const rawJson = '{"ok":true}';
+    expect(
+      resolveToolDetailDisplay(
+        {
+          toolCallId: 't-1',
+          runId: 'run-1',
+          stepId: 's1',
+          toolName: 'read_file',
+          title: '读取文件',
+          detail: '已完成',
+          status: 'completed',
+          elapsed: '10 毫秒',
+          inputSummary: '',
+          outputPreview: rawJson,
+        },
+        { parsedJson: parseStrictJsonPreview(rawJson), hasLinkedArtifact: false, hasMarket: false },
+      ).summaryText,
+    ).toBeNull();
+
+    expect(
+      resolveToolDetailDisplay(
+        {
+          toolCallId: 't-2',
+          runId: 'run-1',
+          stepId: 's2',
+          toolName: 'read_file',
+          title: '读取文件',
+          detail: '文件读取已完成',
+          status: 'completed',
+          elapsed: '10 毫秒',
+          inputSummary: '',
+        },
+        { parsedJson: null, hasLinkedArtifact: false, hasMarket: false },
+      ).summaryText,
+    ).toBe('文件读取已完成');
   });
 });

@@ -107,6 +107,8 @@ type Props = {
   snapshot: Snapshot;
   selected?: number;
   onScope: (scope: SpaceScope) => void;
+  onSelectAll?: () => void;
+  totalCount?: number;
   children: ReactNode;
 };
 function Scene({
@@ -139,15 +141,61 @@ export default function Town({
   selected,
   children,
   onScope,
+  onSelectAll,
+  totalCount,
 }: Props) {
   const { people, fileCount } = snapshot;
+  const activeIndex = (selected ?? -1) + (onSelectAll ? 1 : 0);
   const [step] = useState(() => createMotion(snapshot));
+  const content = useRef<HTMLDivElement>(null);
+  const previousIndex = useRef(activeIndex);
+
+  useLayoutEffect(() => {
+    const from = previousIndex.current;
+    previousIndex.current = activeIndex;
+    if (from === activeIndex || from < 0 || activeIndex < 0) return;
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+
+    // Match the selection's easing, keeping text travel short even across distant tabs.
+    const offset = activeIndex > from ? -12 : 12;
+    const entrance = content.current?.animate?.(
+      [
+        { opacity: 0.45, transform: `translateX(${offset}px)` },
+        { opacity: 1, transform: 'translateX(0)' },
+      ],
+      { duration: 320, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
+    );
+    return () => entrance?.cancel();
+  }, [activeIndex]);
+
   return (
     <>
       <Scene step={step} snapshot={snapshot} selected={selected} onScope={onScope} />
       <div className="town-reading">
         <div className="town town-sticky">
-          <div className="town-list">
+          <div className={`town-list${onSelectAll ? ' has-all' : ''}`}>
+            {activeIndex >= 0 && (
+              <span
+                aria-hidden
+                className="town-selection"
+                style={{ transform: `translateX(calc(${activeIndex} * (100% + var(--tab-gap))))` }}
+              />
+            )}
+            {onSelectAll ? (
+              <button
+                type="button"
+                aria-label="查看总览"
+                aria-pressed={selected === undefined}
+                title={`总览 · 共 ${totalCount ?? 0} 次执行`}
+                onClick={onSelectAll}
+              >
+                <span className="town-face town-all-icon" aria-hidden />
+                <span>
+                  总览
+                  <small>{totalCount ?? 0} 次</small>
+                </span>
+              </button>
+            ) : null}
             {people.map((p) => (
               <button
                 type="button"
@@ -179,7 +227,7 @@ export default function Town({
             ))}
           </div>
         </div>
-        {children}
+        <div ref={content}>{children}</div>
       </div>
     </>
   );

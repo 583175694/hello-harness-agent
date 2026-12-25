@@ -515,6 +515,13 @@ export function workbenchFromPersistedMessage(
     activityStatus: persistedActivityStatus(completedCount, cancelledCount, executions.length),
     executions: executions.map((execution) => {
       const input = asToolCopyInput(execution.input);
+      let artifactId = execution.artifactId;
+      // Older snapshots only recorded the requested filename.
+      if (!artifactId && execution.status === 'completed' &&
+          (execution.toolName === 'create_file' || execution.toolName === 'create_report' || execution.toolName === 'ppt_export')) {
+        const matches = artifacts.filter((item) => item.fileName === execution.input.fileName);
+        if (matches.length === 1) artifactId = matches[0]!.artifactId;
+      }
       const publicName = execution.toolName === 'external_tool' ? execution.publicName : undefined;
       const displayToolName = resolveActivityToolName(execution.toolName, publicName);
       const terminal =
@@ -533,6 +540,7 @@ export function workbenchFromPersistedMessage(
         runId: message.runId ?? message.id,
         stepId: execution.toolCallId,
         toolName: displayToolName,
+        ...(execution.toolName === 'external_tool' ? { isExternal: true } : {}),
         title: streamToolTitle({
           toolName: execution.toolName,
           input: execution.input,
@@ -579,17 +587,13 @@ export function workbenchFromPersistedMessage(
             }
           : {}),
         resultCount: execution.resultCount,
+        ...(execution.toolName === 'image_search' && execution.imageResults
+          ? { imageResults: execution.imageResults }
+          : {}),
         sourceCount:
           execution.toolName === 'web_fetch' ? execution.succeededCount : execution.resultCount,
-        ...(execution.status === 'completed' &&
-        (execution.toolName === 'create_file' ||
-          execution.toolName === 'create_report' ||
-          execution.toolName === 'ppt_export')
-          ? (() => {
-              const matched = artifacts.find((item) => item.fileName === execution.input.fileName);
-              return matched ? { artifactId: matched.artifactId } : {};
-            })()
-          : {}),
+        ...(execution.previewArtifactId ? { previewArtifactId: execution.previewArtifactId } : {}),
+        ...(artifactId ? { artifactId } : {}),
       };
     }),
     followMode: 'auto',
@@ -663,7 +667,7 @@ function collectedArtifactFromCommandResult(
 function liveToolOutputPreview(
   event: Extract<ToolStreamEvent, { type: 'tool.completed' }>,
 ): { preview: string; truncated: boolean } | undefined {
-  if (event.toolName === 'bash' || event.toolName === 'web_search') {
+  if (event.toolName === 'bash' || event.toolName === 'web_search' || event.toolName === 'image_search') {
     return undefined;
   }
   if (event.toolName === 'web_fetch') {
@@ -756,6 +760,7 @@ export function applyToolEvent(
       stepId: event.toolCallId,
       startedAt: event.startedAt,
       toolName: displayToolName,
+      ...(event.toolName === 'external_tool' ? { isExternal: true } : {}),
       title: streamToolTitle({
         toolName: event.toolName,
         input: event.input,
@@ -814,7 +819,7 @@ export function applyToolEvent(
   const completedPptExport =
     completedEvent?.toolName === 'ppt_export' ? completedEvent : undefined;
   const completedExecuteCommand =
-    completedEvent?.toolName === 'execute_command' &&
+    (completedEvent?.toolName === 'execute_command' || completedEvent?.toolName === 'bash') &&
     collectedArtifactFromCommandResult(completedEvent.result)
       ? completedEvent
       : undefined;
@@ -879,7 +884,7 @@ export function applyToolEvent(
                 fileSearchCount: completedFileSearch?.result.matches.length,
                 fileReadLineCount:
                   completedFileRead?.result.scope === 'file'
-                    ? undefined
+                    ? completedFileRead.result.lineCount
                     : (completedFileRead?.result.lines.length ??
                       completedFileReadLines?.result.lines.length),
                 fileName: completedCreateFile?.result.file.fileName,
@@ -891,7 +896,7 @@ export function applyToolEvent(
                     }
                   : undefined,
                 searchResultCount:
-                  completedEvent.toolName === 'web_search'
+                  completedEvent.toolName === 'web_search' || completedEvent.toolName === 'image_search'
                     ? completedEvent.result.results.length
                     : 0,
                 toolSearch:
@@ -936,6 +941,9 @@ export function applyToolEvent(
           ...(completedArtifactRef ? { artifactId: completedArtifactRef.artifactId } : {}),
           ...(completedPptExport?.result.preview
             ? { previewArtifactId: completedPptExport.result.preview.artifact.artifactId }
+            : {}),
+          ...(completedEvent?.toolName === 'image_search'
+            ? { imageResults: completedEvent.result.results }
             : {}),
           resultCount,
           sourceCount,

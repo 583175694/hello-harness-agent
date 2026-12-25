@@ -166,6 +166,7 @@ export class ResearchProjectionCollector {
     this.executions.push({
       toolCallId: input.toolCallId,
       toolName: AGENT_TOOL_NAMES.imageSearch,
+      imageResults: input.result.results,
       input: input.toolInput,
       status: 'completed',
       startedAt: this.startedAt(input.completedAt, input.durationMs),
@@ -431,7 +432,7 @@ export class ResearchProjectionCollector {
   ): void {
     const resultCount =
       input.result.scope === 'file'
-        ? (input.result.sections?.length ?? 0)
+        ? input.result.lineCount
         : input.result.lines.length;
     this.executions.push({
       toolCallId: input.toolCallId,
@@ -459,6 +460,7 @@ export class ResearchProjectionCollector {
       toolCallId: input.toolCallId,
       toolName: AGENT_TOOL_NAMES.createFile,
       input: input.toolInput,
+      artifactId: input.result.artifact.artifactId,
       status: 'completed',
       startedAt: this.startedAt(input.completedAt, input.durationMs),
       completedAt: input.completedAt,
@@ -474,10 +476,14 @@ export class ResearchProjectionCollector {
     completedAt: string;
     durationMs: number;
     result?: ExecuteCommandPublicResult;
-  }): void {
+  } & ToolOutputPreviewFields): void {
     this.executions.push({
       toolCallId: input.toolCallId,
       toolName: input.toolName ?? AGENT_TOOL_NAMES.executeCommand,
+      ...this.previewFields(input),
+      ...(input.result?.collection?.status === 'collected'
+        ? { artifactId: input.result.collection.artifact.artifactId }
+        : {}),
       input: input.toolInput,
       status: 'completed',
       startedAt: this.startedAt(input.completedAt, input.durationMs),
@@ -499,6 +505,7 @@ export class ResearchProjectionCollector {
       toolCallId: input.toolCallId,
       toolName: AGENT_TOOL_NAMES.createReport,
       input: input.toolInput,
+      artifactId: input.result.artifact.artifactId,
       status: 'completed',
       startedAt: this.startedAt(input.completedAt, input.durationMs),
       completedAt: input.completedAt,
@@ -520,6 +527,8 @@ export class ResearchProjectionCollector {
       toolCallId: input.toolCallId,
       toolName: AGENT_TOOL_NAMES.pptExport,
       input: input.toolInput,
+      artifactId: input.result.artifact.artifactId,
+      ...(input.result.preview ? { previewArtifactId: input.result.preview.artifact.artifactId } : {}),
       status: 'completed',
       startedAt: this.startedAt(input.completedAt, input.durationMs),
       completedAt: input.completedAt,

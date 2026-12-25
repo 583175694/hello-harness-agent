@@ -1,6 +1,7 @@
 import { fileToolResult } from './file-tool-result';
 import type { SpaceScope, SpaceState } from '../model/workbench-interaction';
 import { assignment, projectTown } from './town/projection';
+import { createMotion } from './town/motion';
 import Town from './town/town';
 import { runOutputs } from '../model/workbench-selection';
 import {
@@ -192,6 +193,15 @@ export const WorkbenchShell = memo(function WorkbenchShell({
   onDownloadAll,
 }: WorkbenchShellProps) {
   const snapshot = useMemo(() => projectTown(state), [state]);
+  const [motionEntry, setMotionEntry] = useState(() => ({
+    runId: state.runId,
+    step: createMotion(snapshot),
+  }));
+  let motion = motionEntry.step;
+  if (motionEntry.runId !== state.runId) {
+    motion = createMotion(snapshot);
+    setMotionEntry({ runId: state.runId, step: motion });
+  }
   const desk = useMemo(() => projectWorkspaceDesk(state), [state]);
   const workspace = state.activeView === 'tool_results';
   const resident = state.scope;
@@ -231,13 +241,18 @@ export const WorkbenchShell = memo(function WorkbenchShell({
       setSubview((prev) => (prev?.kind === 'detail' ? null : prev));
       return;
     }
+    if (state.focusTarget?.kind === 'source') {
+      internalSelectRef.current = null;
+      setSubview(null);
+      return;
+    }
     if (!externalToolFocusId) return;
     if (internalSelectRef.current === externalToolFocusId) {
       internalSelectRef.current = null;
       return;
     }
     setSubview({ kind: 'detail', toolCallId: externalToolFocusId });
-  }, [externalToolFocusId, state.followMode]);
+  }, [externalToolFocusId, state.focusTarget?.kind, state.followMode]);
 
   useEffect(() => {
     setSubview(
@@ -417,6 +432,7 @@ export const WorkbenchShell = memo(function WorkbenchShell({
                 <Town
                   key={state.runId}
                   snapshot={snapshot}
+                  motion={motion}
                   selected={selected}
                   onScope={selectScope}
                   onSelectAll={selectAll}
@@ -466,6 +482,7 @@ export const WorkbenchShell = memo(function WorkbenchShell({
                       sources={state.sources}
                       focusTarget={state.focusTarget}
                       onSelectArtifact={onSelectArtifact}
+                      onDownloadAll={onDownloadAll}
                       onSelectTool={(tool) => openDetailFromDesk(tool)}
                       onOpenLog={openLogFromDesk}
                     />

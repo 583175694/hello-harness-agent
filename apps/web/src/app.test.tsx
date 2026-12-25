@@ -608,6 +608,71 @@ describe('R1 workbench shell', () => {
     });
   });
 
+  it('restores lightweight sourceSummaries into workbench.sources when agent.sources is empty', () => {
+    const message: PersistedMessage = {
+      id: 'assistant-summaries',
+      sessionId: 'session-summaries',
+      role: 'assistant',
+      kind: 'assistant_delivery',
+      content: '结论',
+      runId: 'run-summaries',
+      createdAt: '2026-10-12T05:00:00.000Z',
+      metadata: {
+        deliveryStatus: 'completed',
+        runId: 'run-summaries',
+        agent: {
+          toolCallCount: 1,
+          executions: [],
+          sources: [],
+          sourceSummaries: [
+            {
+              id: 'R1',
+              title: '报告大厅',
+              url: 'https://www.chinabgao.com/report/1.html',
+              domain: 'chinabgao.com',
+              kind: 'clue',
+              used: false,
+            },
+            {
+              id: 'F1',
+              title: '中研网',
+              url: 'https://www.askci.com/news/2.html',
+              domain: 'askci.com',
+              kind: 'fetched',
+              used: true,
+            },
+          ],
+          detailRef: 'run-summaries',
+        },
+      },
+    };
+
+    expect(workbenchFromPersistedMessage(message)).toMatchObject({
+      runId: 'run-summaries',
+      open: false,
+      sources: [
+        {
+          id: 'R1',
+          title: '报告大厅',
+          url: 'https://www.chinabgao.com/report/1.html',
+          domain: 'chinabgao.com',
+          kind: 'clue',
+          used: false,
+          excerpt: '',
+        },
+        {
+          id: 'F1',
+          title: '中研网',
+          url: 'https://www.askci.com/news/2.html',
+          domain: 'askci.com',
+          kind: 'fetched',
+          used: true,
+          excerpt: '',
+        },
+      ],
+    });
+  });
+
   it('auto-opens workbench on tool.started unless the user suppressed this run', () => {
     const started: ToolStreamEvent = {
       type: 'tool.started',

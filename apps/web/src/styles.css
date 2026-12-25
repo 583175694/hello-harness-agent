@@ -7769,3 +7769,142 @@ summary:focus-visible,
     transition: none;
   }
 }
+
+/* 消息操作栏右侧搜索引用（favicon 堆叠，点击直达工作台参考来源） */
+.message-actions.message-actions--has-sources {
+  opacity: 1;
+}
+.message-actions__divider {
+  width: 1px;
+  height: 14px;
+  margin: 0 4px;
+  background: var(--theme-border);
+  flex-shrink: 0;
+}
+.message-sources-trigger {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 8px 0 6px;
+  gap: 6px;
+  border: 0;
+  border-radius: 9999px;
+  color: var(--theme-text-secondary);
+  background: transparent;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    color 120ms ease,
+    background-color 120ms ease,
+    transform 150ms ease-out;
+}
+@media (hover: hover) {
+  .message-sources-trigger:hover {
+    color: var(--theme-text-primary);
+    background: var(--theme-surface-hover);
+  }
+}
+.message-sources-trigger:focus-visible {
+  outline: 2px solid var(--theme-accent);
+  outline-offset: 1px;
+  color: var(--theme-text-primary);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .message-sources-trigger:not(:disabled):active {
+    transform: scale(0.96);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .message-sources-trigger {
+    transition:
+      color 120ms ease,
+      background-color 120ms ease;
+  }
+}
+.message-sources-trigger__favicons {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+.message-sources-trigger__favicons > .message-sources-favicon:not(:first-child) {
+  margin-left: -5px;
+}
+.message-sources-trigger__label {
+  letter-spacing: 0.01em;
+}
+.message-sources-favicon {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  border: 1px solid transparent;
+  border-radius: 9999px;
+  object-fit: cover;
+  background: var(--theme-surface);
+  box-shadow: 0 0 0 1.5px var(--theme-canvas);
+  outline: 1px solid oklch(0 0 0 / 0.1);
+  outline-offset: -1px;
+}
+:root[data-theme='dark'] .message-sources-favicon {
+  outline-color: oklch(1 0 0 / 0.1);
+}
+.message-sources-favicon--fallback {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 1;
+  user-select: none;
+}
+.message-sources-favicon--fallback[data-tone='0'] {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+.message-sources-favicon--fallback[data-tone='1'] {
+  background: #ffedd5;
+  color: #c2410c;
+}
+.message-sources-favicon--fallback[data-tone='2'] {
+  background: #fef3c7;
+  color: #b45309;
+}
+.message-sources-favicon--fallback[data-tone='3'] {
+  background: #dcfce7;
+  color: #15803d;
+}
+.message-sources-favicon--fallback[data-tone='4'] {
+  background: #dbeafe;
+  color: #1d4ed8;
+}
+.message-sources-favicon--fallback[data-tone='5'] {
+  background: #f3e8ff;
+  color: #7e22ce;
+}
+:root[data-theme='dark'] .message-sources-favicon--fallback[data-tone='0'] {
+  background: #450a0a;
+  color: #fca5a5;
+}
+:root[data-theme='dark'] .message-sources-favicon--fallback[data-tone='1'] {
+  background: #431407;
+  color: #fdba74;
+}
+:root[data-theme='dark'] .message-sources-favicon--fallback[data-tone='2'] {
+  background: #451a03;
+  color: #fcd34d;
+}
+:root[data-theme='dark'] .message-sources-favicon--fallback[data-tone='3'] {
+  background: #052e16;
+  color: #86efac;
+}
+:root[data-theme='dark'] .message-sources-favicon--fallback[data-tone='4'] {
+  background: #172554;
+  color: #93c5fd;
+}
+:root[data-theme='dark'] .message-sources-favicon--fallback[data-tone='5'] {
+  background: #3b0764;
+  color: #d8b4fe;
+}

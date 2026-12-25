@@ -100,15 +100,55 @@ afterEach(() => {
   sessionStorage.clear();
 });
 describe('desktop workbench intent', () => {
-  it('requires plan, distinct successful calls and a readable passage', () => {
+  it('opens workspace for non-simple tasks and skips lightweight or waiting runs', () => {
     const w = research();
     expect(openPolicy(w)).toBe('tool_results');
+    // Plan alone (>= 2 steps) opens workspace
+    expect(openPolicy({ ...w, executions: [], sources: [] })).toBe('tool_results');
+    // Two substantive tools without a plan open workspace (MCP, read_file, search, etc.)
+    expect(
+      openPolicy({
+        ...w,
+        plan: undefined,
+        sources: [],
+        executions: [
+          { ...tool('1'), toolName: 'mcp__tushareMcp__daily' },
+          { ...tool('2'), toolName: 'read_file' },
+        ],
+      }),
+    ).toBe('tool_results');
+    // A single heavy tool (bash / create_report / ppt_export) opens workspace while running
+    for (const heavy of ['bash', 'execute_command', 'create_file', 'create_report', 'ppt_export']) {
+      expect(
+        openPolicy({
+          ...w,
+          plan: undefined,
+          sources: [],
+          executions: [{ ...tool('1'), toolName: heavy, status: 'running' }],
+        }),
+      ).toBe('tool_results');
+    }
+    // Delivered outputs open deliverables directly
+    expect(openPolicy({ ...w, artifacts: [file('out')] })).toBe('deliverables');
+    // Simple/lightweight/waiting runs do not auto-open
     for (const patch of [
-      { plan: undefined },
-      { sources: [] },
-      { executions: [tool('1'), tool('1')] },
-      { executions: [tool('1'), { ...tool('2'), status: 'failed' as const }] },
+      { plan: undefined, sources: [], executions: [] },
+      { plan: undefined, sources: [], executions: [tool('1')] },
+      {
+        plan: undefined,
+        sources: [],
+        executions: [
+          { ...tool('1'), toolName: 'get_current_time' },
+          { ...tool('2'), toolName: 'tool_search' },
+        ],
+      },
+      {
+        plan: undefined,
+        sources: [],
+        executions: [tool('1'), { ...tool('2'), status: 'failed' as const }],
+      },
       { activityStatus: 'waiting_for_user' as const },
+      { activeInterrupt: { kind: 'approval', id: 'int-1' } as never },
     ])
       expect(openPolicy({ ...w, ...patch })).toBeUndefined();
   });
@@ -610,19 +650,40 @@ describe('town motion', () => {
       Array.from({ length: 80 }, () => expire(failed, 0.1)).every((f) => f[5]?.prop !== 0),
     ).toBe(true);
   });
-  it('freezes on pause and never hands off failed results', () => {
+  it('walks residents smoothly back home on pause or waiting and never hands off failed results', () => {
     const step = createMotion(start);
-    const a = step(start, 0.1);
-    expect(step({ ...start, live: false }, 0.1)[0]).toMatchObject({
-      ...a[0],
-      moving: false,
-      direction: 'south',
-    });
+    const out = step(start, 0.5);
+    expect(out[0]?.moving).toBe(true);
+    const pausedTick = step({ ...start, live: false }, 0.1);
+    expect(pausedTick[0]?.moving).toBe(true);
+    expect(pausedTick[0]?.settling).toBe(true);
+    const settled = Array.from({ length: 40 }, () => step({ ...start, live: false }, 0.1)).at(-1)!;
+    expect(settled[0]).toMatchObject({ x: 452, y: 339, moving: false, direction: 'south' });
+    expect(settled[0]?.settling).toBeUndefined();
+
     const failed = projectTown({ ...research(), executions: [{ ...tool('1'), status: 'failed' }] });
     expect(step(failed, 0.1)[0]?.hint).toBe('调用失败');
     expect(Array.from({ length: 50 }, () => step(failed, 0.1)).every((f) => f[5]?.prop !== 0)).toBe(
       true,
     );
+  });
+
+  it('dispatches delivery from the actual producer (e.g. 阿森 via bash) to 阿枫', () => {
+    const initial = projectTown({ ...research(), executions: [], artifacts: [] });
+    const step = createMotion(initial);
+    const produced = projectTown({
+      ...research(),
+      executions: [
+        { ...tool('b1'), toolName: 'bash', status: 'completed', artifactId: 'xlsx-1' },
+      ],
+      artifacts: [file('xlsx-1')],
+    });
+    expect(produced.deliveries).toEqual([{ id: 'file:xlsx-1', from: 2 }]);
+    const ticks = Array.from({ length: 160 }, () => step(produced, 0.1));
+    expect(ticks.some((f) => f[2]?.hint === '交结果' && f[2]?.x === 373 && f[2]?.y === 239)).toBe(
+      true,
+    );
+    expect(ticks.some((f) => f[4]?.hint === '收到啦' && f[4]?.prop === 4)).toBe(true);
   });
   it('finishes delivery after completion without replaying it on history open', () => {
     const step = createMotion(start);

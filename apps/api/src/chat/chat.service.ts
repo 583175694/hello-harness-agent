@@ -1737,42 +1737,8 @@ export class ChatService {
         code: AGENT_ERROR_CODES.modelEmptyResponse,
         detail: '模型没有返回可显示的文本，请稍后重试。',
       });
-    let snapshot = projection.snapshot();
-    const linkedContent = this.ensureSourceLinks(content, snapshot.sources);
-    let finalTranscriptSuffix = '';
-    // 当前搜索协议要求结果至少带可访问链接；模型未主动输出时补充去重后的来源列表。
-    if (linkedContent.length > content.length) {
-      const delta = linkedContent.slice(content.length);
-      finalTranscriptSuffix = delta;
-      const finalText = [...conversation.snapshot()]
-        .reverse()
-        .find((block) => block.type === 'text');
-      const linkedBlock = {
-        delta,
-        roundId: finalText?.roundId ?? crypto.randomUUID(),
-        roundSequence: finalText?.roundSequence ?? 1,
-        blockSequence: finalText?.blockSequence ?? 0,
-      };
-      const blockId = conversation.appendText(linkedBlock);
-      await notifyProjection();
-      yield {
-        type: 'message.delta',
-        messageId: prepared.assistantMessageId,
-        blockId,
-        delta,
-        roundId: linkedBlock.roundId,
-        roundSequence: linkedBlock.roundSequence,
-        blockSequence: linkedBlock.blockSequence,
-      };
-      content = linkedContent;
-    }
     projection.markUsed(content);
-    snapshot = projection.snapshot();
-    if (finalTranscriptMessage)
-      await prepared.onTranscriptItem?.({
-        ...finalTranscriptMessage,
-        content: `${finalTranscriptMessage.content ?? ''}${finalTranscriptSuffix}`,
-      });
+    if (finalTranscriptMessage) await prepared.onTranscriptItem?.(finalTranscriptMessage);
     await notifyProjection();
     this.logger.log(
       `回复完成 | Run=${shortLogId(prepared.runId ?? 'none')} | 会话=${shortLogId(prepared.sessionId)} | 总耗时=${formatLogDuration(Date.now() - startedAt)} | 输出=${content.length} 字 | 工具=${toolCallCount} 次`,
@@ -2012,27 +1978,6 @@ export class ChatService {
         : undefined;
     }
     return undefined;
-  }
-
-  // 搜索回答缺少真实链接时追加少量可验证来源。
-  private ensureSourceLinks(content: string, sources: ResearchSourceSnapshot[]): string {
-    const preferred = sources.some((source) => source.kind === 'fetched')
-      ? sources.filter((source) => source.kind === 'fetched')
-      : sources;
-    const sourceUrl = (source: ResearchSourceSnapshot): string =>
-      source.kind === 'fetched' ? source.finalUrl : source.url;
-    if (!preferred.length || preferred.some((source) => content.includes(sourceUrl(source))))
-      return content;
-    const links = preferred
-      .slice(0, 5)
-      .map(
-        (source) =>
-          `- [${source.title.replaceAll('[', '\\[').replaceAll(']', '\\]')}](${sourceUrl(source)})`,
-      );
-    const heading = preferred.some((source) => source.kind === 'fetched')
-      ? '### 搜索来源'
-      : '### 搜索线索';
-    return `${content.trimEnd()}\n\n${heading}\n\n${links.join('\n')}`;
   }
 
   private observability(modelRounds: ModelRoundObservation[]): RunObservability {

@@ -1551,4 +1551,128 @@ describe('Workbench views', () => {
     fireEvent.click(screen.getByRole('button', { name: '查看总览' }));
     expect(onResumeAutoFollow).toHaveBeenCalledTimes(1);
   });
+
+  it('keeps the town view intact across tab switches between 工作空间 and 文件', () => {
+    const baseState = {
+      runId: 'run-tab-motion',
+      title: '工具执行',
+      subtitle: '1 次调用',
+      activityStatus: 'running' as const,
+      followMode: 'auto' as const,
+      executions: [
+        {
+          toolCallId: 'exec-1',
+          runId: 'run-tab-motion',
+          stepId: 'exec-1',
+          toolName: 'web_search',
+          title: '搜索动态',
+          detail: '',
+          status: 'running' as const,
+          elapsed: '进行中',
+          inputSummary: '测试',
+        },
+      ],
+      sources: [],
+      open: true,
+    };
+    const { rerender } = renderWorkbench(
+      <WorkbenchShell
+        state={{ ...baseState, activeView: 'tool_results' }}
+        onClose={vi.fn()}
+        onViewChange={vi.fn()}
+        onExecutionSelect={vi.fn()}
+      />,
+    );
+    expect(screen.getByAltText('像素小镇全景')).toBeVisible();
+    rerender(
+      <ConfirmProvider>
+        <WorkbenchShell
+          state={{ ...baseState, activeView: 'deliverables' }}
+          onClose={vi.fn()}
+          onViewChange={vi.fn()}
+          onExecutionSelect={vi.fn()}
+        />
+      </ConfirmProvider>,
+    );
+    expect(screen.queryByAltText('像素小镇全景')).not.toBeInTheDocument();
+    rerender(
+      <ConfirmProvider>
+        <WorkbenchShell
+          state={{ ...baseState, activeView: 'tool_results' }}
+          onClose={vi.fn()}
+          onViewChange={vi.fn()}
+          onExecutionSelect={vi.fn()}
+        />
+      </ConfirmProvider>,
+    );
+    expect(screen.getByAltText('像素小镇全景')).toBeVisible();
+  });
+
+  it('expands the 参考来源 section on the overview desk when focused on a source', () => {
+    renderWorkbench(
+      <WorkbenchShell
+        state={{
+          runId: 'run-sources-focus',
+          title: '网页检索',
+          subtitle: '4 个来源',
+          activeView: 'tool_results',
+          activityStatus: 'completed',
+          followMode: 'pinned',
+          focusTarget: {
+            kind: 'source',
+            runId: 'run-sources-focus',
+            sourceId: 'R1',
+          },
+          executions: [],
+          sources: [
+            {
+              id: 'R1',
+              title: '来源一',
+              domain: 'one.example.com',
+              url: 'https://one.example.com/1',
+              excerpt: '',
+              time: '',
+              kind: 'clue',
+            },
+            {
+              id: 'R2',
+              title: '来源二',
+              domain: 'two.example.com',
+              url: 'https://two.example.com/2',
+              excerpt: '',
+              time: '',
+              kind: 'clue',
+            },
+            {
+              id: 'R3',
+              title: '来源三',
+              domain: 'three.example.com',
+              url: 'https://three.example.com/3',
+              excerpt: '',
+              time: '',
+              kind: 'clue',
+            },
+            {
+              id: 'R4',
+              title: '来源四',
+              domain: 'four.example.com',
+              url: 'https://four.example.com/4',
+              excerpt: '',
+              time: '',
+              kind: 'clue',
+            },
+          ],
+          open: true,
+        }}
+        onClose={vi.fn()}
+        onViewChange={vi.fn()}
+        onExecutionSelect={vi.fn()}
+      />,
+    );
+
+    const section = screen.getByRole('region', { name: '参考来源' });
+    expect(within(section).getByText('来源一')).toBeInTheDocument();
+    expect(within(section).getByText('来源四')).toBeInTheDocument();
+    expect(within(section).queryByRole('button', { name: /查看全部/ })).not.toBeInTheDocument();
+  });
 });

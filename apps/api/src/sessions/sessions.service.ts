@@ -22,6 +22,7 @@ import {
   AGENT_ERROR_CODES,
   assistantContentBlockSchema,
   type AssistantContentBlock,
+  type SourceSummary,
 } from '@harness/agent-protocol';
 
 import { SessionTitleService } from './session-title.service';
@@ -345,16 +346,14 @@ export class SessionsService implements OnModuleInit {
     const messages = hasMore ? session.messages.slice(0, options.limit) : session.messages;
     const nextBefore = hasMore ? messages.at(-1)?.id : undefined;
     const pendingUserInputs = await this.pendingInputs.list(sessionId);
-    const detailBlocksByMessageId = await this.loadConversationBlocksForMessages(messages);
+    const detailsByMessageId = await this.loadRunDetailsForMessages(messages);
     return {
       session: {
         ...this.toSummary(session),
         messages: [...messages]
           .sort(compareMessageOrder)
           .map((message) =>
-            this.toMessage(message, {
-              conversationBlocks: detailBlocksByMessageId.get(message.id),
-            }),
+            this.toMessage(message, detailsByMessageId.get(message.id)),
           ),
         ...(options.limit !== undefined
           ? {
@@ -581,9 +580,11 @@ export class SessionsService implements OnModuleInit {
     };
   }
 
-  private async loadConversationBlocksForMessages(
+  private async loadRunDetailsForMessages(
     messages: Array<Pick<Message, 'id' | 'role' | 'runId'>>,
-  ): Promise<Map<string, AssistantContentBlock[]>> {
+  ): Promise<
+    Map<string, { conversationBlocks?: AssistantContentBlock[]; sourceSummaries?: SourceSummary[] }>
+  > {
     const assistantMessages = messages.filter((message) => message.role === 'assistant');
     if (!assistantMessages.length) return new Map();
     const messageIds = assistantMessages.map((message) => message.id);
@@ -603,20 +604,27 @@ export class SessionsService implements OnModuleInit {
       },
       select: { messageId: true, runId: true, researchProjection: true },
     });
-    const blocksByRunId = new Map<string, AssistantContentBlock[]>();
-    const blocksByMessageId = new Map<string, AssistantContentBlock[]>();
+    type DetailSummary = {
+      conversationBlocks?: AssistantContentBlock[];
+      sourceSummaries?: SourceSummary[];
+    };
+    const byRunId = new Map<string, DetailSummary>();
+    const byMessageId = new Map<string, DetailSummary>();
     for (const detail of details) {
       const blocks = this.parseConversationBlocks(detail.researchProjection);
-      if (!blocks.length) continue;
-      blocksByMessageId.set(detail.messageId, blocks);
-      if (detail.runId) blocksByRunId.set(detail.runId, blocks);
+      const sourceSummaries = this.parseSourceSummaries(detail.researchProjection);
+      if (!blocks.length && !sourceSummaries.length) continue;
+      const summary: DetailSummary = {
+        ...(blocks.length ? { conversationBlocks: blocks } : {}),
+        ...(sourceSummaries.length ? { sourceSummaries } : {}),
+      };
+      byMessageId.set(detail.messageId, summary);
+      if (detail.runId) byRunId.set(detail.runId, summary);
     }
-    const result = new Map<string, AssistantContentBlock[]>();
+    const result = new Map<string, DetailSummary>();
     for (const message of assistantMessages) {
-      const fromMessage = blocksByMessageId.get(message.id);
-      const fromRun = message.runId ? blocksByRunId.get(message.runId) : undefined;
-      const blocks = fromMessage ?? fromRun;
-      if (blocks?.length) result.set(message.id, blocks);
+      const summary = byMessageId.get(message.id) ?? (message.runId ? byRunId.get(message.runId) : undefined);
+      if (summary) result.set(message.id, summary);
     }
     return result;
   }
@@ -659,13 +667,26 @@ export class SessionsService implements OnModuleInit {
         updatedAt: Date;
       } | null;
     },
-    options?: { conversationBlocks?: AssistantContentBlock[] },
+    options?: {
+      conversationBlocks?: AssistantContentBlock[];
+      sourceSummaries?: SourceSummary[];
+    },
   ): PersistedMessage {
     const metadata =
       typeof message.metadata === 'object' && message.metadata
         ? (message.metadata as Record<string, unknown>)
         : {};
     const projectedMetadata = this.projectMessageMetadata(metadata, message.role, message.runId);
+    if (
+      message.role === 'assistant' &&
+      options?.sourceSummaries?.length &&
+      projectedMetadata.agent &&
+      typeof projectedMetadata.agent === 'object' &&
+      !Array.isArray(projectedMetadata.agent)
+    ) {
+      (projectedMetadata.agent as Record<string, unknown>).sourceSummaries =
+        options.sourceSummaries;
+    }
     const conversationBlocks =
       options?.conversationBlocks ?? this.legacyConversationBlocks(metadata, message.role);
     if (conversationBlocks.length) projectedMetadata.blocks = conversationBlocks;
@@ -767,6 +788,52 @@ export class SessionsService implements OnModuleInit {
       const parsed = assistantContentBlockSchema.safeParse(block);
       return parsed.success ? [parsed.data] : [];
     });
+  }
+
+  // 提取轻量来源摘要（不含 snippet/passages），供会话刷新后立即展示参考来源入口。
+  private parseSourceSummaries(value: unknown): SourceSummary[] {
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) return [];
+    const sources = (value as { sources?: unknown }).sources;
+    if (!Array.isArray(sources)) return [];
+    const summaries: SourceSummary[] = [];
+    for (let i = 0; i < sources.length && summaries.length < 50; i += 1) {
+      const raw = sources[i];
+      if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) continue;
+      const source = raw as Record<string, unknown>;
+      const kind = source.kind === 'fetched' ? 'fetched' : 'clue';
+      const title = typeof source.title === 'string' ? source.title.trim() : '';
+      const rawUrl =
+        kind === 'fetched'
+          ? typeof source.finalUrl === 'string'
+            ? source.finalUrl
+            : typeof source.url === 'string'
+              ? source.url
+              : ''
+          : typeof source.url === 'string'
+            ? source.url
+            : '';
+      if (!title || !rawUrl) continue;
+      let parsedUrl: URL;
+      try {
+        parsedUrl = new URL(rawUrl);
+      } catch {
+        continue;
+      }
+      if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') continue;
+      const rawDomain = typeof source.domain === 'string' ? source.domain.trim() : '';
+      const domain = rawDomain || parsedUrl.hostname.replace(/^www\./i, '');
+      const id =
+        typeof source.id === 'string' && source.id.trim() ? source.id.trim() : `S${i + 1}`;
+      summaries.push({
+        id,
+        title,
+        url: parsedUrl.toString(),
+        domain,
+        kind,
+        used: Boolean(source.used),
+      });
+    }
+    return summaries;
   }
 
   private legacyConversationBlocks(

@@ -185,6 +185,100 @@ describe('SessionsService pagination', () => {
       ],
     });
   });
+
+  it('projects lightweight sourceSummaries without snippets or passages when researchProjection has valid sources', async () => {
+    const assistant = message('assistant-1', new Date('2026-01-01T00:00:01.000Z'), 'assistant');
+    Object.assign(assistant, { runId: 'run-src' });
+    assistant.metadata = {
+      model: 'test-model',
+      deliveryStatus: 'completed',
+      agent: {
+        toolCallCount: 2,
+        detailRef: 'run-src',
+        executions: [],
+        sources: [],
+      },
+    };
+    const prisma = {
+      message: { findFirst: vi.fn() },
+      agentRunDetail: {
+        findMany: vi.fn().mockResolvedValue([
+          {
+            messageId: 'assistant-1',
+            runId: 'run-src',
+            researchProjection: {
+              executions: [],
+              sources: [
+                {
+                  kind: 'clue',
+                  id: 'R1',
+                  title: '报告大厅',
+                  url: 'https://www.chinabgao.com/report/1.html',
+                  domain: 'chinabgao.com',
+                  snippet: '很长的搜索摘要不应出现在首屏会话响应里',
+                  used: false,
+                  provider: 'bocha',
+                  provenance: 'search_clue',
+                  retrievedAt: '2026-10-11T00:00:00.000Z',
+                  toolCallIds: ['call-1'],
+                },
+                {
+                  kind: 'fetched',
+                  id: 'F1',
+                  title: '中研网',
+                  finalUrl: 'https://www.askci.com/news/2.html',
+                  requestedUrl: 'https://www.askci.com/news/2.html',
+                  normalizedUrl: 'https://www.askci.com/news/2.html',
+                  used: true,
+                  passages: [{ passageId: 'p1', text: '正文片段不应泄露' }],
+                  provenance: 'search_clue',
+                  retrievedAt: '2026-10-11T00:00:01.000Z',
+                  toolCallIds: ['call-2'],
+                },
+              ],
+              blocks: [],
+            },
+          },
+        ]),
+      },
+      session: { findFirst: vi.fn().mockResolvedValue(session([assistant])) },
+    };
+    const pendingInputs = { list: vi.fn().mockResolvedValue([]) };
+    const service = new SessionsService(
+      prisma as unknown as PrismaService,
+      {} as SessionTitleService,
+      {} as never,
+      {} as RunRepository,
+      pendingInputs as unknown as PendingUserInputService,
+      {} as FileStorage,
+      { deletePrefix: vi.fn().mockResolvedValue(undefined) } as never,
+    );
+
+    const result = await service.detail('user-1', 'session-1', { limit: 100 });
+    const agent = (result.session.messages[0]?.metadata as { agent?: Record<string, unknown> })
+      ?.agent;
+    expect(agent?.sources).toEqual([]);
+    expect(agent?.sourceSummaries).toEqual([
+      {
+        id: 'R1',
+        title: '报告大厅',
+        url: 'https://www.chinabgao.com/report/1.html',
+        domain: 'chinabgao.com',
+        kind: 'clue',
+        used: false,
+      },
+      {
+        id: 'F1',
+        title: '中研网',
+        url: 'https://www.askci.com/news/2.html',
+        domain: 'askci.com',
+        kind: 'fetched',
+        used: true,
+      },
+    ]);
+    expect(JSON.stringify(agent?.sourceSummaries)).not.toContain('很长的搜索摘要');
+    expect(JSON.stringify(agent?.sourceSummaries)).not.toContain('正文片段不应泄露');
+  });
 });
 
 describe('SessionsService search', () => {

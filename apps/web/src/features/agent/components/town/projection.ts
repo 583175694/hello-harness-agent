@@ -120,9 +120,21 @@ export function projectTown(w: WorkbenchState) {
   const status = w.activeInterrupt ? 'waiting_for_user' : w.activityStatus;
   const live = status === 'running' || status === 'final_answer' || status === 'resuming';
   // A live revision may arrive before the series snapshot marks its predecessor obsolete.
-  const fileCount = new Set(
-    runOutputs(w).map((a) => (a.seriesId ? 'series:' + a.seriesId : 'file:' + a.artifactId)),
-  ).size;
+  const producerByArtifact = new Map<string, number>();
+  for (const tool of w.executions) {
+    if (tool.runId === w.runId && tool.artifactId) {
+      producerByArtifact.set(tool.artifactId, assignment(tool)[0]);
+    }
+  }
+  const deliveryMap = new Map<string, { id: string; from: number }>();
+  for (const a of runOutputs(w)) {
+    const id = a.seriesId ? 'series:' + a.seriesId : 'file:' + a.artifactId;
+    if (deliveryMap.has(id)) continue;
+    const producer = producerByArtifact.get(a.artifactId);
+    deliveryMap.set(id, { id, from: producer !== undefined && producer !== 4 ? producer : 3 });
+  }
+  const deliveries = [...deliveryMap.values()];
+  const fileCount = deliveries.length;
   const current = w.plan?.plan.find((s) => s.status === 'in_progress');
   const groups: ToolCallView[][] = residents.map(() => []);
   for (const tool of w.executions) {
@@ -181,6 +193,7 @@ export function projectTown(w: WorkbenchState) {
   });
   return {
     people,
+    deliveries,
     peak: peakConcurrency(groups.flat()),
     finished: status === 'completed',
     fileCount,

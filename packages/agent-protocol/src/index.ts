@@ -502,6 +502,16 @@ export const researchSourceSnapshotSchema = z.union([
   webFetchSourceSnapshotSchema,
 ]);
 
+// 会话列表/详情恢复时携带的轻量来源摘要，避免在首屏加载完整 passages/snippet。
+export const sourceSummarySchema = z.object({
+  id: z.string().min(1),
+  title: z.string().min(1),
+  url: z.string().url(),
+  domain: z.string().min(1),
+  kind: z.enum(['clue', 'fetched']),
+  used: z.boolean().default(false),
+});
+
 // 定义 assistant turn 中连续流式 Markdown 文本块。
 // roundSequence + blockSequence 是业务展示顺序，不等同于 SSE event seq。
 export const assistantTextBlockSchema = z.object({
@@ -606,6 +616,7 @@ export const assistantAgentMetadataSchema = z.object({
         .array(toolExecutionSnapshotSchema)
         .max(AGENT_PROTOCOL_LIMITS.agentMetadataExecutionsMax),
       sources: z.array(researchSourceSnapshotSchema).default([]),
+      sourceSummaries: z.array(sourceSummarySchema).max(50).optional(),
       detailRef: z.string().min(1).optional(),
     })
     .optional(),
@@ -628,6 +639,7 @@ export const assistantAgentMetadataRestoreSchema = assistantAgentMetadataSchema
           .array(toolExecutionSnapshotSchema)
           .max(AGENT_PROTOCOL_LIMITS.agentMetadataExecutionsMax),
         sources: z.array(researchSourceSnapshotSchema).default([]),
+        sourceSummaries: z.array(sourceSummarySchema).max(50).optional(),
         detailRef: z.string().min(1).optional(),
       })
       .optional(),
@@ -1793,6 +1805,7 @@ export type SourceProvenance = z.infer<typeof sourceProvenanceSchema>;
 export type SearchSourceSnapshot = z.infer<typeof searchSourceSnapshotSchema>;
 export type WebFetchSourceSnapshot = z.infer<typeof webFetchSourceSnapshotSchema>;
 export type ResearchSourceSnapshot = z.infer<typeof researchSourceSnapshotSchema>;
+export type SourceSummary = z.infer<typeof sourceSummarySchema>;
 export type AssistantAgentMetadata = z.infer<typeof assistantAgentMetadataSchema>;
 export type AssistantAgentMetadataRestore = z.infer<typeof assistantAgentMetadataRestoreSchema>;
 export type AssistantResearchProjection = z.infer<typeof assistantResearchProjectionSchema>;

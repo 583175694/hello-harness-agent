@@ -105,6 +105,7 @@ function Actor({
 }
 type Props = {
   snapshot: Snapshot;
+  motion?: ReturnType<typeof createMotion>;
   selected?: number;
   onScope: (scope: SpaceScope) => void;
   onSelectAll?: () => void;
@@ -138,6 +139,7 @@ function Scene({
 }
 export default function Town({
   snapshot,
+  motion,
   selected,
   children,
   onScope,
@@ -146,7 +148,8 @@ export default function Town({
 }: Props) {
   const { people, fileCount } = snapshot;
   const activeIndex = (selected ?? -1) + (onSelectAll ? 1 : 0);
-  const [step] = useState(() => createMotion(snapshot));
+  const [fallbackStep] = useState(() => createMotion(snapshot));
+  const step = motion ?? fallbackStep;
   const content = useRef<HTMLDivElement>(null);
   const previousIndex = useRef(activeIndex);
 

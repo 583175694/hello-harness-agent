@@ -410,6 +410,17 @@ export function workbenchFromPersistedMessage(
   if (!metadata.success) return undefined;
   const executions = metadata.data.agent?.executions ?? [];
   const sources = metadata.data.agent?.sources ?? [];
+  const sourceSummaries = metadata.data.agent?.sourceSummaries ?? [];
+  const summarySourceViews: SourceView[] = sourceSummaries.map((source) => ({
+    id: source.id,
+    title: source.title,
+    domain: source.domain,
+    url: source.url,
+    excerpt: '',
+    time: '',
+    kind: source.kind,
+    used: source.used,
+  }));
   const contentBlocks = metadata.data.blocks ?? [];
   const detailRef = metadata.data.agent?.detailRef;
   const toolCallCount = metadata.data.agent?.toolCallCount ?? 0;
@@ -432,6 +443,7 @@ export function workbenchFromPersistedMessage(
   if (
     !executions.length &&
     !sources.length &&
+    !sourceSummaries.length &&
     !hasToolActivity &&
     !metadata.data.plan &&
     !artifactBlocks.length
@@ -451,7 +463,7 @@ export function workbenchFromPersistedMessage(
         ? 'running'
         : 'completed',
       executions: fallbackExecutions,
-      sources: [],
+      sources: summarySourceViews,
       followMode: 'auto',
       open: false,
       ...(metadata.data.plan ? { plan: metadata.data.plan } : {}),
@@ -462,46 +474,48 @@ export function workbenchFromPersistedMessage(
   const cancelledCount = executions.filter((execution) => execution.status === 'cancelled').length;
   let clueIndex = 0;
   let candidateIndex = 0;
-  const sourceViews = sources.map((source) => {
-    if (source.kind === 'fetched') {
-      candidateIndex += 1;
-      return {
-        id: `F${candidateIndex}`,
-        title: source.title,
-        domain: sourceDomain(source.finalUrl),
-        url: source.finalUrl,
-        excerpt: source.passages[0]?.text ?? '已读取网页，但没有匹配当前问题的原文片段。',
-        time: new Date(source.retrievedAt).toLocaleString('zh-CN'),
-        kind: 'fetched' as const,
-        used: source.used,
-        author: source.author,
-        publishedAt: source.publishedAt,
-        contentType: source.contentType,
-        cacheStatus: source.cacheStatus,
-        truncated: source.truncated,
-        passages: source.passages,
-        provenance: source.provenance,
-        requestedUrl: source.requestedUrl,
-        normalizedUrl: source.normalizedUrl,
-        contentHash: source.contentHash,
-        toolCallIds: source.toolCallIds,
-      };
-    }
-    clueIndex += 1;
-    return {
-      id: `R${clueIndex}`,
-      title: source.title,
-      domain: source.domain,
-      url: source.url,
-      excerpt: source.snippet,
-      time: new Date(source.retrievedAt).toLocaleString('zh-CN'),
-      provider: source.provider,
-      kind: 'clue' as const,
-      used: source.used,
-      provenance: source.provenance,
-      toolCallIds: source.toolCallIds,
-    };
-  });
+  const sourceViews: SourceView[] = sources.length
+    ? sources.map((source) => {
+        if (source.kind === 'fetched') {
+          candidateIndex += 1;
+          return {
+            id: `F${candidateIndex}`,
+            title: source.title,
+            domain: sourceDomain(source.finalUrl),
+            url: source.finalUrl,
+            excerpt: source.passages[0]?.text ?? '已读取网页，但没有匹配当前问题的原文片段。',
+            time: new Date(source.retrievedAt).toLocaleString('zh-CN'),
+            kind: 'fetched' as const,
+            used: source.used,
+            author: source.author,
+            publishedAt: source.publishedAt,
+            contentType: source.contentType,
+            cacheStatus: source.cacheStatus,
+            truncated: source.truncated,
+            passages: source.passages,
+            provenance: source.provenance,
+            requestedUrl: source.requestedUrl,
+            normalizedUrl: source.normalizedUrl,
+            contentHash: source.contentHash,
+            toolCallIds: source.toolCallIds,
+          };
+        }
+        clueIndex += 1;
+        return {
+          id: `R${clueIndex}`,
+          title: source.title,
+          domain: source.domain,
+          url: source.url,
+          excerpt: source.snippet,
+          time: new Date(source.retrievedAt).toLocaleString('zh-CN'),
+          provider: source.provider,
+          kind: 'clue' as const,
+          used: source.used,
+          provenance: source.provenance,
+          toolCallIds: source.toolCallIds,
+        };
+      })
+    : summarySourceViews;
   const header = workbenchHeader(executions, sourceViews);
   const artifacts = artifactRefsFromAssistantBlocks(artifactBlocks).map((a) => ({
     ...a,
@@ -1669,7 +1683,7 @@ function PersistentAgentApp() {
     const update =
       event.type === 'plan.updated'
         ? 'plan'
-        : event.type === 'tool.completed'
+        : event.type === 'tool.started' || event.type === 'tool.completed'
           ? 'tool'
           : event.type === 'run.completed'
             ? 'completed'

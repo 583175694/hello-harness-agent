@@ -164,4 +164,29 @@ describe('resident tool coverage', () => {
     fireEvent.click(inspectBtn);
     expect(onSelectTool).toHaveBeenCalledWith(failed);
   });
+
+  it('decouples 小葵 and 阿枫 desks and attributes bash artifacts to 阿森', () => {
+    const input = state([tool('bash', { artifactId: 'chart-1' })]);
+    input.artifacts = [
+      {
+        artifactId: 'chart-1',
+        fileId: 'file-1',
+        fileKind: 'xlsx',
+        fileName: 'analysis.xlsx',
+        mediaType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        size: 2048,
+        status: 'ready',
+        createdAt: '2026-09-21T09:00:01.000Z',
+      },
+    ];
+    const deliveryView = desk(input, 4);
+    expect(screen.getByText('analysis.xlsx')).toBeVisible();
+    expect(screen.getByText(/由 阿森 交付/)).toBeVisible();
+    expect(screen.getByRole('button', { name: '下载' })).toBeVisible();
+    deliveryView.unmount();
+
+    desk(input, 3);
+    expect(screen.queryByText('analysis.xlsx')).not.toBeInTheDocument();
+    expect(screen.getByText('暂无创作成果')).toBeVisible();
+  });
 });

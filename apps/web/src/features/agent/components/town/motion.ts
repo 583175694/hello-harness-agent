@@ -30,6 +30,16 @@ const streets = [
   street(1, [551, 125], [551, 182], [551, 239]),
   street(2, [972, 558], [972, 490], [972, 454], [835, 454], [835, 239], [583, 239]),
 ];
+// Direct routes to 阿枫's handoff point [373, 239] so any producer delivers its own output.
+const deliveryStreets = [
+  street(3, [452, 339], [487, 339], [487, 239], [373, 239]),
+  street(3, [191, 346], [183, 304], [183, 210], [373, 210], [373, 239]),
+  street(3, [716, 350], [695, 350], [695, 285], [695, 239], [373, 239]),
+  streets[3]!,
+  streets[4]!,
+  street(1, [551, 125], [551, 239], [373, 239]),
+  street(2, [972, 558], [972, 490], [972, 454], [835, 454], [835, 239], [373, 239]),
+];
 export const home = (id: number) => streets[id]!.at(0);
 export type Frame = {
   x: number;
@@ -49,7 +59,8 @@ const GOODBYE = 2.1;
 const side = (dx: number, dy: number) =>
   Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'east' : 'west') : dy > 0 ? 'south' : 'north';
 export function createMotion(initial: Snapshot) {
-  const walkers = streets.map((_, i) => ({
+  const walkers = streets.map((route, i) => ({
+    route,
     distance: 0,
     outside: true,
     wait: i * 0.55,
@@ -57,11 +68,13 @@ export function createMotion(initial: Snapshot) {
     label: '',
   }));
   const seen = new Set(initial.people.flatMap((p) => p.results.map((r) => r.id)));
+  const seenDeliveries = new Set(initial.deliveries.map((d) => d.id));
   let previous = initial;
   // All reports share one recipient. File delivery has two separate actors and its own route.
   let report: Meeting | undefined;
   let delivery: Meeting | undefined;
   const pending = new Map<number, Batch>();
+  const pendingDeliveries = new Map<number, number>();
   let cooldown = 0;
   let ending = 0;
   function ingest(state: Snapshot) {
@@ -89,9 +102,15 @@ export function createMotion(initial: Snapshot) {
         pending.set(p.id, batch);
       }
     }
-    if (state.fileCount > previous.fileCount && (state.live || state.finished)) {
-      delivery ??= { from: 3, to: 4, arrived: 0, count: 0 };
-      delivery.count += state.fileCount - previous.fileCount;
+    for (const d of state.deliveries) {
+      if (seenDeliveries.has(d.id)) continue;
+      seenDeliveries.add(d.id);
+      if (!state.live && !state.finished) continue;
+      if (delivery?.from === d.from && delivery.arrived < SWAP) {
+        delivery.count++;
+      } else {
+        pendingDeliveries.set(d.from, (pendingDeliveries.get(d.from) ?? 0) + 1);
+      }
     }
     previous = state;
   }
@@ -100,12 +119,14 @@ export function createMotion(initial: Snapshot) {
     ingest(state);
     if (!live && !finished) {
       pending.clear();
+      pendingDeliveries.clear();
       report = delivery = undefined;
     }
     // Give one ready batch a short chance to leave. Never drain a backlog after completion.
     if (finished) {
       ending += dt;
       if (report || ending > 1.2) pending.clear();
+      if (!delivery && ending > 1.2) pendingDeliveries.clear();
     }
     cooldown = Math.max(0, cooldown - dt);
     for (const [id, batch] of pending) {
@@ -117,14 +138,27 @@ export function createMotion(initial: Snapshot) {
       if (walkers[id]!.distance === 0) batch.desk += dt;
       if (!report && !cooldown && batch.desk >= 0.85 && !state.people[id]!.working) {
         pending.delete(id);
+        walkers[id]!.route = streets[id]!;
         report = { from: id, to: 5, arrived: 0, count: batch.count };
+      }
+    }
+    if (!delivery) {
+      for (const [from, count] of pendingDeliveries) {
+        const sameRoute = deliveryStreets[from] === streets[from];
+        if (report?.from !== from && (sameRoute || walkers[from]!.distance === 0)) {
+          pendingDeliveries.delete(from);
+          walkers[from]!.route = deliveryStreets[from] ?? streets[from]!;
+          delivery = { from, to: 4, arrived: 0, count };
+          break;
+        }
       }
     }
     const meetings = [report, delivery].filter((m): m is Meeting => !!m);
     const frames = walkers.map((w, i): Frame => {
-      const route = streets[i]!,
-        p = state.people[i]!;
+      const p = state.people[i]!;
       const partner = meetings.some((pair) => i === pair.from || i === pair.to);
+      if (w.distance === 0 && !partner) w.route = streets[i]!;
+      const route = w.route;
       const old = route.at(w.distance);
       w.recent = live ? Math.max(0, w.recent - dt) : 0;
       let target = w.distance;
@@ -133,7 +167,7 @@ export function createMotion(initial: Snapshot) {
         w.wait = 0;
         w.outside = false;
       } else if (live) {
-        if (p.working || w.recent > 0 || p.output || pending.has(i)) {
+        if (p.working || w.recent > 0 || p.output || pending.has(i) || pendingDeliveries.has(i)) {
           target = 0;
           w.outside = true;
           w.wait = 1.6;
@@ -146,14 +180,16 @@ export function createMotion(initial: Snapshot) {
           }
           if (w.wait > 0) target = w.distance;
         }
-      } else if (finished) target = 0;
+      } else {
+        target = 0;
+      }
       if (dt === 0) target = w.distance;
       const delta = target - w.distance;
       const speed = partner
         ? 130
-        : finished
+        : finished || !live
           ? 104
-          : live && (p.working || w.recent)
+          : p.working || w.recent
             ? 108
             : 64 + i * 3;
       w.distance += Math.sign(delta) * Math.min(Math.abs(delta), speed * dt);
@@ -166,6 +202,7 @@ export function createMotion(initial: Snapshot) {
       };
       if (w.recent && !p.working) frame.hint = w.label;
       if (p.working || p.output || w.recent) frame.prop = i;
+      if (!live && !finished && w.distance > 0) frame.settling = true;
       return frame;
     });
     for (const pair of meetings) {
@@ -173,7 +210,7 @@ export function createMotion(initial: Snapshot) {
         b = frames[pair.to]!;
 
       const arrived = [pair.from, pair.to].every(
-        (i) => walkers[i]!.distance === streets[i]!.length,
+        (i) => walkers[i]!.distance === walkers[i]!.route.length,
       );
       if (!arrived) {
         a.hint =
@@ -201,7 +238,10 @@ export function createMotion(initial: Snapshot) {
       }
     }
     // Keep the clock awake when a completed run still has a short desk hold.
-    if (finished && pending.size) for (const id of pending.keys()) frames[id]!.settling = true;
+    if (finished && (pending.size || pendingDeliveries.size)) {
+      for (const id of pending.keys()) frames[id]!.settling = true;
+      for (const id of pendingDeliveries.keys()) frames[id]!.settling = true;
+    }
     return frames;
   };
 }

@@ -1819,6 +1819,183 @@ describe('Conversation UX polish', () => {
       reasons: ['回答不准确'],
     });
   });
+
+  it('renders deduplicated workbench sources in the action bar and jumps straight to the workbench on click', () => {
+    const onFocusWorkbench = vi.fn();
+    renderConversation({
+      onFocusWorkbench,
+      state: {
+        label: 'test',
+        subtitle: '',
+        conversation: [
+          { id: 'u-1', kind: 'user', content: '调研美妆行业' },
+          {
+            id: 'a-1',
+            kind: 'assistant',
+            runId: 'run-1',
+            deliveryStatus: 'completed',
+            blocks: [{ id: 'b-1', type: 'text', content: '这是调研结论。' }],
+            workbench: {
+              runId: 'run-1',
+              title: '网页检索',
+              subtitle: '',
+              activeView: 'tool_results',
+              executions: [],
+              followMode: 'auto',
+              open: false,
+              sources: [
+                {
+                  id: 'R1',
+                  title: '2025年美容院市场分析_报告大厅',
+                  url: 'https://www.chinabgao.com/report/1.html',
+                  domain: 'chinabgao.com',
+                  excerpt: '市场规模突破9000亿元',
+                  time: '',
+                  kind: 'clue',
+                  used: false,
+                },
+                {
+                  id: 'R2',
+                  title: '2025年美容院市场分析_报告大厅',
+                  url: 'https://www.chinabgao.com/report/2.html',
+                  domain: 'chinabgao.com',
+                  excerpt: '',
+                  time: '',
+                  kind: 'clue',
+                  used: false,
+                },
+                {
+                  id: 'F1',
+                  title: '中研网行业规模预测',
+                  url: 'https://www.askci.com/news/3.html',
+                  domain: 'askci.com',
+                  excerpt: '有望达到8375亿元',
+                  time: '',
+                  kind: 'fetched',
+                  used: true,
+                },
+                {
+                  id: 'R3',
+                  title: '艾媒咨询报告',
+                  url: 'https://www.iimedia.cn/c1061/4.html',
+                  domain: 'iimedia.cn',
+                  excerpt: '',
+                  time: '',
+                  kind: 'clue',
+                  used: false,
+                },
+                {
+                  id: 'R4',
+                  title: '头豹研究院分析',
+                  url: 'https://www.leadleo.com/report/5.html',
+                  domain: 'leadleo.com',
+                  excerpt: '',
+                  time: '',
+                  kind: 'clue',
+                  used: false,
+                },
+              ],
+            },
+          },
+        ],
+      },
+    });
+
+    const trigger = screen.getByRole('button', { name: '在工作台查看 4 条参考来源' });
+    const actionsBar = trigger.closest('.message-actions');
+    expect(actionsBar).toHaveClass('message-actions--has-sources');
+    expect(actionsBar?.querySelector('.message-actions__divider')).toBeInTheDocument();
+    expect(trigger.querySelectorAll('.message-sources-favicon')).toHaveLength(3);
+
+    fireEvent.click(trigger);
+    expect(screen.queryByRole('dialog', { name: '参考来源' })).not.toBeInTheDocument();
+    expect(onFocusWorkbench).toHaveBeenCalledWith({
+      kind: 'source',
+      runId: 'run-1',
+      sourceId: 'F1',
+    });
+  });
+
+  it('strips trailing auto-appended ### 搜索线索 section from historical assistant messages and jumps to workbench', () => {
+    const onFocusWorkbench = vi.fn();
+    renderConversation({
+      onFocusWorkbench,
+      state: {
+        label: 'test',
+        subtitle: '',
+        conversation: [
+          { id: 'u-1', kind: 'user', content: '调研问题' },
+          {
+            id: 'a-1',
+            kind: 'assistant',
+            runId: 'run-legacy',
+            deliveryStatus: 'completed',
+            blocks: [
+              {
+                id: 'b-1',
+                type: 'text',
+                content:
+                  '这是核心结论。\n\n### 搜索线索\n\n- [中研网分析](https://www.askci.com/news/1.html)\n- [报告大厅](https://www.chinabgao.com/report/2.html)',
+              },
+            ],
+          },
+        ],
+      },
+    });
+
+    expect(screen.getByText('这是核心结论。')).toBeInTheDocument();
+    expect(screen.queryByText('搜索线索')).not.toBeInTheDocument();
+    const trigger = screen.getByRole('button', { name: '在工作台查看 2 条参考来源' });
+    fireEvent.click(trigger);
+    expect(screen.queryByRole('dialog', { name: '参考来源' })).not.toBeInTheDocument();
+    expect(onFocusWorkbench).toHaveBeenCalledWith({
+      kind: 'source',
+      runId: 'run-legacy',
+      sourceId: 'E1',
+    });
+  });
+
+  it('does not show the 参考来源 trigger while an assistant message is streaming', () => {
+    renderConversation({
+      state: {
+        label: 'test',
+        subtitle: '',
+        conversation: [
+          { id: 'u-1', kind: 'user', content: '调研问题' },
+          {
+            id: 'a-1',
+            kind: 'assistant',
+            pending: true,
+            deliveryStatus: 'streaming',
+            blocks: [{ id: 'b-1', type: 'text', content: '正在生成中...' }],
+            workbench: {
+              runId: 'run-stream',
+              title: '网页检索',
+              subtitle: '',
+              activeView: 'tool_results',
+              executions: [],
+              followMode: 'auto',
+              open: false,
+              sources: [
+                {
+                  id: 'R1',
+                  title: '来源一',
+                  url: 'https://example.com/1',
+                  domain: 'example.com',
+                  excerpt: '',
+                  time: '',
+                  kind: 'clue',
+                  used: false,
+                },
+              ],
+            },
+          },
+        ],
+      },
+    });
+
+    expect(screen.queryByRole('button', { name: /参考来源/ })).not.toBeInTheDocument();
+  });
 });
 
 describe('Conversation stick-to-bottom during streaming', () => {

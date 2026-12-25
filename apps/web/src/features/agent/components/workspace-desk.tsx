@@ -1,5 +1,5 @@
 import { fileToolResult } from './file-tool-result';
-import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { ArtifactRef } from '@harness/agent-protocol';
 import { ArrowUpRight, Check, ChevronRight, Circle, Link2, Loader2, Search } from 'lucide-react';
 import { MarkdownContent } from '../../../components/markdown-content';
@@ -17,7 +17,8 @@ import {
   type WorkspaceDeskProjection,
   type WorkspacePlanSummary,
 } from '../model/workspace-projection';
-import { active, residents } from './town/projection';
+import { downloadArtifact } from '../../../api/client';
+import { active, assignment, residents } from './town/projection';
 
 const LazyMarketPoint = lazy(() => import('../slots/market/market-point'));
 
@@ -69,10 +70,14 @@ function fileExtMeta(fileKind: ArtifactRef['fileKind']): { label: string; tone: 
 
 export function DeskDeliverableCard({
   artifact,
+  producerName,
   onSelectArtifact,
+  onDownload,
 }: {
   artifact: ArtifactRef;
+  producerName?: string;
   onSelectArtifact?: (id: string) => void;
+  onDownload?: () => void;
 }) {
   const ext = fileExtMeta(artifact.fileKind);
   return (
@@ -84,8 +89,16 @@ export function DeskDeliverableCard({
         <div className="desk-file-row__name" title={artifact.fileName}>
           {artifact.fileName}
         </div>
-        <div className="desk-file-row__size">{formatArtifactSize(artifact.size)}</div>
+        <div className="desk-file-row__size">
+          {formatArtifactSize(artifact.size)}
+          {producerName ? ` · 由 ${producerName} 交付` : ''}
+        </div>
       </div>
+      {onDownload ? (
+        <button type="button" className="desk-file-row__btn" onClick={onDownload}>
+          下载
+        </button>
+      ) : null}
       {onSelectArtifact ? (
         <button
           type="button"
@@ -637,11 +650,16 @@ function ToolAccordionList({
 function CompactSourceList({
   sources,
   defaultVisible = 3,
+  defaultExpanded = false,
 }: {
   sources: SourceView[];
   defaultVisible?: number;
+  defaultExpanded?: boolean;
 }) {
-  const [showAll, setShowAll] = useState(false);
+  const [showAll, setShowAll] = useState(defaultExpanded);
+  useEffect(() => {
+    if (defaultExpanded) setShowAll(true);
+  }, [defaultExpanded]);
   const visible = showAll ? sources : sources.slice(0, defaultVisible);
   const hasMore = sources.length > defaultVisible;
 
@@ -781,6 +799,14 @@ export function GlobalDeskView({
     deskTools,
     hasStructuredOutcomes,
   } = projection;
+  const sourcesSectionRef = useRef<HTMLElement>(null);
+  const focusedSourceId = focusTarget?.kind === 'source' ? focusTarget.sourceId : undefined;
+
+  useEffect(() => {
+    if (focusedSourceId && allSources.length > 0) {
+      sourcesSectionRef.current?.scrollIntoView?.({ block: 'nearest' });
+    }
+  }, [focusedSourceId, allSources.length]);
 
   if (runExecutions.length === 0 && allSources.length === 0 && files.length === 0 && !plan?.total) {
     return (
@@ -839,12 +865,16 @@ export function GlobalDeskView({
       ) : null}
 
       {allSources.length > 0 ? (
-        <section className="desk-section" aria-label="参考来源">
+        <section ref={sourcesSectionRef} className="desk-section" aria-label="参考来源">
           <div className="desk-section__header">
             <span className="desk-section__title">参考来源</span>
             <span className="desk-section__count">{allSources.length} 篇</span>
           </div>
-          <CompactSourceList sources={allSources} defaultVisible={3} />
+          <CompactSourceList
+            sources={allSources}
+            defaultVisible={3}
+            defaultExpanded={focusTarget?.kind === 'source'}
+          />
         </section>
       ) : null}
 
@@ -1096,6 +1126,7 @@ export function ResidentDeskView({
   sources = [],
   focusTarget,
   onSelectArtifact,
+  onDownloadAll,
   onSelectTool,
   onOpenLog,
 }: {
@@ -1104,6 +1135,7 @@ export function ResidentDeskView({
   sources?: SourceView[];
   focusTarget?: WorkbenchFocusTarget;
   onSelectArtifact?: (id: string) => void;
+  onDownloadAll?: () => void;
   onSelectTool: (tool: ToolCallView) => void;
   onOpenLog: (filter?: 'all' | number) => void;
 }) {
@@ -1209,24 +1241,31 @@ export function ResidentDeskView({
       ) : (
         empty
       );
-  } else if (residentId === 3 || residentId === 4) {
+  } else if (residentId === 3) {
     const pending = residentTools.filter(active);
     const remaining = residentTools.filter(
       (tool) => !active(tool) && projection.deskTools.includes(tool),
     );
-    const title = residentId === 3 ? '创作成果' : '交付文件';
+    const producerByArtifact = new Map<string, number>();
+    for (const tool of projection.runExecutions) {
+      if (tool.artifactId) producerByArtifact.set(tool.artifactId, assignment(tool)[0]);
+    }
+    const createdFiles = projection.files.filter((artifact) => {
+      const producerId = producerByArtifact.get(artifact.artifactId);
+      return producerId === 3 || (producerId === undefined && residentTools.length > 0);
+    });
     body =
-      projection.files.length || residentTools.length ? (
+      createdFiles.length || residentTools.length ? (
         <>
           {toolSection('正在处理', pending)}
-          {projection.files.length > 0 && (
-            <section className="desk-section" aria-label={title}>
+          {createdFiles.length > 0 && (
+            <section className="desk-section" aria-label="创作成果">
               <div className="desk-section__header">
-                <span className="desk-section__title">{title}</span>
-                <span className="desk-section__count">{projection.files.length} 份</span>
+                <span className="desk-section__title">创作成果</span>
+                <span className="desk-section__count">{createdFiles.length} 份</span>
               </div>
               <div className="desk-surface-list">
-                {projection.files.map((artifact) => (
+                {createdFiles.map((artifact) => (
                   <DeskDeliverableCard
                     key={artifact.artifactId}
                     artifact={artifact}
@@ -1236,7 +1275,55 @@ export function ResidentDeskView({
               </div>
             </section>
           )}
-          {toolSection(residentId === 3 ? '创作记录' : '交付记录', remaining)}
+          {toolSection('创作记录', remaining)}
+        </>
+      ) : (
+        empty
+      );
+  } else if (residentId === 4) {
+    const remaining = residentTools.filter(
+      (tool) => !active(tool) && projection.deskTools.includes(tool),
+    );
+    const producerNameByArtifact = new Map<string, string>();
+    for (const tool of projection.runExecutions) {
+      if (!tool.artifactId) continue;
+      const name = residents[assignment(tool)[0]]?.[0];
+      if (name) producerNameByArtifact.set(tool.artifactId, name);
+    }
+    body =
+      projection.files.length || residentTools.length ? (
+        <>
+          {projection.files.length > 0 && (
+            <section className="desk-section" aria-label="交付文件">
+              <div className="desk-section__header">
+                <span className="desk-section__title">交付文件</span>
+                <div className="desk-section__actions">
+                  {projection.files.length >= 2 && onDownloadAll ? (
+                    <button
+                      type="button"
+                      className="desk-section__reset"
+                      onClick={onDownloadAll}
+                    >
+                      打包下载
+                    </button>
+                  ) : null}
+                  <span className="desk-section__count">{projection.files.length} 份</span>
+                </div>
+              </div>
+              <div className="desk-surface-list">
+                {projection.files.map((artifact) => (
+                  <DeskDeliverableCard
+                    key={artifact.artifactId}
+                    artifact={artifact}
+                    producerName={producerNameByArtifact.get(artifact.artifactId)}
+                    onSelectArtifact={onSelectArtifact}
+                    onDownload={() => void downloadArtifact(artifact.artifactId)}
+                  />
+                ))}
+              </div>
+            </section>
+          )}
+          {toolSection('交付记录', remaining)}
         </>
       ) : (
         empty

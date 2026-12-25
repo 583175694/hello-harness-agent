@@ -638,7 +638,7 @@ describe('Workbench views', () => {
     expect(screen.queryByText('执行中，结果尚未生成')).not.toBeInTheDocument();
     expect(screen.getByText('读取 1 行文件内容')).toBeVisible();
     expect(screen.getByRole('region', { name: '工具返回 JSON' })).toBeInTheDocument();
-    expect(screen.getByText('hello')).toBeInTheDocument();
+    expect(screen.getByText('"hello"')).toBeInTheDocument();
   });
 
   it('renders web_fetch JSON responses with JsonViewer and summary banner', () => {
@@ -708,8 +708,7 @@ describe('Workbench views', () => {
     expect(
       screen.getByText('成功 1 个，失败 1 个，跳过 0 个，网络请求 2 次，提取 1 段原文'),
     ).toBeInTheDocument();
-    expect(screen.getByText('application/json')).toBeInTheDocument();
-    expect(screen.getByText('回答采用')).toBeInTheDocument();
+    expect(screen.getByText('push2.eastmoney.com')).toBeInTheDocument();
     expect(screen.getByRole('region', { name: '网页返回 JSON' })).toBeInTheDocument();
     expect(screen.getByText('"total"')).toBeInTheDocument();
   });
@@ -778,7 +777,8 @@ describe('Workbench views', () => {
       />,
     );
 
-    expect(screen.getByText('缓存命中')).toBeInTheDocument();
+    expect(screen.getByText('A股复盘文章')).toBeInTheDocument();
+    expect(screen.getByText('news.example.com')).toBeInTheDocument();
     expect(screen.getByText('市场综述')).toBeInTheDocument();
     expect(screen.getByText('今日沪指缩量微涨，成交额维持高位。')).toBeInTheDocument();
   });

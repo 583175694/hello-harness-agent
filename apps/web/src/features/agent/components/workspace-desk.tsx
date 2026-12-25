@@ -5,15 +5,8 @@ import {
   Check,
   ChevronRight,
   Circle,
-  FileCode2,
-  FileText,
-  Globe,
-  Image as ImageIcon,
   Link2,
-  ListChecks,
   Loader2,
-  Presentation,
-  Table2,
 } from 'lucide-react';
 import { MarkdownContent } from '../../../components/markdown-content';
 import { JsonViewer } from '../../../components/ui/json-viewer';
@@ -21,14 +14,15 @@ import { parseJsonPreviewText } from '../../../lib/parse-json-preview';
 import { BashTerminalPanel } from '../elements/bash-terminal-panel';
 import type { SourceView, ToolCallView, WorkbenchFocusTarget } from '../model/types';
 import {
-  formatToolSourceMeta,
+  formatToolHeadline,
+  formatToolRowMeta,
   pickFallbackTool,
+  sourcesForTool,
   type WebFetchOutcomeItem,
   type WorkspaceDeskProjection,
   type WorkspacePlanSummary,
 } from '../model/workspace-projection';
-import { assignment, residents } from './town/projection';
-import { extractStructuredData, StructuredDataView } from './structured-data-view';
+import { residents } from './town/projection';
 
 const LazyMarketPoint = lazy(() => import('../slots/market/market-point'));
 
@@ -58,21 +52,23 @@ function formatArtifactSize(size: number): string {
   return `${(size / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-function DeliverableIcon({ fileKind }: { fileKind: ArtifactRef['fileKind'] }) {
+function fileExtMeta(fileKind: ArtifactRef['fileKind']): { label: string; tone: string } {
   switch (fileKind) {
-    case 'pptx':
-      return <Presentation size={16} aria-hidden="true" />;
+    case 'pdf':
+      return { label: 'PDF', tone: 'is-pdf' };
     case 'xlsx':
-      return <Table2 size={16} aria-hidden="true" />;
-    case 'image':
-      return <ImageIcon size={16} aria-hidden="true" />;
-    case 'html':
-      return <Globe size={16} aria-hidden="true" />;
-    case 'json':
     case 'csv':
-      return <FileCode2 size={16} aria-hidden="true" />;
+      return { label: fileKind.toUpperCase(), tone: 'is-sheet' };
+    case 'pptx':
+      return { label: 'PPTX', tone: 'is-slide' };
+    case 'markdown':
+      return { label: 'MD', tone: 'is-doc' };
+    case 'image':
+      return { label: 'IMG', tone: 'is-img' };
+    case 'html':
+      return { label: 'HTML', tone: 'is-web' };
     default:
-      return <FileText size={16} aria-hidden="true" />;
+      return { label: fileKind.toUpperCase(), tone: 'is-doc' };
   }
 }
 
@@ -83,24 +79,22 @@ export function DeskDeliverableCard({
   artifact: ArtifactRef;
   onSelectArtifact?: (id: string) => void;
 }) {
+  const ext = fileExtMeta(artifact.fileKind);
   return (
-    <div className="desk-file-card">
-      <div className="desk-file-card__icon">
-        <DeliverableIcon fileKind={artifact.fileKind} />
+    <div className="desk-file-row">
+      <div className={`desk-file-ext ${ext.tone}`} aria-hidden="true">
+        {ext.label}
       </div>
-      <div className="desk-file-card__info">
-        <div className="desk-file-card__name" title={artifact.fileName}>
+      <div className="desk-file-row__info">
+        <div className="desk-file-row__name" title={artifact.fileName}>
           {artifact.fileName}
         </div>
-        <div className="desk-file-card__meta">
-          <span>{artifact.fileKind.toUpperCase()}</span>
-          <span>{formatArtifactSize(artifact.size)}</span>
-        </div>
+        <div className="desk-file-row__size">{formatArtifactSize(artifact.size)}</div>
       </div>
       {onSelectArtifact ? (
         <button
           type="button"
-          className="desk-file-card__action"
+          className="desk-file-row__btn"
           onClick={() => onSelectArtifact(artifact.artifactId)}
         >
           查看
@@ -161,15 +155,6 @@ export function WebFetchSourceCard({ source }: { source: SourceView }) {
       ),
     [source.passages],
   );
-  const primaryPassages = passages.slice(0, 2);
-  const extraPassages = passages.slice(2);
-  const metaItems = [
-    source.contentType,
-    source.cacheStatus ? (source.cacheStatus === 'hit' ? '缓存命中' : '实时读取') : undefined,
-    source.used ? '回答采用' : undefined,
-    source.truncated ? '正文已截断' : undefined,
-    passages.length ? `${passages.length} 段原文` : undefined,
-  ].filter((item): item is string => Boolean(item));
 
   return (
     <article className="web-fetch-card">
@@ -180,59 +165,23 @@ export function WebFetchSourceCard({ source }: { source: SourceView }) {
           target="_blank"
           rel="noopener noreferrer"
         >
-          <Link2 className="source-result-row__icon" size={15} aria-hidden />
           <span>{source.title}</span>
-          <ArrowUpRight className="web-fetch-card__external" size={14} aria-hidden />
+          <ArrowUpRight className="web-fetch-card__external" size={13} aria-hidden />
         </a>
         {source.domain && source.domain !== source.title ? (
           <span className="web-fetch-card__domain">{source.domain}</span>
         ) : null}
       </div>
-      {metaItems.length ? (
-        <div className="web-fetch-card__meta">
-          {metaItems.map((item) => (
-            <span key={item} className="web-fetch-card__badge">
-              {item}
-            </span>
-          ))}
-        </div>
-      ) : null}
       <div className="web-fetch-card__body">
-        {passages.length === 1 ? (
-          <div className="web-fetch-card__passage">
-            {passages[0]!.locator.sectionPath?.length ? (
-              <div className="passage-section">{passages[0]!.locator.sectionPath.join(' / ')}</div>
-            ) : null}
-            <WebFetchTextContent text={passages[0]!.text} contentType={source.contentType} />
-          </div>
-        ) : passages.length > 1 ? (
-          <>
-            {primaryPassages.map((passage) => (
-              <div className="web-fetch-card__passage" key={passage.passageId}>
-                {passage.locator.sectionPath?.length ? (
-                  <div className="passage-section">{passage.locator.sectionPath.join(' / ')}</div>
-                ) : null}
-                <WebFetchTextContent text={passage.text} contentType={source.contentType} />
-              </div>
-            ))}
-            {extraPassages.length ? (
-              <details className="candidate-passages">
-                <summary>展开其余 {extraPassages.length} 段原文</summary>
-                <div className="candidate-passage-list">
-                  {extraPassages.map((passage) => (
-                    <div className="candidate-passage" key={passage.passageId}>
-                      {passage.locator.sectionPath?.length ? (
-                        <div className="passage-section">
-                          {passage.locator.sectionPath.join(' / ')}
-                        </div>
-                      ) : null}
-                      <WebFetchTextContent text={passage.text} contentType={source.contentType} />
-                    </div>
-                  ))}
-                </div>
-              </details>
-            ) : null}
-          </>
+        {passages.length > 0 ? (
+          passages.map((passage) => (
+            <div className="web-fetch-card__passage" key={passage.passageId}>
+              {passage.locator.sectionPath?.length ? (
+                <div className="passage-section">{passage.locator.sectionPath.join(' / ')}</div>
+              ) : null}
+              <WebFetchTextContent text={passage.text} contentType={source.contentType} />
+            </div>
+          ))
         ) : source.excerpt ? (
           <WebFetchTextContent text={source.excerpt} contentType={source.contentType} />
         ) : null}
@@ -304,11 +253,7 @@ export function SourcesView({ sources: items, compact }: { sources: SourceView[]
               >
                 <Link2 className="source-result-row__icon" size={15} aria-hidden />
                 <span>{source.title}</span>
-                {source.used ? <span className="desk-badge desk-badge--accent">回答采用</span> : null}
               </a>
-              {source.domain && source.domain !== source.title ? (
-                <div className="desk-source-domain">{source.domain}</div>
-              ) : null}
               {source.excerpt ? (
                 <p className="source-result-row__snippet">{source.excerpt}</p>
               ) : null}
@@ -356,186 +301,410 @@ export function SourcesView({ sources: items, compact }: { sources: SourceView[]
   );
 }
 
-function DeskPlanChecklist({
+function DeskPlanRow({
   plan,
-  collapsible = false,
+  live,
+  defaultOpen = false,
 }: {
   plan: WorkspacePlanSummary;
-  collapsible?: boolean;
+  live: boolean;
+  defaultOpen?: boolean;
 }) {
-  const list = (
-    <ol className="desk-plan-list">
-      {plan.items.map((item, idx) => (
-        <li
-          key={idx}
-          className={`desk-plan-item is-${item.status}`}
-          aria-current={item.status === 'in_progress' ? 'step' : undefined}
-        >
-          <span className="desk-plan-item__icon" aria-hidden="true">
-            {item.status === 'completed' ? (
-              <Check size={13} />
-            ) : item.status === 'in_progress' ? (
-              <Loader2 size={13} className="is-spinning" />
-            ) : (
-              <Circle size={11} />
-            )}
-          </span>
-          <span className="desk-plan-item__text">{item.step}</span>
-        </li>
-      ))}
-    </ol>
-  );
-
-  if (collapsible) {
-    return (
-      <details className="desk-plan-disclosure">
-        <summary className="desk-section__header">
-          <span className="desk-section__title">
-            <ListChecks size={14} aria-hidden="true" />
-            任务计划
-          </span>
-          <span className="desk-section__count">
-            已完成 {plan.completed}/{plan.total}
-          </span>
-        </summary>
-        {list}
-      </details>
-    );
-  }
+  const [open, setOpen] = useState(defaultOpen);
+  const statusLabel = live
+    ? `进行中 ${plan.completed} / ${plan.total}`
+    : `已完成 ${plan.completed} / ${plan.total}`;
 
   return (
-    <section className="desk-section" aria-label="任务计划">
-      <div className="desk-section__header">
-        <span className="desk-section__title">
-          <ListChecks size={14} aria-hidden="true" />
-          任务计划
+    <div className="desk-surface-list">
+      <button
+        type="button"
+        className={`desk-list-row ${open ? 'is-open' : ''}`}
+        aria-expanded={open}
+        onClick={() => setOpen((prev) => !prev)}
+      >
+        <span className="desk-list-row__title">任务计划</span>
+        <span className="desk-list-row__meta">{statusLabel}</span>
+        <span className="desk-list-row__chev" data-open={open ? 'true' : 'false'} aria-hidden="true">
+          <ChevronRight size={15} />
         </span>
-        <span className="desk-section__count">
-          {plan.completed}/{plan.total}
-        </span>
-      </div>
-      {list}
-    </section>
+      </button>
+      {open ? (
+        <div className="desk-item-drawer">
+          <ol className="desk-plan-list">
+            {plan.items.map((item, idx) => (
+              <li
+                key={idx}
+                className={`desk-plan-item is-${item.status}`}
+                aria-current={item.status === 'in_progress' ? 'step' : undefined}
+              >
+                <span className="desk-plan-item__icon" aria-hidden="true">
+                  {item.status === 'completed' ? (
+                    <Check size={13} />
+                  ) : item.status === 'in_progress' ? (
+                    <Loader2 size={13} className="is-spinning" />
+                  ) : (
+                    <Circle size={11} />
+                  )}
+                </span>
+                <span className="desk-plan-item__text">{item.step}</span>
+              </li>
+            ))}
+          </ol>
+        </div>
+      ) : null}
+    </div>
   );
 }
 
-function ComputeToolCard({
+export function DeskSearchHitList({ sources }: { sources: SourceView[] }) {
+  return (
+    <ul className="desk-hit-list" role="list">
+      {sources.map((source) => (
+        <li className="desk-hit-item" key={source.id}>
+          <a
+            className="desk-hit-row"
+            href={source.url}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            <span className="desk-hit-row__title" title={source.title}>
+              {source.title}
+            </span>
+            <span className="desk-hit-row__domain">{source.domain}</span>
+            <ArrowUpRight className="desk-hit-row__ext" size={13} aria-hidden="true" />
+          </a>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function ToolDrawerBody({
   tool,
+  sources,
   target,
-  defaultOpen,
+  inlineAction,
+}: {
+  tool: ToolCallView;
+  sources: SourceView[];
+  target?: WorkbenchFocusTarget;
+  inlineAction?: ReactNode;
+}) {
+  const toolSources = useMemo(() => sourcesForTool(tool, sources), [tool, sources]);
+  const parsedJson = useMemo(() => parseStrictJsonPreview(tool.outputPreview), [tool.outputPreview]);
+  const showMarket =
+    target?.kind === 'tool_call' &&
+    target.toolCallId === tool.toolCallId &&
+    Boolean(target.marketPoint);
+
+  if (tool.toolName === 'bash' && tool.terminal) {
+    return (
+      <BashTerminalPanel
+        terminal={tool.terminal}
+        status={tool.status}
+        contextLabel={tool.runId.slice(0, 8)}
+      />
+    );
+  }
+  if ((tool.toolName === 'web_fetch' || tool.toolName === 'web_search') && toolSources.length > 0) {
+    return <DeskSearchHitList sources={toolSources} />;
+  }
+
+  return (
+    <>
+      {showMarket ? (
+        <Suspense fallback={null}>
+          <LazyMarketPoint tool={tool} target={target} />
+        </Suspense>
+      ) : null}
+      {parsedJson ? (
+        <div className="mcp-tool-result-json">
+          <JsonViewer
+            value={parsedJson}
+            label="工具返回"
+            copyAriaLabel="复制工具返回 JSON"
+            regionAriaLabel="工具返回 JSON"
+          />
+        </div>
+      ) : tool.outputPreview ? (
+        <pre className="execution-detail__output-pre">{tool.outputPreview}</pre>
+      ) : (
+        <div className="desk-drawer-inline">
+          <p className="desk-drawer-summary">
+            {tool.outputSummary || tool.detail || tool.inputSummary || '已完成'}
+          </p>
+          {inlineAction}
+        </div>
+      )}
+    </>
+  );
+}
+
+function drawerDetailAction(tool: ToolCallView): string | null {
+  if (tool.status === 'failed') return '排查详情';
+  if (tool.toolName === 'web_search') return null;
+  if (tool.toolName === 'web_fetch') return '查看详情';
+  if (tool.toolName === 'bash') return '查看完整终端';
+  if (tool.outputRef || tool.outputPreviewTruncated) return '查看完整输出';
+  return null;
+}
+
+function ToolAccordionRow({
+  tool,
+  sources,
+  target,
+  defaultOpen = false,
   onSelectTool,
 }: {
   tool: ToolCallView;
+  sources: SourceView[];
   target?: WorkbenchFocusTarget;
-  defaultOpen: boolean;
+  defaultOpen?: boolean;
   onSelectTool: (tool: ToolCallView) => void;
 }) {
   const [open, setOpen] = useState(defaultOpen);
-  const structured = useMemo(() => extractStructuredData(tool.outputPreview), [tool.outputPreview]);
-  const hasMarket =
-    target?.kind === 'tool_call' && target.toolCallId === tool.toolCallId && Boolean(target.marketPoint);
+  const headline = formatToolHeadline(tool);
+  const meta = formatToolRowMeta(tool);
+  const detailAction = drawerDetailAction(tool);
+  const toolSources = useMemo(() => sourcesForTool(tool, sources), [tool, sources]);
+  const isInlineSummary = !(
+    (tool.toolName === 'bash' && tool.terminal) ||
+    (tool.toolName === 'web_fetch' && toolSources.length > 0) ||
+    (tool.toolName === 'web_search' && toolSources.length > 0) ||
+    Boolean(parseStrictJsonPreview(tool.outputPreview)) ||
+    Boolean(tool.outputPreview)
+  );
+  const actionButton = detailAction ? (
+    <button
+      type="button"
+      className="desk-drawer-link"
+      onClick={() => onSelectTool(tool)}
+    >
+      {detailAction}
+      <ChevronRight size={13} aria-hidden="true" />
+    </button>
+  ) : null;
 
   return (
-    <article className="desk-data-card" data-open={open ? 'true' : 'false'}>
-      <div className="desk-data-card__header">
-        <button
-          type="button"
-          className="desk-data-card__toggle"
-          aria-expanded={open}
-          onClick={() => setOpen((prev) => !prev)}
+    <div className="desk-accordion-item">
+      <button
+        type="button"
+        className={`desk-list-row ${open ? 'is-open' : ''}`}
+        aria-expanded={open}
+        onClick={() => setOpen((prev) => !prev)}
+      >
+        <span className="desk-list-row__title" title={headline}>
+          {headline}
+        </span>
+        <span
+          className={`desk-list-row__meta ${
+            meta.tone === 'live' ? 'is-live' : meta.tone === 'fail' ? 'is-fail' : ''
+          }`}
         >
-          <span
-            className="desk-data-card__chevron"
-            data-open={open ? 'true' : 'false'}
-            aria-hidden="true"
-          >
-            <ChevronRight size={14} />
-          </span>
-          <span className="desk-data-card__title-group">
-            <span className="desk-data-card__title-text">{tool.title}</span>
-            {tool.inputSummary ? (
-              <span className="desk-data-card__sub" title={tool.inputSummary}>
-                {tool.inputSummary}
-              </span>
-            ) : null}
-          </span>
-        </button>
-        <div className="desk-data-card__meta">
-          <span className={`execution-status execution-status--${tool.status}`}>
-            {TOOL_STATUS_COPY[tool.status] ?? tool.status}
-          </span>
-          {tool.status !== 'running' && tool.elapsed ? (
-            <span className="desk-compact-row__meta">{tool.elapsed}</span>
-          ) : null}
-          <button
-            type="button"
-            className="desk-data-card__detail-btn"
-            onClick={() => onSelectTool(tool)}
-          >
-            详情
-          </button>
-        </div>
-      </div>
-
+          {meta.text}
+        </span>
+        <span className="desk-list-row__chev" data-open={open ? 'true' : 'false'} aria-hidden="true">
+          <ChevronRight size={15} />
+        </span>
+      </button>
       {open ? (
-        <div className="desk-data-card__body">
-          {hasMarket ? (
-            <Suspense fallback={null}>
-              <LazyMarketPoint tool={tool} target={target} />
-            </Suspense>
+        <div className="desk-item-drawer">
+          <ToolDrawerBody
+            tool={tool}
+            sources={sources}
+            target={target}
+            inlineAction={isInlineSummary ? actionButton : undefined}
+          />
+          {actionButton && !isInlineSummary ? (
+            <div className="desk-drawer-foot">{actionButton}</div>
           ) : null}
-
-          {tool.toolName === 'bash' && tool.terminal ? (
-            <BashTerminalPanel
-              terminal={tool.terminal}
-              status={tool.status}
-              contextLabel={tool.runId.slice(0, 8)}
-            />
-          ) : structured ? (
-            <StructuredDataView
-              data={structured}
-              truncated={tool.outputPreviewTruncated}
-              defaultRowLimit={5}
-              compact
-            />
-          ) : (
-            <p className="desk-data-card__summary">
-              {tool.outputSummary || tool.detail || tool.inputSummary || '已完成'}
-            </p>
-          )}
         </div>
       ) : null}
-    </article>
+    </div>
+  );
+}
+
+function ToolAccordionList({
+  tools,
+  sources,
+  target,
+  live,
+  defaultVisible = 5,
+  moreLabel,
+  onSelectTool,
+}: {
+  tools: ToolCallView[];
+  sources: SourceView[];
+  target?: WorkbenchFocusTarget;
+  live: boolean;
+  defaultVisible?: number;
+  moreLabel: string;
+  onSelectTool: (tool: ToolCallView) => void;
+}) {
+  const [showAll, setShowAll] = useState(false);
+
+  const visibleTools = useMemo(() => {
+    if (showAll || tools.length <= defaultVisible) return tools;
+    if (live) {
+      return [...tools.slice(0, defaultVisible - 1), tools[tools.length - 1]!];
+    }
+    return tools.slice(0, defaultVisible);
+  }, [defaultVisible, live, showAll, tools]);
+
+  const hasHidden = tools.length > defaultVisible;
+
+  return (
+    <>
+      <div className="desk-surface-list">
+        {visibleTools.map((tool) => (
+          <ToolAccordionRow
+            key={tool.toolCallId}
+            tool={tool}
+            sources={sources}
+            target={target}
+            onSelectTool={onSelectTool}
+          />
+        ))}
+      </div>
+      {hasHidden ? (
+        <button
+          type="button"
+          className="desk-more-btn"
+          onClick={() => setShowAll((prev) => !prev)}
+        >
+          {showAll ? '收起部分结果' : moreLabel}
+        </button>
+      ) : null}
+    </>
+  );
+}
+
+function CompactSourceList({
+  sources,
+  defaultVisible = 3,
+}: {
+  sources: SourceView[];
+  defaultVisible?: number;
+}) {
+  const [showAll, setShowAll] = useState(false);
+  const visible = showAll ? sources : sources.slice(0, defaultVisible);
+  const hasMore = sources.length > defaultVisible;
+
+  return (
+    <>
+      <div className="desk-surface-list">
+        {visible.map((source) =>
+          sources.length === 1 && source.kind === 'fetched' && source.passages?.length ? (
+            <FetchedArticleAccordionRow key={source.id} source={source} defaultOpen />
+          ) : (
+            <a
+              key={source.id}
+              className="desk-src-row"
+              href={source.url}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <span className="desk-list-row__title" title={source.title}>
+                {source.title}
+              </span>
+              <span className="desk-list-row__meta">
+                {source.domain}
+                {source.used ? ' · 采用' : ''}
+              </span>
+            </a>
+          ),
+        )}
+      </div>
+      {hasMore ? (
+        <button
+          type="button"
+          className="desk-more-btn"
+          onClick={() => setShowAll((prev) => !prev)}
+        >
+          {showAll ? '收起部分来源' : `查看全部 ${sources.length} 篇来源`}
+        </button>
+      ) : null}
+    </>
+  );
+}
+
+function FetchedArticleAccordionRow({
+  source,
+  defaultOpen = false,
+}: {
+  source: SourceView;
+  defaultOpen?: boolean;
+}) {
+  const [open, setOpen] = useState(defaultOpen);
+  const passages = source.passages ?? [];
+  const previewText = passages[0]?.text ?? source.excerpt;
+
+  return (
+    <div className="desk-accordion-item">
+      <button
+        type="button"
+        className={`desk-list-row ${open ? 'is-open' : ''}`}
+        aria-expanded={open}
+        onClick={() => setOpen((prev) => !prev)}
+      >
+        <span className="desk-list-row__title" title={source.title}>
+          {source.title}
+        </span>
+        <span className="desk-list-row__meta">
+          {source.domain}
+          {source.used ? ' · 采用' : ''}
+        </span>
+        <span className="desk-list-row__chev" data-open={open ? 'true' : 'false'} aria-hidden="true">
+          <ChevronRight size={15} />
+        </span>
+      </button>
+      {open ? (
+        <div className="desk-item-drawer">
+          {previewText ? <p className="desk-drawer-summary">{previewText}</p> : null}
+          <div className="desk-drawer-foot">
+            <span>
+              {passages.length ? `提取 ${passages.length} 段原文` : ''}
+              {source.cacheStatus === 'hit' ? ' · 缓存命中' : ''}
+            </span>
+            <a
+              className="desk-drawer-link"
+              href={source.url}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              打开原文
+              <ArrowUpRight size={13} aria-hidden="true" />
+            </a>
+          </div>
+        </div>
+      ) : null}
+    </div>
   );
 }
 
 function DeskLogEntryBar({
   label,
   count,
-  durationLabel,
   onOpenLog,
 }: {
   label: string;
   count: number;
-  durationLabel?: string;
   onOpenLog: () => void;
 }) {
   return (
-    <div className="desk-log-footer">
-      <button type="button" className="desk-log-trigger" onClick={onOpenLog}>
-        <span className="desk-log-trigger__main">
-          <span>{label}</span>
-          <span className="desk-log-trigger__meta">· {count} 次</span>
-          {durationLabel ? <span className="desk-log-trigger__meta">· {durationLabel}</span> : null}
-        </span>
-        <ChevronRight size={15} aria-hidden="true" />
-      </button>
-    </div>
+    <button type="button" className="desk-log-link" onClick={onOpenLog}>
+      <span>
+        {label} · {count} 次
+      </span>
+      <ChevronRight size={15} aria-hidden="true" />
+    </button>
   );
 }
 
 export function GlobalDeskView({
   projection,
+  sources = [],
   focusTarget,
   onSelectArtifact,
   onSelectTool,
@@ -543,6 +712,7 @@ export function GlobalDeskView({
   renderFallbackTool,
 }: {
   projection: WorkspaceDeskProjection;
+  sources?: SourceView[];
   focusTarget?: WorkbenchFocusTarget;
   onSelectArtifact?: (id: string) => void;
   onSelectTool: (tool: ToolCallView) => void;
@@ -556,10 +726,7 @@ export function GlobalDeskView({
     files,
     plan,
     allSources,
-    fetchedSources,
-    computeTools,
-    mcpTools,
-    totalDurationLabel,
+    deskTools,
     hasStructuredOutcomes,
   } = projection;
 
@@ -579,9 +746,6 @@ export function GlobalDeskView({
     );
   }
 
-  const recentSources = allSources.slice(0, 6);
-  const hasMoreSources = allSources.length > recentSources.length;
-
   const fallbackTool = !hasStructuredOutcomes ? pickFallbackTool(runExecutions) : undefined;
 
   return (
@@ -590,7 +754,7 @@ export function GlobalDeskView({
         <div className="desk-run-failed">本次任务执行异常，可在下方查看执行记录</div>
       ) : null}
 
-      {plan?.total ? <DeskPlanChecklist plan={plan} collapsible={!live} /> : null}
+      {plan?.total ? <DeskPlanRow plan={plan} live={live} /> : null}
 
       {files.length > 0 ? (
         <section className="desk-section" aria-label="交付文件">
@@ -598,7 +762,7 @@ export function GlobalDeskView({
             <span className="desk-section__title">交付文件</span>
             <span className="desk-section__count">{files.length} 份</span>
           </div>
-          <div className="desk-file-list">
+          <div className="desk-surface-list">
             {files.map((artifact) => (
               <DeskDeliverableCard
                 key={artifact.artifactId}
@@ -610,63 +774,30 @@ export function GlobalDeskView({
         </section>
       ) : null}
 
-      {computeTools.length > 0 ? (
-        <section className="desk-section" aria-label="数据与计算">
+      {deskTools.length > 0 ? (
+        <section className="desk-section" aria-label="工具结果">
           <div className="desk-section__header">
-            <span className="desk-section__title">数据与计算</span>
-            <span className="desk-section__count">{computeTools.length} 组</span>
+            <span className="desk-section__title">工具结果</span>
+            <span className="desk-section__count">{deskTools.length} 项</span>
           </div>
-          <div className="desk-data-list">
-            {computeTools.map((tool) => (
-              <ComputeToolCard
-                key={tool.toolCallId}
-                tool={tool}
-                target={focusTarget}
-                defaultOpen={computeTools.length === 1}
-                onSelectTool={onSelectTool}
-              />
-            ))}
-          </div>
-        </section>
-      ) : null}
-
-      {mcpTools.length > 0 ? (
-        <section className="desk-section" aria-label="外部工具">
-          <div className="desk-section__header">
-            <span className="desk-section__title">外部工具</span>
-            <span className="desk-section__count">{mcpTools.length} 组</span>
-          </div>
-          <div className="desk-data-list">
-            {mcpTools.map((tool) => (
-              <ComputeToolCard
-                key={tool.toolCallId}
-                tool={tool}
-                target={focusTarget}
-                defaultOpen={mcpTools.length === 1}
-                onSelectTool={onSelectTool}
-              />
-            ))}
-          </div>
+          <ToolAccordionList
+            tools={deskTools}
+            sources={sources}
+            target={focusTarget}
+            live={live}
+            moreLabel={`查看全部 ${deskTools.length} 项结果`}
+            onSelectTool={onSelectTool}
+          />
         </section>
       ) : null}
 
       {allSources.length > 0 ? (
-        <section className="desk-section" aria-label="参考资料">
+        <section className="desk-section" aria-label="参考来源">
           <div className="desk-section__header">
-            <span className="desk-section__title">参考依据</span>
-            <span className="desk-section__count">
-              {fetchedSources.length > 0
-                ? `${fetchedSources.length} 篇已读 · ${allSources.length} 条来源`
-                : `${allSources.length} 条来源`}
-            </span>
+            <span className="desk-section__title">参考来源</span>
+            <span className="desk-section__count">{allSources.length} 篇</span>
           </div>
-          <SourcesView sources={recentSources} compact />
-          {hasMoreSources ? (
-            <details className="desk-more-sources">
-              <summary>展开全部 {allSources.length} 条来源</summary>
-              <SourcesView sources={allSources.slice(recentSources.length)} compact />
-            </details>
-          ) : null}
+          <CompactSourceList sources={allSources} defaultVisible={3} />
         </section>
       ) : null}
 
@@ -678,7 +809,6 @@ export function GlobalDeskView({
         <DeskLogEntryBar
           label="执行记录"
           count={runExecutions.length}
-          durationLabel={totalDurationLabel}
           onOpenLog={() => onOpenLog('all')}
         />
       ) : null}
@@ -689,6 +819,7 @@ export function GlobalDeskView({
 export function ResidentDeskView({
   residentId,
   projection,
+  sources = [],
   focusTarget,
   onSelectArtifact,
   onSelectTool,
@@ -696,6 +827,7 @@ export function ResidentDeskView({
 }: {
   residentId: number;
   projection: WorkspaceDeskProjection;
+  sources?: SourceView[];
   focusTarget?: WorkbenchFocusTarget;
   onSelectArtifact?: (id: string) => void;
   onSelectTool: (tool: ToolCallView) => void;
@@ -707,7 +839,7 @@ export function ResidentDeskView({
   let body: ReactNode = null;
 
   if (residentId === 0) {
-    // 小麦：信息检索（仅展示搜索线索或小麦自身工具产出的来源，不混入小悠纯 web_fetch 的已读网页）
+    // 小麦：信息检索（统一极简清单，不混入小悠纯 web_fetch 的已读网页）
     const searchSources = projection.allSources.filter(
       (s) =>
         s.kind !== 'fetched' ||
@@ -739,14 +871,14 @@ export function ResidentDeskView({
                 <span className="desk-section__title">已发现来源</span>
                 <span className="desk-section__count">{searchSources.length} 条</span>
               </div>
-              <SourcesView sources={searchSources} compact />
+              <CompactSourceList sources={searchSources} defaultVisible={8} />
             </section>
           ) : null}
         </>
       );
     }
   } else if (residentId === 1) {
-    // 小悠：阅读资料
+    // 小悠：阅读资料（统一极简可展开列表）
     if (projection.fetchedSources.length === 0) {
       body = <div className="desk-empty">{residentName}暂未阅读资料</div>;
     } else {
@@ -756,9 +888,13 @@ export function ResidentDeskView({
             <span className="desk-section__title">已读网页</span>
             <span className="desk-section__count">{projection.fetchedSources.length} 篇</span>
           </div>
-          <div className="web-fetch-view__list">
+          <div className="desk-surface-list">
             {projection.fetchedSources.map((source) => (
-              <WebFetchSourceCard key={source.id} source={source} />
+              <FetchedArticleAccordionRow
+                key={source.id}
+                source={source}
+                defaultOpen={projection.fetchedSources.length === 1}
+              />
             ))}
           </div>
         </section>
@@ -773,19 +909,16 @@ export function ResidentDeskView({
         <section className="desk-section" aria-label="数据与计算">
           <div className="desk-section__header">
             <span className="desk-section__title">数据与计算</span>
-            <span className="desk-section__count">{projection.computeTools.length} 组</span>
+            <span className="desk-section__count">{projection.computeTools.length} 项</span>
           </div>
-          <div className="desk-data-list">
-            {projection.computeTools.map((tool) => (
-              <ComputeToolCard
-                key={tool.toolCallId}
-                tool={tool}
-                target={focusTarget}
-                defaultOpen={projection.computeTools.length === 1}
-                onSelectTool={onSelectTool}
-              />
-            ))}
-          </div>
+          <ToolAccordionList
+            tools={projection.computeTools}
+            sources={sources}
+            target={focusTarget}
+            live={projection.live}
+            moreLabel={`查看全部 ${projection.computeTools.length} 项调用`}
+            onSelectTool={onSelectTool}
+          />
         </section>
       );
     }
@@ -808,24 +941,14 @@ export function ResidentDeskView({
               <div className="desk-section__header">
                 <span className="desk-section__title">正在处理</span>
               </div>
-              <div className="desk-live-list">
-                {activeWork.map((tool) => (
-                  <button
-                    type="button"
-                    key={tool.toolCallId}
-                    className="desk-live-card"
-                    onClick={() => onSelectTool(tool)}
-                  >
-                    <ResidentFace id={residentId} />
-                    <div className="desk-live-card__copy">
-                      <span className="desk-live-card__title">{tool.title}</span>
-                    </div>
-                    <span className="execution-status execution-status--running">
-                      {TOOL_STATUS_COPY[tool.status] ?? '执行中'}
-                    </span>
-                  </button>
-                ))}
-              </div>
+              <ToolAccordionList
+                tools={activeWork}
+                sources={sources}
+                target={focusTarget}
+                live={projection.live}
+                moreLabel={`查看全部 ${activeWork.length} 项`}
+                onSelectTool={onSelectTool}
+              />
             </section>
           ) : null}
           {projection.files.length > 0 ? (
@@ -836,7 +959,7 @@ export function ResidentDeskView({
                 </span>
                 <span className="desk-section__count">{projection.files.length} 份</span>
               </div>
-              <div className="desk-file-list">
+              <div className="desk-surface-list">
                 {projection.files.map((artifact) => (
                   <DeskDeliverableCard
                     key={artifact.artifactId}
@@ -859,19 +982,16 @@ export function ResidentDeskView({
         <section className="desk-section" aria-label="外部工具">
           <div className="desk-section__header">
             <span className="desk-section__title">外部工具</span>
-            <span className="desk-section__count">{projection.mcpTools.length} 组</span>
+            <span className="desk-section__count">{projection.mcpTools.length} 项</span>
           </div>
-          <div className="desk-data-list">
-            {projection.mcpTools.map((tool) => (
-              <ComputeToolCard
-                key={tool.toolCallId}
-                tool={tool}
-                target={focusTarget}
-                defaultOpen={projection.mcpTools.length === 1}
-                onSelectTool={onSelectTool}
-              />
-            ))}
-          </div>
+          <ToolAccordionList
+            tools={projection.mcpTools}
+            sources={sources}
+            target={focusTarget}
+            live={projection.live}
+            moreLabel={`查看全部 ${projection.mcpTools.length} 项调用`}
+            onSelectTool={onSelectTool}
+          />
         </section>
       );
     }
@@ -886,30 +1006,23 @@ export function ResidentDeskView({
     } else {
       body = (
         <>
-          {projection.plan?.total ? <DeskPlanChecklist plan={projection.plan} /> : null}
+          {projection.plan?.total ? (
+            <DeskPlanRow plan={projection.plan} live={projection.live} defaultOpen />
+          ) : null}
           {projection.leadTools.length > 0 ? (
             <section className="desk-section" aria-label="统筹记录">
               <div className="desk-section__header">
                 <span className="desk-section__title">统筹记录</span>
                 <span className="desk-section__count">{projection.leadTools.length} 项</span>
               </div>
-              <div className="desk-data-list">
-                {projection.leadTools.map((tool) => (
-                  <button
-                    type="button"
-                    key={tool.toolCallId}
-                    className="desk-compact-row"
-                    onClick={() => onSelectTool(tool)}
-                  >
-                    <span className="desk-compact-row__title">{tool.title}</span>
-                    <span className={`execution-status execution-status--${tool.status}`}>
-                      {TOOL_STATUS_COPY[tool.status] ?? tool.status}
-                    </span>
-                    <span className="desk-compact-row__meta">{tool.elapsed}</span>
-                    <ChevronRight size={14} aria-hidden="true" />
-                  </button>
-                ))}
-              </div>
+              <ToolAccordionList
+                tools={projection.leadTools}
+                sources={sources}
+                target={focusTarget}
+                live={projection.live}
+                moreLabel={`查看全部 ${projection.leadTools.length} 项`}
+                onSelectTool={onSelectTool}
+              />
             </section>
           ) : null}
         </>

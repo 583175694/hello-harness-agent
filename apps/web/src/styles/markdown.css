@@ -235,47 +235,64 @@
   max-width: 100%;
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
-  margin: 12px 0 var(--markdown-flow-space);
-  border: 1px solid var(--markdown-border);
-  border-radius: 7px;
-  background: var(--theme-surface);
+  margin: 14px 0 var(--markdown-flow-space);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   outline: none;
 }
 .markdown-content table {
   width: 100%;
-  max-width: 100%;
-  table-layout: fixed;
-  border-collapse: separate;
+  table-layout: auto;
+  border-collapse: collapse;
   border-spacing: 0;
   font-size: var(--h-content-font-size-secondary);
+  line-height: 1.55;
+  font-variant-numeric: tabular-nums;
+}
+.markdown-content thead {
+  background: transparent;
+}
+.markdown-content tbody > tr {
+  border-top: 0;
+  border-bottom: 0;
 }
 .markdown-content th,
 .markdown-content td {
   min-width: 0;
-  padding: 7px 9px;
-  border-right: 1px solid var(--markdown-border);
-  border-bottom: 1px solid var(--markdown-border);
-  overflow-wrap: anywhere;
+  border: 0;
+  border-right: 0;
+  border-bottom: 1px solid var(--markdown-border-subtle);
+}
+.markdown-content th {
+  padding: 10px 14px;
+  background: transparent;
+  color: var(--markdown-heading);
+  font-weight: 600;
+  white-space: nowrap;
+  text-align: left;
+  vertical-align: middle;
+}
+.markdown-content td {
+  padding: 12px 14px;
+  background: transparent;
+  color: var(--markdown-body);
+  white-space: normal;
+  overflow-wrap: break-word;
+  word-break: normal;
   text-align: left;
   vertical-align: top;
-  word-break: break-word;
+}
+.markdown-content th:first-child,
+.markdown-content td:first-child {
+  padding-left: 0;
 }
 .markdown-content th:last-child,
 .markdown-content td:last-child {
-  border-right: 0;
+  padding-right: 0;
 }
-.markdown-content tr:last-child td {
+.markdown-content tbody tr:last-child td {
   border-bottom: 0;
-}
-.markdown-content th {
-  color: var(--markdown-heading);
-  background: var(--theme-sidebar);
-  font-weight: 500;
-}
-@media (hover: hover) {
-  .markdown-content tbody tr:hover {
-    background: var(--theme-surface-subtle);
-  }
 }
 .markdown-content img {
   display: block;
@@ -527,34 +544,67 @@
   background: transparent;
 }
 .markdown-content [data-streamdown='table-wrapper'] {
+  display: block;
+  width: 100%;
   max-width: 100%;
   overflow-x: auto;
-  margin: 12px 0 var(--markdown-flow-space);
-  border: 1px solid var(--markdown-border);
-  border-radius: 7px;
-  background: var(--theme-surface);
+  -webkit-overflow-scrolling: touch;
+  margin: 14px 0 var(--markdown-flow-space);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  outline: none;
 }
 .markdown-content [data-streamdown='table'] {
   width: 100%;
-  max-width: 100%;
-  table-layout: fixed;
-  border-collapse: separate;
+  table-layout: auto;
+  border-collapse: collapse;
   border-spacing: 0;
   font-size: var(--h-content-font-size-secondary);
+  line-height: 1.55;
+  font-variant-numeric: tabular-nums;
+}
+.markdown-content [data-streamdown='table-header'] {
+  background: transparent;
+}
+.markdown-content [data-streamdown='table-body'] > [data-streamdown='table-row'] {
+  border-top: 0;
+  border-bottom: 0;
 }
 .markdown-content [data-streamdown='table-header-cell'],
 .markdown-content [data-streamdown='table-cell'] {
   min-width: 0;
-  padding: 7px 9px;
-  border-right: 1px solid var(--markdown-border);
-  border-bottom: 1px solid var(--markdown-border);
-  overflow-wrap: anywhere;
-  text-align: left;
-  vertical-align: top;
-  word-break: break-word;
+  border: 0;
+  border-right: 0;
+  border-bottom: 1px solid var(--markdown-border-subtle);
 }
 .markdown-content [data-streamdown='table-header-cell'] {
+  padding: 10px 14px;
+  background: transparent;
   color: var(--markdown-heading);
-  background: var(--theme-sidebar);
-  font-weight: 500;
+  font-weight: 600;
+  white-space: nowrap;
+  text-align: left;
+  vertical-align: middle;
+}
+.markdown-content [data-streamdown='table-cell'] {
+  padding: 12px 14px;
+  background: transparent;
+  color: var(--markdown-body);
+  white-space: normal;
+  overflow-wrap: break-word;
+  word-break: normal;
+  text-align: left;
+  vertical-align: top;
+}
+.markdown-content [data-streamdown='table-header-cell']:first-child,
+.markdown-content [data-streamdown='table-cell']:first-child {
+  padding-left: 0;
+}
+.markdown-content [data-streamdown='table-header-cell']:last-child,
+.markdown-content [data-streamdown='table-cell']:last-child {
+  padding-right: 0;
+}
+.markdown-content [data-streamdown='table-body'] tr:last-child [data-streamdown='table-cell'] {
+  border-bottom: 0;
 }

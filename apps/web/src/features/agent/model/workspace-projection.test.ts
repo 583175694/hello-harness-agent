@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { WorkbenchState } from './types';
-import { projectWorkspaceDesk, sourcesForTool } from './workspace-projection';
+import {
+  formatToolHeadline,
+  formatToolRowMeta,
+  projectWorkspaceDesk,
+  sourcesForTool,
+} from './workspace-projection';
 import { extractStructuredData } from '../components/structured-data-view';
 
 function baseState(overrides: Partial<WorkbenchState> = {}): WorkbenchState {
@@ -181,5 +186,48 @@ describe('extractStructuredData', () => {
       ],
     });
     expect(extractStructuredData('not json')).toBeNull();
+  });
+});
+
+describe('formatToolHeadline and formatToolRowMeta', () => {
+  it('cleans noisy technical prefixes into readable headlines', () => {
+    expect(
+      formatToolHeadline({
+        toolCallId: 't1',
+        runId: 'run-1',
+        stepId: 's1',
+        toolName: 'mcp__tushareMcp__index_daily',
+        title: 'tushareMcp · index_daily',
+        detail: '',
+        status: 'completed',
+        elapsed: '0.2 秒',
+        inputSummary: 'fields=["ts_code","close"], ts_code=000001.SH, end_date=20261224',
+      }),
+    ).toBe('tushareMcp · index_daily · 000001.SH');
+  });
+
+  it('formats row meta by live, failed, resultCount, or elapsed fallback', () => {
+    const base = {
+      toolCallId: 't1',
+      runId: 'run-1',
+      stepId: 's1',
+      toolName: 'web_search',
+      title: '搜索',
+      detail: '',
+      elapsed: '1.5 秒',
+      inputSummary: '',
+    };
+    expect(formatToolRowMeta({ ...base, status: 'running' })).toEqual({
+      text: '执行中…',
+      tone: 'live',
+    });
+    expect(formatToolRowMeta({ ...base, status: 'failed' })).toEqual({
+      text: '未成功',
+      tone: 'fail',
+    });
+    expect(formatToolRowMeta({ ...base, status: 'completed', resultCount: 10 })).toEqual({
+      text: '10 条结果',
+    });
+    expect(formatToolRowMeta({ ...base, status: 'completed' })).toEqual({ text: '1.5 秒' });
   });
 });

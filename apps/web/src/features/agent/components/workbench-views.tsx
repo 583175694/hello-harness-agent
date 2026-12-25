@@ -9,12 +9,11 @@ import {
   projectWorkspaceDesk,
   sourcesForTool,
 } from '../model/workspace-projection';
-import { extractStructuredData, StructuredDataView } from './structured-data-view';
 import {
   DeskDeliverableCard,
+  DeskSearchHitList,
   GlobalDeskView,
   ResidentDeskView,
-  SourcesView,
   TOOL_STATUS_COPY,
   WebFetchFailureList,
   WebFetchSourceCard,
@@ -426,6 +425,7 @@ export const WorkbenchShell = memo(function WorkbenchShell({
                       key={`resident-${resident.id}`}
                       residentId={resident.id}
                       projection={desk}
+                      sources={state.sources}
                       focusTarget={state.focusTarget}
                       onSelectArtifact={onSelectArtifact}
                       onSelectTool={(tool) => openDetailFromDesk(tool)}
@@ -434,6 +434,7 @@ export const WorkbenchShell = memo(function WorkbenchShell({
                   ) : (
                     <GlobalDeskView
                       projection={desk}
+                      sources={state.sources}
                       focusTarget={state.focusTarget}
                       onSelectArtifact={onSelectArtifact}
                       onSelectTool={(tool) => openDetailFromDesk(tool)}
@@ -620,7 +621,6 @@ function ToolDetailView({
         : [],
     [tool.outputPreview, tool.toolName],
   );
-  const structuredData = useMemo(() => extractStructuredData(tool.outputPreview), [tool.outputPreview]);
   const parsedJson = useMemo(() => parseStrictJsonPreview(tool.outputPreview), [tool.outputPreview]);
   const canOpenFullOutput = Boolean(tool.outputRef ?? tool.outputPreviewTruncated);
   const linkedArtifact = useMemo(
@@ -668,11 +668,6 @@ function ToolDetailView({
   ) {
     body = (
       <div className="web-fetch-view">
-        {tool.outputSummary ? (
-          <div className="web-fetch-view__summary">
-            <span className="web-fetch-view__summary-text">{tool.outputSummary}</span>
-          </div>
-        ) : null}
         {toolSources.length > 0 ? (
           <div className="web-fetch-view__list">
             {toolSources.map((source) => (
@@ -684,19 +679,12 @@ function ToolDetailView({
       </div>
     );
   } else if (tool.toolName === 'web_search') {
-    body = (
-      <div className="tool-detail-search">
-        {tool.inputSummary ? (
-          <div className="desk-query-chips">
-            <span className="desk-query-chip">{tool.inputSummary}</span>
-          </div>
-        ) : null}
-        {toolSources.length > 0 ? (
-          <SourcesView sources={toolSources} compact />
-        ) : (
-          <div className="desk-empty">未匹配到搜索结果</div>
-        )}
+    body = toolSources.length > 0 ? (
+      <div className="desk-surface-list tool-detail-hit-card">
+        <DeskSearchHitList sources={toolSources} />
       </div>
+    ) : (
+      <div className="desk-empty">未匹配到搜索结果</div>
     );
   } else {
     const summaryText = tool.outputSummary
@@ -712,21 +700,37 @@ function ToolDetailView({
           </Suspense>
         ) : null}
         {linkedArtifact ? (
-          <DeskDeliverableCard artifact={linkedArtifact} onSelectArtifact={onSelectArtifact} />
+          <div className="desk-surface-list">
+            <DeskDeliverableCard artifact={linkedArtifact} onSelectArtifact={onSelectArtifact} />
+          </div>
         ) : null}
-        {structuredData ? (
-          <StructuredDataView data={structuredData} truncated={tool.outputPreviewTruncated} />
-        ) : (
+        {summaryText && summaryText !== tool.title ? (
           <p className="tool-detail-summary">{summaryText}</p>
-        )}
-        {structuredData && tool.outputSummary && tool.outputSummary !== tool.title ? (
-          <p className="tool-detail-summary tool-detail-summary--muted">{tool.outputSummary}</p>
+        ) : null}
+        {parsedJson ? (
+          <div className="mcp-tool-result-json">
+            <JsonViewer
+              value={parsedJson}
+              label="工具返回"
+              copyAriaLabel="复制工具返回 JSON"
+              regionAriaLabel="工具返回 JSON"
+            />
+          </div>
+        ) : tool.outputPreview ? (
+          <pre className="execution-detail__output-pre">{tool.outputPreview}</pre>
         ) : null}
       </div>
     );
   }
 
-  const hasRawSection = Boolean(tool.inputSummary || tool.outputPreview || canOpenFullOutput);
+  const showInputDisclosure = Boolean(
+    tool.inputSummary &&
+      tool.toolName !== 'bash' &&
+      tool.toolName !== 'web_fetch' &&
+      !tool.title?.includes(tool.inputSummary),
+  );
+  const hasFooterSection = Boolean(showInputDisclosure || canOpenFullOutput);
+  const showStatusPill = tool.status !== 'completed';
 
   return (
     <div className="desk-view tool-detail-view" tabIndex={-1}>
@@ -736,53 +740,40 @@ function ToolDetailView({
             <ChevronLeft size={16} aria-hidden="true" />
             <span>{backLabel}</span>
           </button>
-          <span className={`execution-status execution-status--${tool.status}`}>{statusLabel}</span>
+          {showStatusPill ? (
+            <span className={`execution-status execution-status--${tool.status}`}>{statusLabel}</span>
+          ) : null}
         </div>
       ) : null}
 
       <header className="tool-detail-header">
         <div className="tool-detail-header__main">
           <h3 className="tool-detail-header__title">{tool.title || tool.toolName}</h3>
-          <div className="tool-detail-meta">
-            <span>{formatToolSourceMeta(tool)}</span>
-            {tool.elapsed ? <span>· {tool.elapsed}</span> : null}
-            {tool.outputBytes !== undefined ? (
-              <span>· {tool.outputBytes.toLocaleString('zh-CN')} 字节</span>
-            ) : null}
-          </div>
+          {tool.toolName === 'web_fetch' && tool.outputSummary ? (
+            <div className="tool-detail-meta">
+              <span>{tool.outputSummary}</span>
+            </div>
+          ) : null}
         </div>
-        {!onBack ? (
+        {!onBack && showStatusPill ? (
           <span className={`execution-status execution-status--${tool.status}`}>{statusLabel}</span>
         ) : null}
       </header>
 
       {body}
 
-      {hasRawSection ? (
+      {hasFooterSection ? (
         <div className="tool-detail-footer">
-          <details className="tool-raw-disclosure">
-            <summary>查看原始参数与返回数据</summary>
-            <div className="tool-raw-disclosure__body">
-              {tool.inputSummary ? (
+          {showInputDisclosure ? (
+            <details className="tool-raw-disclosure">
+              <summary>查看调用参数</summary>
+              <div className="tool-raw-disclosure__body">
                 <div className="tool-raw-disclosure__input">
-                  <span className="tool-raw-disclosure__label">调用参数</span>
                   <p>{tool.inputSummary}</p>
                 </div>
-              ) : null}
-              {parsedJson ? (
-                <div className="mcp-tool-result-json">
-                  <JsonViewer
-                    value={parsedJson}
-                    label="工具返回"
-                    copyAriaLabel="复制工具返回 JSON"
-                    regionAriaLabel="工具返回 JSON"
-                  />
-                </div>
-              ) : tool.outputPreview ? (
-                <pre className="execution-detail__output-pre">{tool.outputPreview}</pre>
-              ) : null}
-            </div>
-          </details>
+              </div>
+            </details>
+          ) : null}
           {canOpenFullOutput ? (
             <button
               type="button"
@@ -795,6 +786,18 @@ function ToolDetailView({
           ) : null}
         </div>
       ) : null}
+
+
+      <div className="tool-detail-meta">
+        <span>{formatToolSourceMeta(tool)}</span>
+        {tool.toolName === 'web_search' && toolSources.length > 0 ? (
+          <span>· {toolSources.length} 条结果</span>
+        ) : null}
+        {tool.elapsed ? <span>· {tool.elapsed}</span> : null}
+        {tool.outputBytes !== undefined ? (
+          <span>· {tool.outputBytes.toLocaleString('zh-CN')} 字节</span>
+        ) : null}
+      </div>
     </div>
   );
 }

@@ -33,6 +33,7 @@ export type WorkspaceDeskProjection = {
   computeTools: ToolCallView[];
   mcpTools: ToolCallView[];
   leadTools: ToolCallView[];
+  deskTools: ToolCallView[];
   byResident: ToolCallView[][];
   totalDurationMs: number;
   totalDurationLabel: string;
@@ -135,6 +136,36 @@ export function formatToolSourceMeta(tool: ToolCallView): string {
   return residentName;
 }
 
+const FILE_OUTPUT_TOOLS = new Set(['create_file', 'create_report', 'ppt_export']);
+
+export function formatToolHeadline(tool: ToolCallView): string {
+  const base = tool.title || tool.toolName;
+  const rawInput = tool.inputSummary?.trim();
+  if (!rawInput) return base;
+  const cleaned = rawInput
+    .replace(/\bfields\s*=\s*\[[^\]]*\]\s*,?/gi, '')
+    .replace(/\b(?:start_date|end_date|limit|offset|page|format)\s*=\s*[^,\s]+\s*,?/gi, '')
+    .replace(/\b(?:query|q|ts_code|command|url|path|file_id|artifact_id)\s*=\s*/gi, '')
+    .replace(/^[\s,·]+|[\s,·]+$/g, '')
+    .replace(/\s+/g, ' ');
+  if (!cleaned || base.includes(cleaned)) return base;
+  const snippet = cleaned.length > 36 ? `${cleaned.slice(0, 36)}…` : cleaned;
+  return `${base} · ${snippet}`;
+}
+
+export function formatToolRowMeta(tool: ToolCallView): {
+  text: string;
+  tone?: 'live' | 'fail';
+} {
+  if (active(tool)) return { text: '执行中…', tone: 'live' };
+  if (tool.status === 'failed') return { text: '未成功', tone: 'fail' };
+  if (tool.status === 'cancelled') return { text: '已取消' };
+  if (tool.resultCount !== undefined) return { text: `${tool.resultCount} 条结果` };
+  if (tool.sourceCount !== undefined) return { text: `${tool.sourceCount} 条来源` };
+  if (tool.elapsed) return { text: tool.elapsed };
+  return { text: '已完成' };
+}
+
 export function pickFallbackTool(executions: ToolCallView[]): ToolCallView | undefined {
   for (let i = executions.length - 1; i >= 0; i -= 1) {
     const tool = executions[i]!;
@@ -191,11 +222,15 @@ export function projectWorkspaceDesk(state: WorkbenchState): WorkspaceDeskProjec
   const computeTools = byResident[2] ?? [];
   const mcpTools = byResident[6] ?? [];
   const leadTools = byResident[5] ?? [];
+  const deskTools = runExecutions.filter(
+    (tool) =>
+      tool.toolName !== 'update_plan' &&
+      !(files.length > 0 && FILE_OUTPUT_TOOLS.has(tool.toolName)),
+  );
   const failedFetchItems = [...failedFetchMap.values()];
   const hasStructuredOutcomes = Boolean(
     files.length > 0 ||
-      computeTools.length > 0 ||
-      mcpTools.length > 0 ||
+      deskTools.length > 0 ||
       allSources.length > 0 ||
       failedFetchItems.length > 0 ||
       plan?.total,
@@ -216,6 +251,7 @@ export function projectWorkspaceDesk(state: WorkbenchState): WorkspaceDeskProjec
     computeTools,
     mcpTools,
     leadTools,
+    deskTools,
     byResident,
     totalDurationMs,
     totalDurationLabel: formatDurationMs(totalDurationMs),

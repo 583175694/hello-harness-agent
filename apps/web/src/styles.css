@@ -6647,7 +6647,7 @@ summary:focus-visible,
 }
 .message-list__row--search-target .markdown-content th,
 .message-list__row--search-target .markdown-content [data-streamdown='table-header-cell'] {
-  background: color-mix(in srgb, var(--theme-warning) 14%, transparent);
+  background: transparent;
   transition: background-color 300ms ease;
 }
 ::highlight(harness-search-match) {

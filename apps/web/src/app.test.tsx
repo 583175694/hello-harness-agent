@@ -272,7 +272,7 @@ describe('R1 workbench shell', () => {
     await mountProductionApp();
     expect(screen.getByRole('img', { name: 'pipishrimp' })).toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: '任务输入' })).toBeInTheDocument();
-    expect(screen.queryByRole('complementary', { name: /实时跟随/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('complementary', { name: /工作空间/ })).not.toBeInTheDocument();
     await waitFor(() => expect(vi.mocked(fetch).mock.calls.length).toBeGreaterThanOrEqual(4));
   });
 
@@ -390,9 +390,9 @@ describe('R1 workbench shell', () => {
         }}
       />,
     );
-    expect(screen.getByRole('complementary', { name: /实时跟随/ })).toBeInTheDocument();
+    expect(screen.getByRole('complementary', { name: /工作空间/ })).toBeInTheDocument();
     expect(screen.getByText('来源标题')).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: '实时跟随' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: '工作空间' })).toHaveAttribute('aria-selected', 'true');
   });
 
   it('produces the same canonical sources during streaming and persisted recovery', () => {
@@ -1071,12 +1071,12 @@ describe('R1 workbench shell', () => {
     await waitFor(() =>
       expect(screen.getByRole('button', { name: '交叉验证关键结论，执行中' })).toBeInTheDocument(),
     );
-    expect(screen.queryByRole('complementary', { name: /实时跟随/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('complementary', { name: /工作空间/ })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '交叉验证关键结论，执行中' }));
-    expect(screen.getByRole('complementary', { name: /实时跟随/ })).toHaveClass('is-open');
-    expect(screen.getByRole('tab', { name: '实时跟随' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('complementary', { name: /工作空间/ })).toHaveClass('is-open');
+    expect(screen.getByRole('tab', { name: '工作空间' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.queryByText('调用时间线')).not.toBeInTheDocument();
-    const workspace = screen.getByRole('complementary', { name: /实时跟随/ });
+    const workspace = screen.getByRole('complementary', { name: /工作空间/ });
     expect(within(workspace).getByText(/交叉验证关键结论/)).toBeInTheDocument();
   });
 
@@ -1360,9 +1360,9 @@ describe('R1 workbench shell', () => {
       expect(screen.getByRole('textbox', { name: '任务输入' })).toHaveTextContent(''),
     );
     await waitFor(() => expect(screen.getByText('你好，我已经接入模型了。')).toBeInTheDocument());
-    expect(screen.queryByRole('complementary', {name:/实时跟随/})).not.toBeInTheDocument();
+    expect(screen.queryByRole('complementary', {name:/工作空间/})).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button',{name:'打开工作台'}));
-    expect(screen.getByRole('complementary', { name: /实时跟随/ })).toHaveClass('is-open');
+    expect(screen.getByRole('complementary', { name: /工作空间/ })).toHaveClass('is-open');
     expect(screen.getByText('市场数据来源')).toBeInTheDocument();
     expect(screen.queryByText('思考过程')).not.toBeInTheDocument();
     expect(fetch).toHaveBeenCalledWith(

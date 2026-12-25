@@ -2,11 +2,11 @@
 // Coordinates use the original 1120 × 630 workbench grid.
 // Keep the seed local so repeated exports always have the same trees and flowers.
 window.drawTownMap = function drawTownMap() {
-  const canvas = document.createElement('canvas');
-  canvas.width = 1120;
-  canvas.height = 630;
-  const c = canvas.getContext('2d'),
-    F = Math.floor;
+  const core = document.createElement('canvas');
+  core.width = 1120;
+  core.height = 630;
+  let c = core.getContext('2d');
+  const F = Math.floor;
   let seed = 9;
   function rand(n) {
     seed = (seed * 16807) % 2147483647;
@@ -432,12 +432,13 @@ window.drawTownMap = function drawTownMap() {
   }
   for (let j = 0; j < 3; j++) for (let i = 0; i < 2; i++) pine(245 + i * 25, 290 + j * 23, 0.8);
   fruit(165, 335);
-  for (let x of [119, 195]) {
-    plank(x, 350, 29, 6);
-    plank(x, 357, 29, 5);
-    r(x + 3, 362, 3, 4, dark);
-    r(x + 22, 362, 3, 4, dark);
+  function bench(x, y) {
+    plank(x, y, 29, 6);
+    plank(x, y + 7, 29, 5);
+    r(x + 3, y + 12, 3, 4, dark);
+    r(x + 22, y + 12, 3, 4, dark);
   }
+  for (let x of [119, 195]) bench(x, 350);
   for (let i = 0; i < 20; i++) flowers(108 + rand(30), 287 + rand(48), 1);
   for (let i = 0; i < 10; i++) flowers(212 + rand(68), 376 + rand(15), 1);
   forest(3, 280, 2, 8);
@@ -457,5 +458,125 @@ window.drawTownMap = function drawTownMap() {
   fence(904, 429, 13);
   for (let x of [285, 391, 779, 1042, 36]) flowers(x, 188, 5);
   for (let x of [397, 541, 628, 755]) flowers(x, 416, 4);
+  // Render the original grid at its own origin to avoid subpixel rounding in scaled trees.
+  const margin = 784;
+  const canvas = document.createElement('canvas');
+  canvas.width = core.width + 2 * margin;
+  canvas.height = core.height;
+  c = canvas.getContext('2d');
+  c.translate(margin, 0);
+  r(-margin, 0, canvas.width, canvas.height, lawn);
+  seed = 1703;
+  r(-margin, 199, margin, 47, sand);
+  r(1120, 194, margin, 43, sand);
+  path(1100, 436, 108, 37);
+  path(1170, 210, 38, 263);
+  for (let i = 0; i < 840; i++) {
+    const x = i % 2 ? -rand(margin) : 1120 + rand(margin);
+    const y = rand(630);
+    r(x, y, 2, 2, '#76985877');
+    r(x + 3, y - 2, 2, 2, '#68955677');
+    if (i % 3 === 0) r(x - 3, y - 2, 2, 2, '#74ac5f88');
+  }
+
+  // West bank. Draw two scanlines at a time to keep the curves on the pixel grid.
+  function river(y) {
+    return -165 + 2 * Math.round(19 * Math.sin((y - 45) / 82) - 10 * Math.sin((y - 8) / 31));
+  }
+  for (let y = 0; y < 630; y += 2) {
+    const x = river(y);
+    const radius = 26 + Math.round(3 * Math.sin(y / 37));
+    for (const [extra, color] of [
+      [5, '#9dd671'],
+      [3, '#bd9b68'],
+      [2, '#659692'],
+      [0, '#8cd5e5'],
+      [-3, '#62b2dc'],
+    ])
+      r(x - radius - extra, y, 2 * (radius + extra), 2, color);
+    if (rand(5) === 0) r(x - 18 + rand(27), y, 5 + rand(5), 1, '#a0dcf4');
+    if (rand(6) === 0) r(x - 15 + rand(25), y, 4 + rand(6), 2, '#57a8d4');
+  }
+  for (const y of [45, 86, 148, 294, 348, 407, 500, 600]) {
+    const x = river(y) + (rand(2) ? 24 : -24);
+    for (let i = -4; i <= 4; i += 2) {
+      const h = 6 + rand(9);
+      r(x + i, y - h, 2, h, i % 4 ? '#568b54' : '#8ab34f');
+      if (i % 4) r(x + i, y - h - 3, 2, 4, wood);
+    }
+  }
+  const bridge = river(222);
+  r(bridge - 41, 202, 84, 51, shadow);
+  for (let i = 0; i < 12; i++) plank(bridge - 42 + i * 7, 199, 8, 47);
+  for (const y of [198, 242]) {
+    plank(bridge - 43, y, 87, 6);
+    for (const offset of [-42, 0, 42]) plank(bridge + offset - 3, y - 5, 8, 14);
+  }
+
+  // East orchard, with an open path through the fence.
+  fence(1232, 304, 11);
+  fence(1232, 462, 11);
+  for (let y = 304; y < 460; y += 13) plank(1395, y, 6, 14);
+  fence(1170, 160, 7);
+  for (const [x, y] of [
+    [1193, 109],
+    [1328, 131],
+    [1260, 392],
+    [1460, 342],
+    [1540, 376],
+  ])
+    fruit(x, y);
+  bench(1323, 379);
+  for (const [x, y] of [
+    [-292, 132],
+    [-78, 173],
+    [-57, 315],
+    [-264, 452],
+    [-84, 490],
+    [-315, 582],
+    [1167, 64],
+    [1308, 164],
+    [1154, 377],
+    [1240, 435],
+    [1370, 335],
+    [1285, 516],
+    [1496, 304],
+  ])
+    flowers(x, y, 4);
+
+  for (const cluster of [
+    [-9, 38, 1, 8],
+    [1128, 40, 1, 10],
+    [-9, 280, 1, 8],
+    [-12, 490, 1, 13],
+    [1126, 509, 1, 12],
+    [-88, 4, 5, 4],
+    [-344, 15, 5, 6],
+    [-390, 148, 8, 4],
+    [-69, 290, 3, 5],
+    [-342, 286, 6, 7],
+    [-80, 544, 5, 9],
+    [-354, 526, 6, 10],
+    [1120, 5, 9, 3],
+    [1350, 4, 7, 6],
+    [1399, 120, 4, 5],
+    [1121, 263, 2, 3],
+    [1120, 528, 5, 9],
+    [1210, 585, 5, 5],
+    [1328, 540, 7, 9],
+    [1430, 465, 6, 4],
+  ])
+    forest(...cluster);
+  for (const edge of [-margin, 1480]) {
+    for (let i = 0; i < 20; i++) flowers(edge + rand(388), 274 + rand(293), 2);
+    forest(edge, 4, 24, 6);
+    forest(edge + 130, 74, 8, 6);
+    forest(edge + 114, 308, 6, 8);
+    forest(edge + 266, 464, 7, 6);
+    forest(edge, 561, 24, 8);
+    for (let i = 0; i < 9; i++) pine(edge + 34 + i * 42, 504 + rand(60));
+  }
+  c.drawImage(core, 0, 0);
+  c.resetTransform();
   return canvas;
 };

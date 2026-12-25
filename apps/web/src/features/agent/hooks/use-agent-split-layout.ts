@@ -56,8 +56,11 @@ export const agentSplitLayoutStorage: LayoutStorage = {
   },
 };
 
-export function panelBounds(width: number) {
-  return { min: Math.max(32, 42000 / width), max: Math.min(55, 100 - 44000 / width) };
+export function panelBounds(width: number, town = false) {
+  const min = Math.max(32, 42000 / width);
+  // On smaller desktops retain the conversation's 420px reading width.
+  const workbenchMin = town ? 540 : 440;
+  return { min, max: Math.max(min, Math.min(55, 100 - (workbenchMin * 100) / width)) };
 }
 export function useAgentSplitLayout(open: boolean, width: number, research: boolean) {
   const [opening, setOpening] = useState({ open, research });
@@ -71,13 +74,13 @@ export function useAgentSplitLayout(open: boolean, width: number, research: bool
   });
 
   const defaultLayout = useMemo(() => {
-    const { min, max } = panelBounds(Math.max(860, width));
+    const { min, max } = panelBounds(Math.max(860, width), research);
     const preferred =
       readStoredConversationPercent() ??
       persistedLayout?.conversation ??
       (opening.research ? 50 : 40);
     return layoutFromConversationPercent(Math.min(max, Math.max(min, preferred)));
-  }, [width, opening.research, persistedLayout]);
+  }, [width, opening.research, research, persistedLayout]);
 
   const onLayoutChanged = (layout: Layout, meta: LayoutChangedMeta) => {
     persistLayout(layout, meta);

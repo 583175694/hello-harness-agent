@@ -47,7 +47,7 @@ export type PreviewState =
   | 'fetch-candidate'
   | 'fetch-failed';
 /** 工作台视图 */
-export type WorkspaceView = 'tool_results' | 'deliverables' | 'town';
+export type WorkspaceView = 'tool_results' | 'deliverables';
 export type ActivityStatus =
   | 'queued'
   | 'final_answer'
@@ -116,6 +116,8 @@ export type ToolCallView = {
   title: string;
   detail: string;
   status: ToolCallStatus;
+  startedAt?: string;
+  durationMs?: number;
   elapsed: string;
   inputSummary: string;
   outputSummary?: string;

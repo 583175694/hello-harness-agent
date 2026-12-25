@@ -232,12 +232,88 @@ describe('desktop workbench intent', () => {
   });
 });
 
-describe('session town', () => {
+describe('workspace focus', () => {
+  it('keeps resident focus across unrelated work, pins one call and resumes the live space', () => {
+    let s = changePanel(session(), { type: 'scope', scope: { kind: 'resident', id: 0 } });
+    const update = (calls: ToolCallView[]) =>
+      reconcilePanel(s, { ...s, workbench: { ...research(), executions: calls } }, 'tool', true);
+    const select = () => visibleWorkbench(s)?.focusTarget;
+    expect(select()).toMatchObject({ toolCallId: '1' });
+    const fresh = { ...tool('1'), toolCallId: 'new' };
+    s = update([tool('1'), fresh, tool('2')]);
+    expect(select()).toMatchObject({ toolCallId: 'new' });
+    s = changePanel(s, {
+      type: 'focus',
+      target: { kind: 'tool_call', runId: 'B', stepId: '1', toolCallId: '1' },
+    });
+    s = update([tool('1'), fresh, tool('2'), tool('3')]);
+    expect(select()).toMatchObject({ toolCallId: '1' });
+    expect(visibleWorkbench(s)?.scope).toBeUndefined();
+    s = changePanel(s, { type: 'latest' });
+    expect(visibleWorkbench(s)).toMatchObject({ activeView: 'tool_results', followMode: 'auto' });
+    expect(select()).toBeUndefined();
+  });
+  it('keeps a selected resident record pinned across new calls and session restore', () => {
+    const scope = { kind: 'resident', id: 0, toolCallId: '1' } as const;
+    const pinned = changePanel(session(), { type: 'scope', scope });
+    const executions = [tool('1'), tool('2'), { ...tool('1'), toolCallId: 'new' }];
+    const next = reconcilePanel(
+      pinned,
+      { ...pinned, workbench: { ...research(), executions } },
+      'tool',
+      true,
+    );
+    expect(visibleWorkbench(next)?.focusTarget).toMatchObject({ toolCallId: '1' });
+    savePanel('demo', 'reader', next);
+    const restored = restorePanel('demo', 'reader', { ...next, panel: undefined });
+    expect(visibleWorkbench(restored)?.scope).toEqual(scope);
+    expect(visibleWorkbench(restored)?.focusTarget).toMatchObject({ toolCallId: '1' });
+    expect(visibleWorkbench(changePanel(restored, { type: 'latest' }))?.scope).toBeUndefined();
+    clearPanels('demo', 'reader');
+  });
+
+  it('migrates building bookmarks to their resident and restores old town sessions', () => {
+    sessionStorage.setItem(
+      'pipishrimp.wb.v1.demo:s',
+      JSON.stringify({
+        viewingRunId: 'B',
+        open: true,
+        followMode: 'pinned',
+        activeView: 'tool_results',
+        scope: { kind: 'building', id: 0 },
+      }),
+    );
+    expect(visibleWorkbench(restorePanel('demo', 's', session()))?.scope).toEqual({
+      kind: 'resident',
+      id: 0,
+    });
+    sessionStorage.setItem(
+      'pipishrimp.wb.v1.demo:s',
+      JSON.stringify({ viewingRunId: 'B', open: true, followMode: 'pinned', activeView: 'town' }),
+    );
+    expect(visibleWorkbench(restorePanel('demo', 's', session()))).toMatchObject({
+      activeView: 'tool_results',
+      followMode: 'auto',
+    });
+  });
+  it('counts overlapping execution intervals even when SSE arrives sequentially', () => {
+    const calls = [0, 10, 20, 100].map((ms, i) => ({
+      ...tool(String(i)),
+      startedAt: new Date(ms).toISOString(),
+      durationMs: 100,
+    }));
+    expect(projectTown({ ...research(), executions: calls }).peak).toBe(3);
+  });
+
   it('follows the current run across pinned history, new outputs and a new run', () => {
     const s = session();
     const past = changePanel(s, { type: 'focus', target: { kind: 'activity', runId: 'A' } });
-    const town = changePanel(past, { type: 'tab', view: 'town' });
-    expect(visibleWorkbench(town)).toMatchObject({ runId: 'B', activeView: 'town', open: true });
+    const town = changePanel(past, { type: 'tab', view: 'tool_results' });
+    expect(visibleWorkbench(town)).toMatchObject({
+      runId: 'B',
+      activeView: 'tool_results',
+      open: true,
+    });
     const completed = reconcilePanel(
       town,
       {
@@ -247,12 +323,12 @@ describe('session town', () => {
       'completed',
       true,
     );
-    expect(visibleWorkbench(completed)?.activeView).toBe('town');
+    expect(visibleWorkbench(completed)?.activeView).toBe('tool_results');
     expect(resumeLabel(completed)).toBeUndefined();
     const next = startRun(completed, 'C');
     expect(visibleWorkbench(next)).toMatchObject({
       runId: 'C',
-      activeView: 'town',
+      activeView: 'tool_results',
       open: true,
       executions: [],
     });
@@ -260,13 +336,50 @@ describe('session town', () => {
     expect(session().panel).toBeUndefined();
   });
 
+  it('releases tool and resident pins before the next run receives its first event', () => {
+    const previous = session();
+    for (const pinned of [
+      changePanel(previous, pin),
+      changePanel(previous, { type: 'scope', scope: { kind: 'resident', id: 0, toolCallId: '1' } }),
+      changePanel(previous, { type: 'focus', target: { ...pin.target, runId: 'B' } }),
+    ]) {
+      const next = startRun(pinned, 'C');
+      const view = visibleWorkbench(next);
+      expect(view).toMatchObject({
+        runId: 'C',
+        open: true,
+        activeView: 'tool_results',
+        followMode: 'auto',
+        activityStatus: 'running',
+        executions: [],
+        sources: [],
+      });
+      expect(view?.focusTarget).toBeUndefined();
+      expect(view?.scope).toBeUndefined();
+      expect(resumeLabel(next)).toBeUndefined();
+    }
+  });
+
+  it('distinguishes a new run on reload from looking back during the same run', () => {
+    const pinned = changePanel(session(), pin);
+    savePanel('test', 'one', pinned);
+    const next = startRun(session(), 'C');
+    for (const current of [session(), next]) {
+      const expected = current === next ? 'C' : 'A';
+      expect(visibleWorkbench(reconcilePanel(pinned, current, 'restore', false))?.runId).toBe(
+        expected,
+      );
+      expect(visibleWorkbench(restorePanel('test', 'one', current))?.runId).toBe(expected);
+    }
+  });
+
   it('can open before the first tool and restore only in the selected session', () => {
     const s = session({ ...research(), executions: [], sources: [] });
     const opened = changePanel(s, { type: 'open' });
-    expect(visibleWorkbench(opened)).toMatchObject({ open: true, activeView: 'town' });
+    expect(visibleWorkbench(opened)).toMatchObject({ open: true, activeView: 'tool_results' });
     savePanel('town-user', 'one', opened);
     expect(restorePanel('town-user', 'two', s).panel).toBeUndefined();
-    expect(restorePanel('town-user', 'one', s).panel?.activeView).toBe('town');
+    expect(restorePanel('town-user', 'one', s).panel?.activeView).toBe('tool_results');
     clearPanels('town-user');
   });
 });

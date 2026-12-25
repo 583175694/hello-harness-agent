@@ -1,3 +1,7 @@
+import type { SpaceScope, SpaceState } from '../model/workbench-interaction';
+import { focusedCall } from '../model/workspace-focus';
+import { assignment, projectTown } from './town/projection';
+import Town from './town/town';
 import { runOutputs } from '../model/workbench-selection';
 import {
   ArrowUpRight,
@@ -45,7 +49,6 @@ import {
 } from './deliverable-document-preview';
 import { useConfirm } from '../../../components/ui/confirm-provider';
 
-const Town = lazy(() => import('./town/town'));
 const LazyMarketPoint = lazy(() => import('../slots/market/market-point'));
 import {
   DropdownMenu,
@@ -82,23 +85,22 @@ import { isMcpPublicToolName } from '../model/tool-copy';
 
 const WORKBENCH_TABS: Array<{ id: WorkspaceView; label: string }> = [
   { id: 'tool_results', label: AGENT_UI_COPY.workbenchTabLabels.toolResults },
-  { id: 'town', label: '小镇' },
   { id: 'deliverables', label: AGENT_UI_COPY.workbenchTabLabels.deliverables },
 ];
 
 const WORKBENCH_TAB_PANEL_ID: Record<WorkspaceView, string> = {
-  town: 'workbench-panel-town',
   tool_results: 'workbench-panel-tool-results',
   deliverables: 'workbench-panel-deliverables',
 };
 
 const WORKBENCH_VIEW_ARIA_LABEL: Record<WorkspaceView, string> = {
-  town: '小镇',
   tool_results: AGENT_UI_COPY.workbenchTabLabels.toolResults,
   deliverables: AGENT_UI_COPY.workbenchTabLabels.deliverables,
 };
 
-export function workbenchAsideAriaLabel(state: Pick<WorkbenchState, 'activeView' | 'title'>): string {
+export function workbenchAsideAriaLabel(
+  state: Pick<WorkbenchState, 'activeView' | 'title'>,
+): string {
   const viewLabel = WORKBENCH_VIEW_ARIA_LABEL[state.activeView];
   return state.title ? `${viewLabel} · ${state.title}` : viewLabel;
 }
@@ -129,17 +131,14 @@ export function resolveToolCallIndex(
     if (index >= 0) return index;
   }
   if (focusTarget?.kind === 'artifact') {
-    const byArtifactId = executions.findIndex(
-      (tool) => tool.artifactId === focusTarget.artifactId,
-    );
+    const byArtifactId = executions.findIndex((tool) => tool.artifactId === focusTarget.artifactId);
     if (byArtifactId >= 0) return byArtifactId;
     const artifact = artifacts?.find((item) => item.artifactId === focusTarget.artifactId);
     if (artifact) {
       const byFileName = executions.findIndex(
         (tool) =>
           ARTIFACT_TOOL_NAMES.has(tool.toolName) &&
-          (tool.title.includes(artifact.fileName) ||
-            tool.inputSummary.includes(artifact.fileName)),
+          (tool.title.includes(artifact.fileName) || tool.inputSummary.includes(artifact.fileName)),
       );
       if (byFileName >= 0) return byFileName;
     }
@@ -163,8 +162,9 @@ export function resolveArtifactForTool(
 
 type WorkbenchShellProps = {
   offsets?: Map<string, number>;
+  onScope?: (scope: SpaceScope) => void;
   resumeText?: string;
-  state: WorkbenchState;
+  state: SpaceState;
   onClose: () => void;
   onViewChange: (view: WorkspaceView) => void;
   onExecutionSelect: (tool: ToolCallView) => void;
@@ -187,6 +187,7 @@ function workbenchShellPropsAreEqual(
   const a = prev.state;
   const b = next.state;
   return (
+    a.scope === b.scope &&
     a.open === b.open &&
     a.activeView === b.activeView &&
     a.runId === b.runId &&
@@ -212,6 +213,7 @@ export const WorkbenchShell = memo(function WorkbenchShell({
   onViewChange,
   onExecutionSelect,
   offsets,
+  onScope,
   resumeText,
   onResumeAutoFollow,
   onReviseArtifact,
@@ -221,22 +223,23 @@ export const WorkbenchShell = memo(function WorkbenchShell({
   onArtifactDetailClose,
   onDownloadAll,
 }: WorkbenchShellProps) {
-  const toolIndex = resolveToolCallIndex(state.executions, state.focusTarget, state.artifacts);
-  const showToolSlider = state.activeView === 'tool_results' && state.executions.length > 1;
-  const runStillActive =
-    state.activityStatus === 'running' ||
-    state.activityStatus === 'queued' ||
-    state.activityStatus === 'cancelling' ||
-    state.activityStatus === 'resuming' ||
-    state.activityStatus === 'pause_requested';
-  const behindLatest =
-    state.executions.length > 0 && toolIndex < state.executions.length - 1;
-  const showResumeAutoFollow =
-    state.activeView === 'tool_results' &&
-    state.followMode === 'pinned' &&
-    onResumeAutoFollow &&
-    (behindLatest || runStillActive);
-  const currentTool = state.executions[toolIndex];
+  const snapshot = useMemo(() => projectTown(state), [state]);
+  const workspace = state.activeView === 'tool_results';
+  const currentTool = focusedCall(state);
+  const toolIndex = currentTool
+    ? state.executions.indexOf(currentTool)
+    : resolveToolCallIndex(state.executions, state.focusTarget, state.artifacts);
+  const selected = state.scope?.id ?? (currentTool ? assignment(currentTool)[0] : undefined);
+  const scoped = state.scope ? snapshot.people[state.scope.id] : undefined;
+  const pinned = state.followMode === 'pinned';
+  const resident = state.scope;
+  const records = resident ? (scoped?.history ?? []) : state.executions;
+  const recordIndex = resident && currentTool ? records.indexOf(currentTool) : toolIndex;
+  const selectRecord = (tool: ToolCallView) => {
+    if (resident) onScope?.({ ...resident, toolCallId: tool.toolCallId });
+    else onExecutionSelect(tool);
+  };
+  const previousRun = useRef<string | undefined>(undefined);
   const intent = useRef(false);
   const viewport = useRef<HTMLDivElement>(null);
   const readingId =
@@ -245,11 +248,25 @@ export const WorkbenchShell = memo(function WorkbenchShell({
         ? state.focusTarget.artifactId
         : 'list'
       : currentTool?.toolCallId;
-  const scrollKey = JSON.stringify([state.runId, state.activeView, readingId]);
+  const scrollKey = JSON.stringify([
+    state.runId,
+    state.activeView,
+    state.scope?.kind,
+    state.scope?.id,
+    readingId,
+  ]);
   useLayoutEffect(() => {
     intent.current = false;
     const panel = viewport.current;
+    const sameRun = previousRun.current === state.runId;
+    previousRun.current = state.open && workspace ? state.runId : undefined;
     if (!panel || !state.open) return;
+    if (workspace && sameRun) {
+      // Keep any visible part of the map. Only rewind the previous tool's content.
+      const map = panel.querySelector<HTMLElement>('.town-top');
+      if (map) panel.scrollTop = Math.min(panel.scrollTop, map.offsetHeight);
+      return;
+    }
     const top = offsets?.get(scrollKey) ?? 0;
     panel.scrollTop = top;
     if (!top || !offsets) return;
@@ -261,28 +278,31 @@ export const WorkbenchShell = memo(function WorkbenchShell({
       if (child) child.scrollTop = top;
       return Boolean(child);
     };
-    if (restore() || state.activeView !== 'deliverables') return;
+    if (state.activeView !== 'deliverables' || restore()) return;
     const observer = new MutationObserver(() => {
       if (restore()) observer.disconnect();
     });
     observer.observe(panel, { childList: true, subtree: true });
     return () => observer.disconnect();
-  }, [scrollKey, offsets, state.open, state.activeView]);
+  }, [scrollKey, offsets, state.open, state.activeView, state.runId, workspace]);
   const tabListId = useId();
-  const visibleTabs = useMemo(
-    () =>
-      WORKBENCH_TABS.filter(
-        (tab) => tab.id !== 'deliverables' || workbenchHasDeliverablesTab(state),
-      ),
-    [state.artifacts, state.artifactSeries, state.report],
+  const visibleTabs = WORKBENCH_TABS;
+  const activeView = (
+    <WorkbenchActiveView
+      state={state}
+      toolIndex={toolIndex}
+      onReviseArtifact={onReviseArtifact}
+      onRestoreArtifact={onRestoreArtifact}
+      onSelectArtifact={onSelectArtifact}
+      thisRunOnly={thisRunOnly}
+      onArtifactDetailClose={onArtifactDetailClose}
+      onDownloadAll={onDownloadAll}
+    />
   );
-
-  useEffect(() => {
-    if (state.activeView === 'deliverables' && !workbenchHasDeliverablesTab(state)) {
-      onViewChange('tool_results');
-    }
-  }, [state.activeView, state.artifacts, state.artifactSeries, state.report, onViewChange]);
-
+  const selectScope = (scope: SpaceScope) => {
+    if (resident?.id === scope.id) onResumeAutoFollow?.();
+    else onScope?.(scope);
+  };
   return (
     <aside
       className={`resource-workspace flex h-full min-h-0 min-w-0 flex-col text-text-primary ${state.open ? 'is-open' : ''}`}
@@ -308,7 +328,9 @@ export const WorkbenchShell = memo(function WorkbenchShell({
               onClick={onClose}
             >
               <PanelRight size={20} strokeWidth={2} aria-hidden="true" />
-              <span className="workbench-open-button__label">{AGENT_UI_COPY.openWorkbenchLabel}</span>
+              <span className="workbench-open-button__label">
+                {AGENT_UI_COPY.openWorkbenchLabel}
+              </span>
             </button>
           </header>
           <div className="workspace-content workbench-stage flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -344,12 +366,16 @@ export const WorkbenchShell = memo(function WorkbenchShell({
                   offsets.set(scrollKey, el.scrollTop);
                   if (offsets.size > 100) offsets.delete(offsets.keys().next().value!);
                 }
-                if (!intent.current || state.followMode !== 'auto') return;
+                if (!intent.current || (pinned && (!resident || resident.toolCallId))) return;
+                if (workspace && el !== e.currentTarget) return;
                 if (el.scrollHeight <= el.clientHeight) return;
                 intent.current = false;
-                if (state.activeView === 'tool_results' && currentTool)
-                  onExecutionSelect(currentTool);
-                else if (state.activeView === 'deliverables' && state.focusTarget?.kind === 'artifact')
+                if (state.activeView === 'tool_results' && currentTool) {
+                  selectRecord(currentTool);
+                } else if (
+                  state.activeView === 'deliverables' &&
+                  state.focusTarget?.kind === 'artifact'
+                )
                   onSelectArtifact?.(state.focusTarget.artifactId);
               }}
               className="workbench-tabpanel workbench-tabpanel--animated min-h-0 flex-1 overflow-y-auto"
@@ -357,22 +383,32 @@ export const WorkbenchShell = memo(function WorkbenchShell({
               id={WORKBENCH_TAB_PANEL_ID[state.activeView]}
               aria-labelledby={`workbench-tab-${state.activeView}`}
             >
-              {state.activeView === 'town' ? (
-                <Suspense fallback={<div>正在加载小镇…</div>}>
-                  <Town key={state.runId} state={state} onTool={onExecutionSelect} onFiles={() => onViewChange('deliverables')} />
-                </Suspense>
-              ) : <WorkbenchActiveView
-                state={state}
-                toolIndex={toolIndex}
-                onReviseArtifact={onReviseArtifact}
-                onRestoreArtifact={onRestoreArtifact}
-                onSelectArtifact={onSelectArtifact}
-                thisRunOnly={thisRunOnly}
-                onArtifactDetailClose={onArtifactDetailClose}
-                onDownloadAll={onDownloadAll}
-              />}
+              {workspace ? (
+                <Town
+                  key={state.runId}
+                  snapshot={snapshot}
+                  selected={selected}
+                  scope={state.scope}
+                  onScope={selectScope}
+                  pinned={pinned}
+                  onResume={onResumeAutoFollow}
+                  resumeText={resumeText}
+                >
+                  {scoped && (
+                    <ScopeContents
+                      key={state.scope?.kind + String(scoped.id)}
+                      state={state}
+                      person={scoped}
+                      onFile={onSelectArtifact}
+                    />
+                  )}
+                  {(!scoped || currentTool) && activeView}
+                </Town>
+              ) : (
+                activeView
+              )}
             </div>
-            {showResumeAutoFollow || resumeText ? (
+            {!workspace && resumeText ? (
               <div className="workbench-follow-resume-float">
                 <button
                   type="button"
@@ -383,13 +419,14 @@ export const WorkbenchShell = memo(function WorkbenchShell({
                 </button>
               </div>
             ) : null}
-            {showToolSlider ? (
+            {workspace && records.length > 0 && recordIndex >= 0 ? (
               <ToolCallSliderFooter
-                executions={state.executions}
-                index={toolIndex}
+                executions={records}
+                label={resident && scoped ? scoped.name + '的记录' : '执行记录'}
+                index={recordIndex}
                 onIndexChange={(nextIndex) => {
-                  const tool = state.executions[nextIndex];
-                  if (tool) onExecutionSelect(tool);
+                  const tool = records[nextIndex];
+                  if (tool) selectRecord(tool);
                 }}
               />
             ) : null}
@@ -505,12 +542,14 @@ function WorkbenchTabList({
 }
 
 function ToolCallSliderFooter({
+  label,
   executions,
   index,
   onIndexChange,
 }: {
   executions: ToolCallView[];
   index: number;
+  label: string;
   onIndexChange: (index: number) => void;
 }) {
   const max = Math.max(0, executions.length - 1);
@@ -521,11 +560,11 @@ function ToolCallSliderFooter({
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <button type="button" className="workbench-tool-slider__label wb-history-trigger">
-            <ListOrdered size={15} aria-hidden /> 执行记录 {index + 1} / {executions.length}
+            <ListOrdered size={15} aria-hidden /> {label} {index + 1} / {executions.length}
             <ChevronDown size={14} aria-hidden />
           </button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent side="top" align="start" className="wb-history" aria-label="执行记录">
+        <DropdownMenuContent side="top" align="start" className="wb-history" aria-label={label}>
           {executions.map((item, i) => (
             <DropdownMenuItem
               className="wb-history-item"
@@ -556,7 +595,8 @@ function ToolCallSliderFooter({
         <Slider
           className="workbench-tool-slider__control"
           min={0}
-          max={max}
+          disabled={max === 0}
+          max={max || 1}
           step={1}
           value={[index]}
           onValueChange={(value) => {
@@ -575,6 +615,58 @@ function ToolCallSliderFooter({
         </button>
       </div>
     </footer>
+  );
+}
+
+function ScopeContents({
+  state,
+  person,
+  onFile,
+}: {
+  state: WorkbenchState;
+  person: ReturnType<typeof projectTown>['people'][number];
+  onFile?: (id: string) => void;
+}) {
+  const { id, history } = person;
+  const files = id === 3 || id === 4 ? runOutputs(state) : [];
+  const sources =
+    id < 2 ? state.sources.filter((s) => id === 0 || s.kind === 'fetched') : [];
+  const plan = id === 5 ? state.plan?.plan : undefined;
+  if (history.length && !files.length && !plan?.length && !sources.length) return null;
+  return (
+    <div className="space-contents">
+      {plan?.length ? (
+        <ol className="space-plan">
+          {plan.map((p, i) => (
+            <li key={i} aria-current={p.status === 'in_progress' ? 'step' : undefined}>
+              <span>{p.status === 'completed' ? '✓' : i + 1}</span>
+              {p.step}
+            </li>
+          ))}
+        </ol>
+      ) : null}
+      {files.map((f) => (
+        <button
+          key={f.artifactId}
+          className="space-record"
+          type="button"
+          onClick={() => onFile?.(f.artifactId)}
+        >
+          <FileText size={16} />
+          <span>{f.fileName}</span>
+          <small>查看文件</small>
+        </button>
+      ))}
+      {sources.length > 0 && (
+        <details>
+          <summary>{id === 0 ? '全部来源' : '已读来源'} · {sources.length}</summary>
+          <SourcesView sources={sources} />
+        </details>
+      )}
+      {!history.length && !sources.length && !files.length && !plan?.length && (
+        <p>{person.name} · {person.detail}</p>
+      )}
+    </div>
   );
 }
 
@@ -612,6 +704,7 @@ function WorkbenchActiveView({
   }
   return (
     <ToolResultsView
+      key={state.executions[toolIndex]?.toolCallId}
       target={state.focusTarget}
       executions={state.executions}
       sources={state.sources}
@@ -655,24 +748,31 @@ function ToolResultsView({
 
   return (
     <div className="tool-results-view tool-results-view--fill">
-      <DeliverablesPageHeader
-        title={
-          <>
-            <span className="deliverables-page-header__filename">
-              {selectedTool?.title ?? selectedTool?.toolName ?? '执行步骤'}
-            </span>
-            {selectedTool?.elapsed ? (
-              <span className="deliverables-page-header__version">{selectedTool.elapsed}</span>
-            ) : null}
-          </>
-        }
-      />
+      {selectedTool &&
+        (selectedTool.terminal ||
+          selectedTool.toolName === 'web_fetch' ||
+          selectedTool.toolName === 'web_search') && (
+          <DeliverablesPageHeader
+            title={
+              <>
+                <span className="deliverables-page-header__filename">
+                  {selectedTool?.title ?? selectedTool?.toolName ?? '执行步骤'}
+                </span>
+                {selectedTool?.elapsed ? (
+                  <span className="deliverables-page-header__version">{selectedTool.elapsed}</span>
+                ) : null}
+              </>
+            }
+          />
+        )}
       {selectedTool ? (
         <ToolResultBody target={target} tool={selectedTool} sources={relatedSources} />
       ) : (
         <div className="execution-empty workbench-empty-state">
           <span className="workbench-empty-state__title">执行详情暂不可用</span>
-          <span className="workbench-empty-state__hint">请切换上一步或下一步，或等待当前工具完成。</span>
+          <span className="workbench-empty-state__hint">
+            请切换上一步或下一步，或等待当前工具完成。
+          </span>
         </div>
       )}
     </div>
@@ -1246,10 +1346,6 @@ function collectDeliverableArtifacts(state: WorkbenchState): ArtifactRef[] {
     ].map((a) => [a.artifactId, a]),
   );
   return [...files.values()].filter((a) => a.status !== 'deleted');
-}
-
-export function workbenchHasDeliverablesTab(state: WorkbenchState): boolean {
-  return collectDeliverableArtifacts(state).length > 0 || Boolean(state.report);
 }
 
 function DeliverablesPageHeader({

@@ -66,7 +66,7 @@ const capabilities: [RegExp, Job][] = rules.map(([pattern, job]) => [
   new RegExp('(?:^|_)' + pattern.source + '(?:_|$)'),
   job,
 ]);
-function assignment(tool: ToolCallView): Job {
+export function assignment(tool: ToolCallView): Job {
   const name = tool.toolName
     .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
     .replaceAll('-', '_')
@@ -84,8 +84,23 @@ function assignment(tool: ToolCallView): Job {
   if (/postgres|mysql|sqlite|clickhouse|database/.test(server)) return [2, '分析数据'];
   return [5, '协调工具'];
 }
-const active = (t: ToolCallView) =>
+export const active = (t: ToolCallView) =>
   ['pending', 'running', 'waiting', 'cancelling'].includes(t.status);
+// Events can be flushed in declaration order. Use the actual execution intervals,
+// ending a call before starting another at the same timestamp.
+function peakConcurrency(calls: ToolCallView[]) {
+  const edges: [number, number][] = [];
+  for (const t of calls) {
+    if (!t.startedAt || !t.durationMs) continue;
+    const start = Date.parse(t.startedAt);
+    if (Number.isFinite(start)) edges.push([start, 1], [start + t.durationMs, -1]);
+  }
+  edges.sort(([a, x], [b, y]) => a - b || x - y);
+  let count = 0,
+    peak = 0;
+  for (const [, delta] of edges) peak = Math.max(peak, (count += delta));
+  return peak;
+}
 export function projectTown(w: WorkbenchState) {
   const status = w.activeInterrupt ? 'waiting_for_user' : w.activityStatus;
   const live = status === 'running' || status === 'final_answer' || status === 'resuming';
@@ -140,6 +155,8 @@ export function projectTown(w: WorkbenchState) {
       results,
       completed,
       message,
+      history,
+      activeCount: live ? running.length : 0,
       working,
       detail,
       tool,
@@ -149,6 +166,7 @@ export function projectTown(w: WorkbenchState) {
   });
   return {
     people,
+    peak: peakConcurrency(groups.flat()),
     finished: status === 'completed',
     fileCount,
     status: status ? statusText[status] : '任务记录',

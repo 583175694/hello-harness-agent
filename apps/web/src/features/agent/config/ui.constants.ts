@@ -34,7 +34,7 @@ export const AGENT_UI_COPY = {
   searchWorkbenchTitle: '网页检索',
   /** 右侧工作区 Tab：面向用户的短标签（内部 id 仍为 tool_results / deliverables） */
   workbenchTabLabels: {
-    toolResults: '实时跟随',
+    toolResults: '工作空间',
     deliverables: '文件',
   },
   openWorkbench: '打开工作台',

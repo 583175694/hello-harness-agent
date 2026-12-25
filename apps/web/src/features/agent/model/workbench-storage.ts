@@ -1,4 +1,4 @@
-import type { Panel, WebSession } from './workbench-interaction';
+import { changePanel, type Panel, type WebSession } from './workbench-interaction';
 import { byRun } from './workbench-selection';
 
 function prefix(user: string) {
@@ -16,6 +16,8 @@ export function savePanel(user: string, id: string, state: WebSession) {
     sessionStorage.setItem(
       prefix(user) + id,
       JSON.stringify({
+        scope: p.scope,
+        currentRunId: state.workbench?.runId,
         viewingRunId: p.viewingRunId,
         open: p.open,
         activeView: p.activeView,
@@ -38,17 +40,31 @@ export function restorePanel(user: string, id: string, s: WebSession): WebSessio
     if (!raw) return s;
     const x = JSON.parse(raw);
     const runId = x.viewingRunId;
+    if (
+      x.open === true &&
+      x.activeView === 'tool_results' &&
+      s.workbench &&
+      typeof x.currentRunId === 'string' &&
+      x.currentRunId !== s.workbench.runId
+    ) {
+      return changePanel(s, { type: 'tab', view: 'tool_results' });
+    }
     if (typeof runId !== 'string' || !byRun(s, runId) || typeof x.open !== 'boolean') return s;
     const panel: Panel = {
       viewingRunId: runId,
       open: x.open,
-      followMode: x.followMode === 'pinned' ? 'pinned' : 'auto',
-      activeView:
-        x.activeView === 'town'
-          ? 'town'
-          : x.activeView === 'deliverables'
-            ? 'deliverables'
-            : 'tool_results',
+      followMode: x.activeView !== 'town' && x.followMode === 'pinned' ? 'pinned' : 'auto',
+      scope:
+        x.activeView === 'tool_results' &&
+        (x.scope?.kind === 'resident' || x.scope?.kind === 'building') &&
+        Number.isInteger(x.scope.id) &&
+        x.scope.id >= 0 &&
+        x.scope.id < 6
+          ? x.scope.kind === 'resident' && typeof x.scope.toolCallId === 'string'
+            ? { kind: 'resident', id: x.scope.id, toolCallId: x.scope.toolCallId }
+            : { kind: 'resident', id: x.scope.id }
+          : undefined,
+      activeView: x.activeView === 'deliverables' ? 'deliverables' : 'tool_results',
       thisRunOnly: x.thisRunOnly === true,
       openedFor: typeof x.openedFor === 'string' ? x.openedFor : undefined,
       focusTarget:

@@ -1,61 +1,25 @@
-.town {
-  padding: 4px 16px 24px;
-  container-type: inline-size;
-  font-size: 14px;
-}
-.town-heading,
-.town-summary,
-.town-list button,
-.town-plan div {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-.town-heading {
-  height: 46px;
-}
-.town-heading button {
-  margin-left: auto;
-  cursor: pointer;
-  padding: 8px;
-}
-.town-heading span,
-.town-summary span,
-.town small,
-.town-label {
-  font-size: 12px;
-  opacity: 0.72;
-}
-.town-heading .live,
-.town .busy .town-label,
-.town-plan .busy {
-  color: #158564;
-  opacity: 1;
-}
-.town dialog {
-  margin: auto;
-  width: min(96vw, 155vh);
-  max-width: none;
-  background: var(--color-surface, white);
-  color: inherit;
-  padding: 0 16px 16px;
-  border-radius: 14px;
-  container-type: inline-size;
-}
-.town dialog::backdrop {
-  background: #101519aa;
-}
 .town-map {
-  position: relative;
   width: 100%;
-  border-radius: 10px;
-  overflow: hidden;
-  aspect-ratio: 16/9;
+  overflow: clip;
   isolation: isolate;
 }
-.town-map img {
-  width: 100%;
+/* At 16:9, 72vh of width gives the town 40.5% of the window height.
+   Keep the full core visible and the 2.4× panorama wide enough to fill the pane. */
+.town-core {
+  position: relative;
+  margin-inline: auto;
+  width: clamp(calc(100% / 2.4), max(512px, 72vh), 100%);
+  aspect-ratio: 16 / 9;
+  container-type: inline-size;
+}
+.town-core img {
+  position: absolute;
+  left: -70%;
+  width: 240%;
+  max-width: none;
+  height: 100%;
   image-rendering: pixelated;
+  pointer-events: none;
 }
 .town-face {
   display: block;
@@ -68,7 +32,7 @@
 .town-actor {
   position: absolute;
   transform: translate(-50%, -90%);
-  width: max(3%, 17px);
+  width: max(3.25%, 20px);
   aspect-ratio: 1;
 }
 .town-actor .town-face {
@@ -79,8 +43,7 @@
 .town-actor:nth-child(even) .town-face {
   animation-delay: -1.3s;
 }
-.town-map button,
-.town-list button {
+.town-map button {
   border: none;
   background: transparent;
   color: inherit;
@@ -106,12 +69,6 @@
   max-width: 24cqw;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-.town-actor:enabled:hover {
-  z-index: 2;
-}
-.town-actor:enabled:hover .town-face {
-  filter: drop-shadow(0 0 2px #fff);
 }
 .town-prop {
   position: absolute;
@@ -147,59 +104,6 @@
     transform: translateY(-23%) rotate(-6deg);
   }
 }
-.town-summary {
-  justify-content: space-between;
-  margin: 19px 0 8px;
-}
-.town-list {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 6px;
-}
-.town-list button {
-  padding: 8px 5px;
-  border-radius: 8px;
-  gap: 6px;
-  text-align: left;
-  min-width: 0;
-  background: color-mix(in srgb, currentColor 3%, transparent);
-}
-.town-list button:enabled:hover {
-  background: color-mix(in srgb, currentColor 9%, transparent);
-}
-.town-list small {
-  display: block;
-  font-size: 11px;
-}
-.town-label {
-  margin-left: auto;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.town-list button > span:nth-child(2),
-.town-list svg {
-  flex: none;
-}
-.town-plan {
-  margin-top: 20px;
-}
-.town-plan div {
-  font-size: 13px;
-  margin-top: 10px;
-  align-items: baseline;
-}
-.town-plan span {
-  opacity: 0.65;
-}
-@container (max-width:465px) {
-  .town-list {
-    grid-template-columns: 1fr;
-  }
-  .town-talk {
-    font-size: 9px;
-  }
-}
 @media (prefers-reduced-motion: reduce) {
   .town .town-actor,
   .town .town-face,
@@ -225,15 +129,6 @@
     transform: translateY(-7%);
   }
 }
-.town-area {
-  position: absolute;
-  border-radius: 3px;
-}
-.town-area:hover,
-.town-area:focus-visible {
-  box-shadow: inset 0 0 0 2px #ffab31;
-  background: #fff4bd22;
-}
 .town-actor.east .town-prop {
   left: 52%;
 }
@@ -243,20 +138,194 @@
 .town-actor.north .town-prop {
   visibility: hidden;
 }
-.town-actor.moving::after {
-  content: '';
-  position: absolute;
-  left: 22%;
-  width: 56%;
-  height: 8%;
-  bottom: 4%;
-  background: #52432f38;
-  border-radius: 50%;
-  z-index: -1;
-}
 .town-actor.east .town-talk {
   left: 0;
 }
 .town-actor.west .town-talk {
   left: 100%;
+}
+.town {
+  --accent: light-dark(#127053, #63dcb5);
+  --line: color-mix(in srgb, currentColor 10%, transparent);
+  --wash: color-mix(in srgb, var(--accent) 9%, transparent);
+  flex: none;
+  container-type: inline-size;
+  font-size: 13px;
+}
+.town-context,
+.town button:not(:where(.town-map button)),
+.space-record,
+.space-plan li {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.town button:not(:where(.town-map button)),
+.space-record {
+  border: 0;
+  cursor: pointer;
+  color: inherit;
+  background: transparent;
+  padding: 6px;
+  border-radius: 7px;
+  min-width: 0;
+  font-size: inherit;
+}
+.town button:not(:where(.town-map button)):hover,
+.space-record:hover {
+  background: color-mix(in srgb, currentColor 6%, transparent);
+}
+.town-list small,
+.town-context span,
+.town-context small,
+.space-record small {
+  font-size: 12px;
+  opacity: 0.7;
+}
+.town-spacer {
+  flex: 1;
+}
+.town-context svg,
+.town-list .busy small,
+.town-context button,
+.space-plan [aria-current] {
+  color: var(--accent);
+  opacity: 1;
+}
+.town-list .busy small:before {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  background: currentColor;
+  border-radius: 50%;
+  margin-right: 5px;
+  vertical-align: 2px;
+}
+.town-list {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 3px;
+}
+.town .town-list button {
+  height: 44px;
+  gap: clamp(2px, 0.6cqw, 6px);
+  white-space: nowrap;
+  text-align: left;
+  padding: 5px 2px;
+  justify-content: center;
+  line-height: 1.4;
+}
+.town-list button span:not(.town-face) {
+  /* Keep the centered portrait and name stationary as the status changes. */
+  flex: 0 1 52px;
+  min-width: 0;
+}
+.town-list small,
+.town-context span,
+.space-record span {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.town-list small {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.town .town-list button[aria-pressed='true'] {
+  background: color-mix(in srgb, #27ab82 12%, transparent);
+  box-shadow: inset 0 0 0 1px #37b38c55;
+  border-radius: 8px;
+}
+.town-context {
+  min-height: 40px;
+  gap: 8px;
+}
+.town-context strong,
+.town-context button,
+.town-context small,
+.town svg {
+  flex: none;
+  white-space: nowrap;
+}
+.town .town-context button {
+  color: var(--accent);
+  font-size: 12px;
+}
+.town-context strong {
+  font-weight: 550;
+}
+.space-contents {
+  padding: 10px 16px;
+  font-size: 13px;
+}
+.space-contents summary {
+  cursor: pointer;
+  padding: 6px 0;
+}
+.space-record {
+  width: 100%;
+  text-align: left;
+  min-height: 38px;
+}
+.space-record span {
+  flex: 1;
+}
+.space-plan {
+  padding: 0;
+  display: grid;
+  gap: 8px;
+  margin: 8px 0;
+}
+.space-plan li span {
+  flex: none;
+  text-align: center;
+  width: 20px;
+}
+.town-list .town-face {
+  width: clamp(22px, 5.1cqw, 32px);
+  height: auto;
+  aspect-ratio: 1;
+}
+@container (max-width: 589px) {
+  .town .town-list button {
+    gap: 2px;
+    padding-inline: 0;
+  }
+  .town-list small {
+    font-size: 10px;
+  }
+}
+@container (max-width: 510px) {
+  .town .town-list button {
+    font-size: 12px;
+  }
+}
+@container (max-width: 420px) {
+  .town-list button span:not(.town-face) {
+    flex-basis: 2em;
+  }
+  .town-list small {
+    display: none;
+  }
+  .town-list .town-face {
+    width: clamp(16px, 5.5cqw, 23px);
+  }
+}
+.town-reading {
+  min-height: 100%;
+}
+.town-sticky {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  padding: 6px 14px 0;
+  border-bottom: 1px solid var(--line);
+  background: var(--theme-canvas);
+}
+.town-sticky .town-context {
+  min-height: 30px;
+  font-size: 12px;
 }

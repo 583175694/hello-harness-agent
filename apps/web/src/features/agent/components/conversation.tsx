@@ -493,7 +493,7 @@ function ArtifactCard({
         <button
           type="button"
           className="user-attachment-button user-attachment-document"
-          aria-label={`在实时跟随中查看 ${block.fileName}`}
+          aria-label={`在工作空间中查看 ${block.fileName}`}
           disabled={block.status !== 'ready'}
           onClick={() => {
             onFocusWorkbench({ kind: 'artifact', runId, artifactId: block.artifactId });

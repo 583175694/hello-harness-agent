@@ -1,3 +1,4 @@
+import { WorkspaceCall, focusedCall } from './features/agent/model/workspace-focus';
 import {
   changePanel,
   reconcilePanel,
@@ -539,6 +540,8 @@ export function workbenchFromPersistedMessage(
         }),
         detail: persistedToolDetail(execution.status, displayToolName),
         status: execution.status,
+        startedAt: execution.startedAt,
+        durationMs: execution.durationMs,
         elapsed: formatToolDuration(execution.durationMs),
         inputSummary: streamToolInputSummary({
           toolName: execution.toolName,
@@ -751,6 +754,7 @@ export function applyToolEvent(
       toolCallId: event.toolCallId,
       runId: event.messageId,
       stepId: event.toolCallId,
+      startedAt: event.startedAt,
       toolName: displayToolName,
       title: streamToolTitle({
         toolName: event.toolName,
@@ -851,6 +855,7 @@ export function applyToolEvent(
           detail: completedEvent
             ? liveCompletedDetail(completedEvent.toolName)
             : (cancelledEvent?.detail ?? failedEvent?.detail ?? '工具执行失败'),
+          durationMs: event.durationMs,
           elapsed: formatToolDuration(event.durationMs),
           ...(completedEvent?.toolName === 'bash'
             ? {
@@ -3239,6 +3244,7 @@ function PersistentAgentApp() {
                   onClick={openCurrentWorkbenchPanel}
                 />
               </header>
+              <WorkspaceCall.Provider value={focusedCall(panelState)}>
               <Conversation
                 scopeKey={selectedSessionId ?? 'draft'}
                 sessionId={selectedSessionId}
@@ -3473,6 +3479,7 @@ function PersistentAgentApp() {
                   void handleApprovalResponse(interruptId, decisions)
                 }
               />
+              </WorkspaceCall.Provider>
             </section>
           }
           workbench={
@@ -3498,6 +3505,7 @@ function PersistentAgentApp() {
                     target: { kind: 'artifact', artifactId, runId: panelState.runId },
                   })
                 }
+                onScope={(scope) => dispatchPanel({ type: 'scope', scope })}
                 onViewChange={(view) => dispatchPanel({ type: 'tab', view })}
                 onExecutionSelect={(tool) =>
                   dispatchPanel({
@@ -3753,6 +3761,7 @@ export function AppShell({ previewState }: { previewState?: AgentUiState }) {
                   onClick={openWorkbenchPanel}
                 />
               </header>
+              <WorkspaceCall.Provider value={focusedCall(panelState)}>
               <Conversation
                 scopeKey="preview"
                 state={
@@ -3807,6 +3816,7 @@ export function AppShell({ previewState }: { previewState?: AgentUiState }) {
                   }));
                 }}
               />
+              </WorkspaceCall.Provider>
             </section>
           }
           workbench={
@@ -3825,6 +3835,7 @@ export function AppShell({ previewState }: { previewState?: AgentUiState }) {
                     target: { kind: 'artifact', artifactId, runId: panelState.runId },
                   })
                 }
+                onScope={(scope) => dispatchPanel({ type: 'scope', scope })}
                 onViewChange={(view) => dispatchPanel({ type: 'tab', view })}
                 onExecutionSelect={(tool) =>
                   dispatchPanel({

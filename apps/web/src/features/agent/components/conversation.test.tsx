@@ -655,7 +655,7 @@ describe('Conversation tool activity navigation', () => {
       />,
     );
 
-    const fileCard = screen.getByRole('button', { name: '在实时跟随中查看 result.md' });
+    const fileCard = screen.getByRole('button', { name: '在工作空间中查看 result.md' });
     expect(fileCard).toHaveClass('user-attachment-button', 'user-attachment-document');
     expect(screen.queryByRole('button', { name: '下载result.md' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '删除result.md' })).not.toBeInTheDocument();
@@ -713,7 +713,7 @@ describe('Conversation tool activity navigation', () => {
     );
 
     expect(
-      screen.getByRole('button', { name: '在实时跟随中查看 report.md' }),
+      screen.getByRole('button', { name: '在工作空间中查看 report.md' }),
     ).toBeInTheDocument();
   });
 

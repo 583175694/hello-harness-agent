@@ -65,7 +65,7 @@ export function AgentSplitLayout({
     return () => observer.disconnect();
   }, [isMobile]);
   const compact = width < 860 && workbenchOpen && !isMobile;
-  const { min, max } = panelBounds(Math.max(860, width));
+  const { min, max } = panelBounds(Math.max(860, width), initialView === 'tool_results');
   const { defaultLayout: openLayout, onLayoutChanged } = useAgentSplitLayout(
     workbenchOpen,
     width,

@@ -9,10 +9,7 @@ import type * as ClientModule from '../../../api/client';
 import { ConfirmProvider } from '../../../components/ui/confirm-provider';
 import { toast } from '../../../components/ui/toast';
 import { AGENT_UI_COPY } from '../config/ui.constants';
-import {
-  DeliverableMarkdownPanel,
-  extractMarkdownHeadings,
-} from './deliverable-document-preview';
+import { DeliverableMarkdownPanel, extractMarkdownHeadings } from './deliverable-document-preview';
 import { WorkbenchShell, workbenchAsideAriaLabel } from './workbench-views';
 
 vi.mock('../../../api/client', async (importOriginal) => {
@@ -34,14 +31,15 @@ function renderWorkbench(ui: ReactElement) {
 
 describe('Workbench views', () => {
   it('derives aside aria-label from the active tab', () => {
-    expect(
-      workbenchAsideAriaLabel({ activeView: 'deliverables', title: '网页检索' }),
-    ).toBe('文件 · 网页检索');
-    expect(workbenchAsideAriaLabel({ activeView: 'tool_results', title: '' })).toBe('实时跟随');
+    expect(workbenchAsideAriaLabel({ activeView: 'deliverables', title: '网页检索' })).toBe(
+      '文件 · 网页检索',
+    );
+    expect(workbenchAsideAriaLabel({ activeView: 'tool_results', title: '' })).toBe('工作空间');
   });
 
   it('shows follow pin and resume when the user pinned an older step', () => {
     const onResumeAutoFollow = vi.fn();
+    const onScope = vi.fn();
     renderWorkbench(
       <WorkbenchShell
         state={{
@@ -87,13 +85,66 @@ describe('Workbench views', () => {
         onClose={() => undefined}
         onViewChange={() => undefined}
         onExecutionSelect={() => undefined}
+        onScope={onScope}
         onResumeAutoFollow={onResumeAutoFollow}
       />,
     );
 
+    const resident = screen.getByRole('button', { name: '关注小麦' });
+    expect(resident).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(resident);
+    expect(onScope).toHaveBeenCalledWith({ kind: 'resident', id: 0 });
+    expect(screen.queryByRole('button', { name: /^图书馆 ·/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /^小麦 ·/ }));
+    expect(onScope).toHaveBeenCalledTimes(2);
+    expect(onScope).toHaveBeenLastCalledWith({ kind: 'resident', id: 0 });
     fireEvent.click(screen.getByRole('button', { name: '回到最新' }));
     expect(onResumeAutoFollow).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole('complementary', { name: '实时跟随 · 网页检索' })).toBeInTheDocument();
+    expect(screen.getByRole('complementary', { name: '工作空间 · 网页检索' })).toBeInTheDocument();
+  });
+
+  it('shows resident history before scrolling and keeps step selection inside that history', () => {
+    const onScope = vi.fn();
+    const resume = vi.fn();
+    const scope = { kind: 'resident', id: 0 } as const;
+    const executions = ['web_search', 'web_fetch', 'web_search'].map((toolName, i) => ({
+      toolName,
+      runId: 'run',
+      toolCallId: String(i),
+      stepId: String(i),
+      title: 'step ' + i,
+      detail: '',
+      status: 'completed' as const,
+      elapsed: '1s',
+      inputSummary: '',
+    }));
+    renderWorkbench(
+      <WorkbenchShell
+        state={{
+          runId: 'run',
+          title: '',
+          subtitle: '',
+          open: true,
+          scope,
+          executions,
+          sources: [],
+          activeView: 'tool_results',
+          followMode: 'pinned',
+          focusTarget: { kind: 'tool_call', runId: 'run', toolCallId: '2', stepId: '2' },
+        }}
+        onScope={onScope}
+        onResumeAutoFollow={resume}
+        onClose={vi.fn()}
+        onViewChange={vi.fn()}
+        onExecutionSelect={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole('button', { name: /小麦的记录 2 \/ 2/ })).toBeVisible();
+    expect(screen.getByRole('slider')).toHaveAttribute('aria-valuenow', '1');
+    fireEvent.click(screen.getByRole('button', { name: '上一步' }));
+    expect(onScope).toHaveBeenCalledWith({ ...scope, toolCallId: '0' });
+    fireEvent.click(screen.getByRole('button', { name: '关注小麦' }));
+    expect(resume).toHaveBeenCalledOnce();
   });
 
   it('lists deliverables and opens in-workbench preview from the card', async () => {
@@ -246,11 +297,11 @@ describe('Workbench views', () => {
       />,
     );
 
-    expect(screen.getByRole('tab', { name: '实时跟随' })).toBeVisible();
+    expect(screen.getByRole('tab', { name: '工作空间' })).toBeVisible();
     expect(screen.queryByRole('tab', { name: 'Context' })).not.toBeInTheDocument();
   });
 
-  it('shows tool summaries in 实时跟随 and opens file preview from the 文件 tab', async () => {
+  it('shows tool summaries in 工作空间 and opens file preview from the 文件 tab', async () => {
     renderWorkbench(
       <WorkbenchShell
         state={{
@@ -354,46 +405,49 @@ describe('Workbench views', () => {
       fileKind: 'xlsx' as const,
       mediaType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     },
-  ])('previews normalized $fileKind deliverables via preview API', async ({ fileName, fileKind, mediaType }) => {
-    renderWorkbench(
-      <WorkbenchShell
-        state={{
-          runId: 'run-office',
-          title: '交付文件',
-          subtitle: '1 个文件',
-          activeView: 'deliverables',
-          activityStatus: 'completed',
-          executions: [],
-          followMode: 'auto',
-          sources: [],
-          artifacts: [
-            {
-              artifactId: 'artifact-office',
-              fileId: 'file-office',
-              fileName,
-              mediaType,
-              fileKind,
-              size: 4096,
-              status: 'ready',
-              createdAt: '2026-09-21T09:00:01.000Z',
-            },
-          ],
-          open: true,
-        }}
-        onClose={() => undefined}
-        onViewChange={() => undefined}
-        onExecutionSelect={() => undefined}
-      />,
-    );
+  ])(
+    'previews normalized $fileKind deliverables via preview API',
+    async ({ fileName, fileKind, mediaType }) => {
+      renderWorkbench(
+        <WorkbenchShell
+          state={{
+            runId: 'run-office',
+            title: '交付文件',
+            subtitle: '1 个文件',
+            activeView: 'deliverables',
+            activityStatus: 'completed',
+            executions: [],
+            followMode: 'auto',
+            sources: [],
+            artifacts: [
+              {
+                artifactId: 'artifact-office',
+                fileId: 'file-office',
+                fileName,
+                mediaType,
+                fileKind,
+                size: 4096,
+                status: 'ready',
+                createdAt: '2026-09-21T09:00:01.000Z',
+              },
+            ],
+            open: true,
+          }}
+          onClose={() => undefined}
+          onViewChange={() => undefined}
+          onExecutionSelect={() => undefined}
+        />,
+      );
 
-    fireEvent.click(screen.getByText(fileName));
-    await waitFor(() => expect(screen.getByText('Hello')).toBeVisible());
-    expect(screen.getByRole('note')).toHaveTextContent(
-      AGENT_UI_COPY.deliverableBinaryFormatPreviewNotice,
-    );
-    expect(screen.queryByText(/暂不支持内联预览/u)).not.toBeInTheDocument();
-    expect(screen.getByRole('region', { name: `${fileName} 预览` })).toBeInTheDocument();
-  });
+      fireEvent.click(screen.getByText(fileName));
+      await waitFor(() => expect(screen.getByText('Hello')).toBeVisible());
+      expect(screen.getByRole('note')).toHaveTextContent(
+        AGENT_UI_COPY.deliverableBinaryFormatPreviewNotice,
+      );
+      expect(screen.queryByText(/暂不支持内联预览/u)).not.toBeInTheDocument();
+      expect(screen.getByRole('region', { name: `${fileName} 预览` })).toBeInTheDocument();
+    },
+  );
 
   it('previews image artifacts inline via preview URL', async () => {
     renderWorkbench(
@@ -455,7 +509,8 @@ describe('Workbench views', () => {
               artifactId: 'artifact-pptx',
               fileId: 'file-pptx',
               fileName: 'slides.pptx',
-              mediaType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+              mediaType:
+                'application/vnd.openxmlformats-officedocument.presentationml.presentation',
               fileKind: 'pptx' satisfies ArtifactRef['fileKind'],
               size: 4096,
               status: 'ready',
@@ -806,12 +861,9 @@ describe('Workbench views', () => {
       name: AGENT_UI_COPY.workbenchTabLabels.deliverables,
     });
 
-    const townTab = screen.getByRole('tab', { name: '小镇' });
+    expect(screen.queryByRole('tab', { name: '小镇' })).toBeNull();
     liveTab.focus();
     fireEvent.keyDown(liveTab, { key: 'ArrowRight' });
-    expect(onViewChange).toHaveBeenLastCalledWith('town');
-    expect(townTab).toHaveFocus();
-    fireEvent.keyDown(townTab, { key: 'ArrowRight' });
     expect(onViewChange).toHaveBeenCalledWith('deliverables');
     expect(deliverablesTab).toHaveFocus();
 

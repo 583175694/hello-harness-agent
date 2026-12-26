@@ -3,6 +3,51 @@ import { describe, expect, it } from 'vitest';
 import { ResearchProjectionCollector } from '../../../src/projection/research-projection.collector';
 
 describe('ResearchProjectionCollector', () => {
+  it('counts lines instead of section headings for whole-file reads', () => {
+    const collector = new ResearchProjectionCollector();
+    collector.recordFileReadCompleted({
+      toolCallId: 'read',
+      toolInput: { fileId: 'file', scope: 'file' },
+      completedAt: '2026-09-08T04:00:01.000Z',
+      durationMs: 10,
+      result: {
+        scope: 'file',
+        fileName: 'notes.txt',
+        mediaType: 'text/plain',
+        fileId: 'file',
+        lineCount: 2,
+        sizeTier: 'small',
+        content: 'one\ntwo',
+        incomplete: false,
+      },
+    });
+    expect(collector.snapshot().executions[0]?.resultCount).toBe(2);
+  });
+
+  it('retains image search results in the execution snapshot', () => {
+    const collector = new ResearchProjectionCollector();
+    const results = [
+      {
+        id: '1',
+        provider: 'pexels',
+        url: '/api/media/images/pexels-1.jpg',
+        width: 800,
+        height: 600,
+      },
+    ];
+    collector.recordImageSearchCompleted({
+      toolCallId: 'img',
+      toolInput: { query: '上海' },
+      completedAt: '2026-09-08T04:00:01.000Z',
+      durationMs: 1000,
+      result: { query: '上海', providers: ['pexels'], results },
+    });
+    expect(collector.snapshot().executions[0]).toMatchObject({
+      resultCount: 1,
+      imageResults: results,
+    });
+  });
+
   it('marks a source used after normalizing URLs mentioned in the final answer', () => {
     const collector = new ResearchProjectionCollector();
     collector.recordSearchCompleted({

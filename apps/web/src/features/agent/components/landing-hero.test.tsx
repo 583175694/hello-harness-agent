@@ -11,7 +11,7 @@ import { LandingLandscapeArt } from './landing-landscape-art';
 
 describe('LandingHero', () => {
   afterEach(() => {
-    resetLandingLandscapePreference();
+    act(() => { resetLandingLandscapePreference(); });
   });
 
   it('formats Chinese date, weekday, and greeting for morning, noon, and evening', () => {

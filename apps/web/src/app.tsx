@@ -1,3 +1,4 @@
+import { WorkspaceCall, focusedCall } from './features/agent/model/workspace-focus';
 import {
   changePanel,
   reconcilePanel,
@@ -8,7 +9,6 @@ import {
   type WebSession,
 } from './features/agent/model/workbench-interaction';
 import { openPolicy } from './features/agent/model/workbench-open-policy';
-import { hasContent } from './features/agent/model/workbench-selection';
 import { savePanel, restorePanel, clearPanels } from './features/agent/model/workbench-storage';
 import {
   Ellipsis,
@@ -34,7 +34,8 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 
-import { observeRunConnection } from '@harness/agent-conversation';
+import { extractTrailingAutoSourceSection } from './features/agent/model/message-sources';
+import { observeRunConnection, presentAssistantBlocks } from '@harness/agent-conversation';
 import {
   applyRunEventToSession,
   applyRunSnapshotToSession,
@@ -410,7 +411,24 @@ export function workbenchFromPersistedMessage(
   if (!metadata.success) return undefined;
   const executions = metadata.data.agent?.executions ?? [];
   const sources = metadata.data.agent?.sources ?? [];
+  const delivery = message.deliveryStatus ?? metadata.data.deliveryStatus;
+  const terminal = delivery === 'streaming' ? 'running' : delivery;
+  const sourceSummaries = metadata.data.agent?.sourceSummaries ?? [];
+  const summarySourceViews: SourceView[] = sourceSummaries.map((source) => ({
+    id: source.id,
+    title: source.title,
+    domain: source.domain,
+    url: source.url,
+    excerpt: '',
+    time: '',
+    kind: source.kind,
+    used: source.used,
+  }));
   const contentBlocks = metadata.data.blocks ?? [];
+  // Keep legacy citations addressable on their original turn, even without a run detail.
+  const legacy = extractTrailingAutoSourceSection(
+    presentAssistantBlocks(contentBlocks).finalText || message.content,
+  ).extractedSources;
   const detailRef = metadata.data.agent?.detailRef;
   const toolCallCount = metadata.data.agent?.toolCallCount ?? 0;
   const hasToolActivity = contentBlocks.some((block) => block.type === 'tool_activity');
@@ -432,11 +450,19 @@ export function workbenchFromPersistedMessage(
   if (
     !executions.length &&
     !sources.length &&
+    !sourceSummaries.length &&
+    !legacy.length &&
     !hasToolActivity &&
     !metadata.data.plan &&
     !artifactBlocks.length
   )
     return undefined;
+  function withLegacy(items: SourceView[]) {
+    const urls = new Set(items.map((item) => item.url));
+    return items.concat(legacy.filter((item) => !urls.has(item.url)).map((item) => ({
+      ...item, excerpt: '', time: '',
+    })));
+  }
   const runIdForWorkbench = detailRef ?? message.runId;
   if (!executions.length && runIdForWorkbench && (hasToolActivity || toolCallCount > 0)) {
     const fallbackExecutions = toolCallViewsFromActivityBlocks(contentBlocks, runIdForWorkbench);
@@ -447,11 +473,11 @@ export function workbenchFromPersistedMessage(
         ? `${fallbackExecutions.length} 次调用`
         : '正在加载工具详情…',
       activeView: 'tool_results',
-      activityStatus: fallbackExecutions.some((item) => item.status === 'running')
+      activityStatus: terminal ?? (fallbackExecutions.some((item) => item.status === 'running')
         ? 'running'
-        : 'completed',
+        : 'completed'),
       executions: fallbackExecutions,
-      sources: [],
+      sources: withLegacy(summarySourceViews),
       followMode: 'auto',
       open: false,
       ...(metadata.data.plan ? { plan: metadata.data.plan } : {}),
@@ -462,46 +488,48 @@ export function workbenchFromPersistedMessage(
   const cancelledCount = executions.filter((execution) => execution.status === 'cancelled').length;
   let clueIndex = 0;
   let candidateIndex = 0;
-  const sourceViews = sources.map((source) => {
-    if (source.kind === 'fetched') {
-      candidateIndex += 1;
-      return {
-        id: `F${candidateIndex}`,
-        title: source.title,
-        domain: sourceDomain(source.finalUrl),
-        url: source.finalUrl,
-        excerpt: source.passages[0]?.text ?? '已读取网页，但没有匹配当前问题的原文片段。',
-        time: new Date(source.retrievedAt).toLocaleString('zh-CN'),
-        kind: 'fetched' as const,
-        used: source.used,
-        author: source.author,
-        publishedAt: source.publishedAt,
-        contentType: source.contentType,
-        cacheStatus: source.cacheStatus,
-        truncated: source.truncated,
-        passages: source.passages,
-        provenance: source.provenance,
-        requestedUrl: source.requestedUrl,
-        normalizedUrl: source.normalizedUrl,
-        contentHash: source.contentHash,
-        toolCallIds: source.toolCallIds,
-      };
-    }
-    clueIndex += 1;
-    return {
-      id: `R${clueIndex}`,
-      title: source.title,
-      domain: source.domain,
-      url: source.url,
-      excerpt: source.snippet,
-      time: new Date(source.retrievedAt).toLocaleString('zh-CN'),
-      provider: source.provider,
-      kind: 'clue' as const,
-      used: source.used,
-      provenance: source.provenance,
-      toolCallIds: source.toolCallIds,
-    };
-  });
+  const sourceViews: SourceView[] = sources.length
+    ? sources.map((source) => {
+        if (source.kind === 'fetched') {
+          candidateIndex += 1;
+          return {
+            id: `F${candidateIndex}`,
+            title: source.title,
+            domain: sourceDomain(source.finalUrl),
+            url: source.finalUrl,
+            excerpt: source.passages[0]?.text ?? '已读取网页，但没有匹配当前问题的原文片段。',
+            time: new Date(source.retrievedAt).toLocaleString('zh-CN'),
+            kind: 'fetched' as const,
+            used: source.used,
+            author: source.author,
+            publishedAt: source.publishedAt,
+            contentType: source.contentType,
+            cacheStatus: source.cacheStatus,
+            truncated: source.truncated,
+            passages: source.passages,
+            provenance: source.provenance,
+            requestedUrl: source.requestedUrl,
+            normalizedUrl: source.normalizedUrl,
+            contentHash: source.contentHash,
+            toolCallIds: source.toolCallIds,
+          };
+        }
+        clueIndex += 1;
+        return {
+          id: `R${clueIndex}`,
+          title: source.title,
+          domain: source.domain,
+          url: source.url,
+          excerpt: source.snippet,
+          time: new Date(source.retrievedAt).toLocaleString('zh-CN'),
+          provider: source.provider,
+          kind: 'clue' as const,
+          used: source.used,
+          provenance: source.provenance,
+          toolCallIds: source.toolCallIds,
+        };
+      })
+    : summarySourceViews;
   const header = workbenchHeader(executions, sourceViews);
   const artifacts = artifactRefsFromAssistantBlocks(artifactBlocks).map((a) => ({
     ...a,
@@ -512,9 +540,18 @@ export function workbenchFromPersistedMessage(
     title: header.title,
     subtitle: header.subtitle,
     activeView: 'tool_results',
-    activityStatus: persistedActivityStatus(completedCount, cancelledCount, executions.length),
+    activityStatus: terminal ?? (executions.length
+      ? persistedActivityStatus(completedCount, cancelledCount, executions.length)
+      : 'completed'),
     executions: executions.map((execution) => {
       const input = asToolCopyInput(execution.input);
+      let artifactId = execution.artifactId;
+      // Older snapshots only recorded the requested filename.
+      if (!artifactId && execution.status === 'completed' &&
+          (execution.toolName === 'create_file' || execution.toolName === 'create_report' || execution.toolName === 'ppt_export')) {
+        const matches = artifacts.filter((item) => item.fileName === execution.input.fileName);
+        if (matches.length === 1) artifactId = matches[0]!.artifactId;
+      }
       const publicName = execution.toolName === 'external_tool' ? execution.publicName : undefined;
       const displayToolName = resolveActivityToolName(execution.toolName, publicName);
       const terminal =
@@ -533,6 +570,7 @@ export function workbenchFromPersistedMessage(
         runId: message.runId ?? message.id,
         stepId: execution.toolCallId,
         toolName: displayToolName,
+        ...(execution.toolName === 'external_tool' ? { isExternal: true } : {}),
         title: streamToolTitle({
           toolName: execution.toolName,
           input: execution.input,
@@ -540,6 +578,8 @@ export function workbenchFromPersistedMessage(
         }),
         detail: persistedToolDetail(execution.status, displayToolName),
         status: execution.status,
+        startedAt: execution.startedAt,
+        durationMs: execution.durationMs,
         elapsed: formatToolDuration(execution.durationMs),
         inputSummary: streamToolInputSummary({
           toolName: execution.toolName,
@@ -577,21 +617,17 @@ export function workbenchFromPersistedMessage(
             }
           : {}),
         resultCount: execution.resultCount,
+        ...(execution.toolName === 'image_search' && execution.imageResults
+          ? { imageResults: execution.imageResults }
+          : {}),
         sourceCount:
           execution.toolName === 'web_fetch' ? execution.succeededCount : execution.resultCount,
-        ...(execution.status === 'completed' &&
-        (execution.toolName === 'create_file' ||
-          execution.toolName === 'create_report' ||
-          execution.toolName === 'ppt_export')
-          ? (() => {
-              const matched = artifacts.find((item) => item.fileName === execution.input.fileName);
-              return matched ? { artifactId: matched.artifactId } : {};
-            })()
-          : {}),
+        ...(execution.previewArtifactId ? { previewArtifactId: execution.previewArtifactId } : {}),
+        ...(artifactId ? { artifactId } : {}),
       };
     }),
     followMode: 'auto',
-    sources: sourceViews,
+    sources: withLegacy(sourceViews),
     ...(artifacts.length ? { artifacts } : {}),
     ...(metadata.data.plan ? { plan: metadata.data.plan } : {}),
     open: false,
@@ -624,15 +660,31 @@ export function mergeWorkbenchDeliverables(
   previous?: WorkbenchState,
   options?: { artifactSeries?: ArtifactSeriesRef[] },
 ): WorkbenchState {
-  const artifactSeries = options?.artifactSeries?.length
+  const seriesSnapshot = options?.artifactSeries?.length
     ? options.artifactSeries
     : workbench.artifactSeries?.length
       ? workbench.artifactSeries
       : previous?.artifactSeries;
+  // A tool can deliver a new current version before the session refresh arrives.
+  // Only advance a known series, never regress it on an older snapshot.
+  const candidates = [...(previous?.artifacts ?? []), ...(workbench.artifacts ?? [])];
+  const artifactSeries = seriesSnapshot?.map((series) => {
+    let latest: ArtifactRef | undefined;
+    const known = Math.max(0, ...series.versions.map((v) => v.versionNumber ?? 0));
+    for (const file of candidates) {
+      if (file.seriesId !== series.seriesId || !file.isCurrent || file.status !== 'ready') continue;
+      if ((file.versionNumber ?? 0) > (latest?.versionNumber ?? known)) latest = file;
+    }
+    if (!latest) return series;
+    return {
+      ...series,
+      currentArtifactId: latest.artifactId,
+      versions: [...series.versions.map((v) => ({ ...v, isCurrent: false })), latest],
+    };
+  });
   const byId = new Map<string, ArtifactRef>();
   for (const artifact of [
-    ...(previous?.artifacts ?? []),
-    ...(workbench.artifacts ?? []),
+    ...candidates,
     ...(artifactSeries?.flatMap((series) => series.versions) ?? []),
   ]) {
     byId.set(artifact.artifactId, artifact);
@@ -661,7 +713,7 @@ function collectedArtifactFromCommandResult(
 function liveToolOutputPreview(
   event: Extract<ToolStreamEvent, { type: 'tool.completed' }>,
 ): { preview: string; truncated: boolean } | undefined {
-  if (event.toolName === 'bash' || event.toolName === 'web_search') {
+  if (event.toolName === 'bash' || event.toolName === 'web_search' || event.toolName === 'image_search') {
     return undefined;
   }
   if (event.toolName === 'web_fetch') {
@@ -752,7 +804,9 @@ export function applyToolEvent(
       toolCallId: event.toolCallId,
       runId: event.messageId,
       stepId: event.toolCallId,
+      startedAt: event.startedAt,
       toolName: displayToolName,
+      ...(event.toolName === 'external_tool' ? { isExternal: true } : {}),
       title: streamToolTitle({
         toolName: event.toolName,
         input: event.input,
@@ -811,7 +865,7 @@ export function applyToolEvent(
   const completedPptExport =
     completedEvent?.toolName === 'ppt_export' ? completedEvent : undefined;
   const completedExecuteCommand =
-    completedEvent?.toolName === 'execute_command' &&
+    (completedEvent?.toolName === 'execute_command' || completedEvent?.toolName === 'bash') &&
     collectedArtifactFromCommandResult(completedEvent.result)
       ? completedEvent
       : undefined;
@@ -852,6 +906,7 @@ export function applyToolEvent(
           detail: completedEvent
             ? liveCompletedDetail(completedEvent.toolName)
             : (cancelledEvent?.detail ?? failedEvent?.detail ?? '工具执行失败'),
+          durationMs: event.durationMs,
           elapsed: formatToolDuration(event.durationMs),
           ...(completedEvent?.toolName === 'bash'
             ? {
@@ -875,7 +930,7 @@ export function applyToolEvent(
                 fileSearchCount: completedFileSearch?.result.matches.length,
                 fileReadLineCount:
                   completedFileRead?.result.scope === 'file'
-                    ? undefined
+                    ? completedFileRead.result.lineCount
                     : (completedFileRead?.result.lines.length ??
                       completedFileReadLines?.result.lines.length),
                 fileName: completedCreateFile?.result.file.fileName,
@@ -887,7 +942,7 @@ export function applyToolEvent(
                     }
                   : undefined,
                 searchResultCount:
-                  completedEvent.toolName === 'web_search'
+                  completedEvent.toolName === 'web_search' || completedEvent.toolName === 'image_search'
                     ? completedEvent.result.results.length
                     : 0,
                 toolSearch:
@@ -932,6 +987,9 @@ export function applyToolEvent(
           ...(completedArtifactRef ? { artifactId: completedArtifactRef.artifactId } : {}),
           ...(completedPptExport?.result.preview
             ? { previewArtifactId: completedPptExport.result.preview.artifact.artifactId }
+            : {}),
+          ...(completedEvent?.toolName === 'image_search'
+            ? { imageResults: completedEvent.result.results }
             : {}),
           resultCount,
           sourceCount,
@@ -1657,7 +1715,7 @@ function PersistentAgentApp() {
     const update =
       event.type === 'plan.updated'
         ? 'plan'
-        : event.type === 'tool.completed'
+        : event.type === 'tool.started' || event.type === 'tool.completed'
           ? 'tool'
           : event.type === 'run.completed'
             ? 'completed'
@@ -2953,7 +3011,7 @@ function PersistentAgentApp() {
     ? (pendingInputsBySession[selectedSessionId] ?? EMPTY_PENDING_INPUTS)
     : EMPTY_PENDING_INPUTS;
   const panelState = visibleWorkbench(uiState);
-  const workbenchPresent = hasContent(panelState);
+  const workbenchPresent = Boolean(panelState);
   const workbenchOpen = Boolean(panelState?.open && workbenchPresent);
   const { sessionSidebarOpen, toggleSessionSidebar } = useWorkbenchSidebar(workbenchOpen);
   const hasRunningTask =
@@ -3023,7 +3081,7 @@ function PersistentAgentApp() {
         const currentId = selectedSessionIdRef.current;
         if (!currentId) return;
         const current = sessionStatesRef.current[currentId];
-        if (!current || !hasContent(visibleWorkbench(current))) return;
+        if (!current || !visibleWorkbench(current)) return;
         event.preventDefault();
         dispatchPanel({ type: visibleWorkbench(current)?.open ? 'close' : 'open' }, currentId);
         return;
@@ -3240,6 +3298,7 @@ function PersistentAgentApp() {
                   onClick={openCurrentWorkbenchPanel}
                 />
               </header>
+              <WorkspaceCall.Provider value={focusedCall(panelState)}>
               <Conversation
                 scopeKey={selectedSessionId ?? 'draft'}
                 sessionId={selectedSessionId}
@@ -3474,6 +3533,7 @@ function PersistentAgentApp() {
                   void handleApprovalResponse(interruptId, decisions)
                 }
               />
+              </WorkspaceCall.Provider>
             </section>
           }
           workbench={
@@ -3487,7 +3547,7 @@ function PersistentAgentApp() {
 
                 onDownloadAll={
                   selectedSessionId
-                    ? () => downloadSessionArtifactsBundle(selectedSessionId)
+                    ? (selection) => downloadSessionArtifactsBundle(selectedSessionId, selection)
                     : undefined
                 }
                 onReviseArtifact={beginArtifactRevision}
@@ -3499,6 +3559,7 @@ function PersistentAgentApp() {
                     target: { kind: 'artifact', artifactId, runId: panelState.runId },
                   })
                 }
+                onScope={(scope) => dispatchPanel({ type: 'scope', scope })}
                 onViewChange={(view) => dispatchPanel({ type: 'tab', view })}
                 onExecutionSelect={(tool) =>
                   dispatchPanel({
@@ -3511,6 +3572,7 @@ function PersistentAgentApp() {
                     },
                   })
                 }
+                onReturnToDesk={() => dispatchPanel({ type: 'desk' })}
                 onResumeAutoFollow={() => dispatchPanel({ type: 'latest' })}
                 onClose={() => dispatchPanel({ type: 'close' })}
               />
@@ -3658,7 +3720,7 @@ export function AppShell({ previewState }: { previewState?: AgentUiState }) {
 
   const serviceLabel = SERVICE_STATE_LABELS[serviceState];
   const panelState = visibleWorkbench(uiState);
-  const workbenchPresent = hasContent(panelState);
+  const workbenchPresent = Boolean(panelState);
   const workbenchOpen = Boolean(panelState?.open && workbenchPresent);
   const { sessionSidebarOpen, toggleSessionSidebar } = useWorkbenchSidebar(workbenchOpen);
   const previewWaitingForUser =
@@ -3754,6 +3816,7 @@ export function AppShell({ previewState }: { previewState?: AgentUiState }) {
                   onClick={openWorkbenchPanel}
                 />
               </header>
+              <WorkspaceCall.Provider value={focusedCall(panelState)}>
               <Conversation
                 scopeKey="preview"
                 state={
@@ -3808,6 +3871,7 @@ export function AppShell({ previewState }: { previewState?: AgentUiState }) {
                   }));
                 }}
               />
+              </WorkspaceCall.Provider>
             </section>
           }
           workbench={
@@ -3826,6 +3890,7 @@ export function AppShell({ previewState }: { previewState?: AgentUiState }) {
                     target: { kind: 'artifact', artifactId, runId: panelState.runId },
                   })
                 }
+                onScope={(scope) => dispatchPanel({ type: 'scope', scope })}
                 onViewChange={(view) => dispatchPanel({ type: 'tab', view })}
                 onExecutionSelect={(tool) =>
                   dispatchPanel({
@@ -3838,6 +3903,7 @@ export function AppShell({ previewState }: { previewState?: AgentUiState }) {
                     },
                   })
                 }
+                onReturnToDesk={() => dispatchPanel({ type: 'desk' })}
                 onResumeAutoFollow={() => dispatchPanel({ type: 'latest' })}
                 onClose={() => dispatchPanel({ type: 'close' })}
               />

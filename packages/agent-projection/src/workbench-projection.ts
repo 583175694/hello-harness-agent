@@ -166,6 +166,9 @@ export function workbenchFromPersistedMessage(message) {
                     errorDetail: execution.error?.detail,
                 }),
                 resultCount: execution.resultCount,
+                ...(execution.toolName === 'image_search' && execution.imageResults
+                  ? { imageResults: execution.imageResults }
+                  : {}),
                 sourceCount: execution.toolName === 'web_fetch' ? execution.succeededCount : execution.resultCount,
             };
         }),
@@ -264,11 +267,14 @@ export function applyToolEvent(current, event, open, currentUserUrls = new Set()
                     pptExport: completedPptExport
                         ? { status: completedPptExport.result.status, fileName: completedPptExport.result.file.fileName }
                         : undefined,
-                    searchResultCount: completedEvent.toolName === 'web_search'
+                    searchResultCount: completedEvent.toolName === 'web_search' || completedEvent.toolName === 'image_search'
                         ? completedEvent.result.results.length
                         : 0,
                 })
                 : (cancelledEvent?.detail ?? failedEvent?.detail),
+            ...(completedEvent?.toolName === 'image_search'
+              ? { imageResults: completedEvent.result.results }
+              : {}),
             resultCount,
             sourceCount,
         }

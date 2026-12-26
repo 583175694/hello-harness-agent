@@ -476,7 +476,7 @@ export class ArtifactsService {
         const advanced = await tx.artifactSeries.updateMany({ where: { id: source.seriesId, currentArtifactId: expectedCurrentArtifactId }, data: { currentArtifactId: artifactId } });
         if (advanced.count !== 1) throw new ConflictException({ code: AGENT_ERROR_CODES.artifactRestoreConflict, detail: '当前版本已变化，请确认最新版本后重试恢复。' });
         const created = await tx.artifact.findUniqueOrThrow({ where: { id: artifactId }, include: { file: true, series: true } });
-        await tx.message.update({ where: { id: assistantMessageId }, data: { metadata: { deliveryStatus: 'completed', runId, blocks: [{ type: 'artifact', ...this.toRef(created) }] } as Prisma.InputJsonValue } });
+        await tx.message.update({ where: { id: assistantMessageId }, data: { metadata: { deliveryStatus: 'completed', runId, blocks: [{ id: `artifact-${artifactId}`, type: 'artifact', ...this.toRef(created) }] } as Prisma.InputJsonValue } });
         await tx.session.update({ where: { id: source.sessionId }, data: { updatedAt: now } });
         return created;
       });
@@ -657,7 +657,11 @@ export class ArtifactsService {
     };
   }
 
-  async downloadSessionBundle(userId: string, sessionId: string) {
+  async downloadSessionBundle(
+    userId: string,
+    sessionId: string,
+    selection?: { runId: string; ids: string[] },
+  ) {
     const session = await this.prisma.session.findFirst({
       where: { id: sessionId, userId },
       select: { id: true, title: true },
@@ -671,15 +675,16 @@ export class ArtifactsService {
         userId,
         status: 'ready',
         currentFor: { isNot: null },
+        ...(selection ? { runId: selection.runId, id: { in: selection.ids } } : {}),
       },
       orderBy: { createdAt: 'asc' },
       include: { file: true },
     });
     const ready = artifacts.filter((item) => item.file.originalKey);
-    if (!ready.length) {
+    if (!ready.length || (selection && ready.length !== selection.ids.length)) {
       throw new BadRequestException({
         code: AGENT_ERROR_CODES.fileNotReady,
-        detail: '当前会话暂无可打包下载的文件。',
+        detail: selection ? '文件列表已变化，请刷新后重试。' : '当前会话暂无可打包下载的文件。',
       });
     }
     const entries = await Promise.all(

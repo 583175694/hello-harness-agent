@@ -1,8 +1,12 @@
 import type { AgentUiState, WorkbenchFocusTarget, WorkbenchState, WorkspaceView } from './types';
 import { byRun, hasContent, runOutputs } from './workbench-selection';
+import { active, assignment } from '../components/town/projection';
 import { openPolicy } from './workbench-open-policy';
 
+export type SpaceScope = { kind: 'resident'; id: number; toolCallId?: string };
+export type SpaceState = WorkbenchState & { scope?: SpaceScope };
 export type Panel = Pick<WorkbenchState, 'open' | 'activeView' | 'followMode' | 'focusTarget'> & {
+  scope?: SpaceScope;
   viewingRunId: string;
   openedFor?: string;
   seenCalls?: string[];
@@ -12,7 +16,8 @@ export type Panel = Pick<WorkbenchState, 'open' | 'activeView' | 'followMode' | 
 };
 export type WebSession = AgentUiState & { panel?: Panel };
 export type PanelAction =
-  | { type: 'open' | 'close' | 'latest' | 'all' }
+  | { type: 'open' | 'close' | 'latest' | 'all' | 'desk' }
+  | { type: 'scope'; scope: SpaceScope }
   | { type: 'tab'; view: WorkspaceView }
   | { type: 'focus'; target: WorkbenchFocusTarget };
 
@@ -42,7 +47,7 @@ function follow(w: WorkbenchState, view: WorkspaceView, openedFor?: string): Pan
   };
 }
 
-export function visibleWorkbench(s: WebSession): WorkbenchState | undefined {
+export function visibleWorkbench(s: WebSession): SpaceState | undefined {
   const p = s.panel;
   const current = s.workbench;
   if (!p) return current;
@@ -59,16 +64,24 @@ export function visibleWorkbench(s: WebSession): WorkbenchState | undefined {
     )
       target = undefined;
   } else if (target?.runId !== w.runId) target = undefined;
-  const hasFiles = files?.length || series?.length || w.report;
+  if (p.scope) {
+    const calls = w.executions.filter(
+      (t) => t.runId === w.runId && assignment(t)[0] === p.scope?.id,
+    );
+    const { toolCallId } = p.scope;
+    const tool =
+      calls.find((t) => t.toolCallId === toolCallId) ?? calls.findLast(active) ?? calls.at(-1);
+    target = tool
+      ? { kind: 'tool_call', runId: w.runId, toolCallId: tool.toolCallId, stepId: tool.stepId }
+      : undefined;
+  }
   return {
     ...w,
     artifacts: files,
     artifactSeries: series,
-    open: p.open && hasContent({ ...w, artifacts: files, artifactSeries: series }),
-    activeView:
-      hasFiles && (p.activeView === 'deliverables' || (!w.executions.length && !w.sources.length))
-        ? 'deliverables'
-        : 'tool_results',
+    open: p.open,
+    activeView: p.activeView,
+    scope: p.scope,
     followMode: p.followMode,
     focusTarget: target,
   };
@@ -95,9 +108,44 @@ export function changePanel(s: WebSession, action: PanelAction): WebSession {
   if (action.type === 'close')
     return { ...s, panel: { ...p, open: false }, autoOpenSuppressedRunIds: [run] };
   if (action.type === 'open') {
+    if (!hasContent(w)) return { ...s, panel: follow(w, 'tool_results') };
     if (!s.panel && runOutputs(w).length) return { ...s, panel: follow(w, 'deliverables') };
     return { ...s, panel: { ...p, open: true } };
   }
+  if (action.type === 'desk') {
+    if (p.viewingRunId !== w.runId) {
+      return {
+        ...s,
+        panel: {
+          ...baseline(w),
+          viewingRunId: p.viewingRunId,
+          openedFor: p.openedFor,
+          open: true,
+          activeView: 'tool_results',
+          followMode: 'pinned',
+        },
+      };
+    }
+    return { ...s, panel: follow(w, 'tool_results', p.openedFor) };
+  }
+  if (
+    (action.type === 'tab' && action.view === 'tool_results') ||
+    (action.type === 'latest' && p.activeView === 'tool_results')
+  )
+    return { ...s, panel: follow(w, 'tool_results', p.openedFor) };
+  if (action.type === 'scope')
+    return {
+      ...s,
+      panel: {
+        ...baseline(w),
+        viewingRunId: viewed.runId,
+        openedFor: p.openedFor,
+        open: true,
+        activeView: 'tool_results',
+        followMode: 'pinned',
+        scope: action.scope,
+      },
+    };
   if (action.type === 'latest')
     return {
       ...s,
@@ -177,6 +225,14 @@ export function reconcilePanel(
   const w = next.workbench;
   let p = prev.panel;
   if (!w) return { ...next, panel: p };
+  // Pins protect reading within a turn, including a deliberate look back at history.
+  // A newly started run takes over an open workspace before its first tool arrives.
+  const newRun = update === 'start' || (update === 'restore' && prev.workbench?.runId !== w.runId);
+  if (p?.open && p.activeView === 'tool_results' && (newRun || p.followMode === 'auto'))
+    return {
+      ...next,
+      panel: !newRun && p.viewingRunId === w.runId ? p : follow(w, 'tool_results', w.runId),
+    };
   if (p && (!p.open || p.followMode === 'auto') && p.viewingRunId !== w.runId) p = undefined;
   if (p && p.viewingRunId !== w.runId && !byRun(next, p.viewingRunId)) p = undefined;
   if (p?.followMode === 'pinned' && p.baselineRun !== w.runId) p = { ...p, ...baseline(w) };

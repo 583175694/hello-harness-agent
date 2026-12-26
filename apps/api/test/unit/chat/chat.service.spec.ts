@@ -293,8 +293,11 @@ describe('ChatService streamPrepared', () => {
     const { service } = makeService(providerCreate, registry);
     const prepared = makePrepared({ messages: [{ role: 'user', content: 'search the web' }] });
     const onTranscriptItem = vi.fn();
+    const onProjection = vi.fn();
     prepared.onTranscriptItem = onTranscriptItem;
-    const events = await collect(service.streamPrepared(prepared));
+    const events = await collect(
+      service.streamPrepared(prepared, undefined, { onProjection }),
+    );
 
     expect(events).toEqual(
       expect.arrayContaining([
@@ -322,9 +325,16 @@ describe('ChatService streamPrepared', () => {
       reasoning: string;
     };
     expect(finalTranscript).toMatchObject({ role: 'assistant', reasoning: '最终推理' });
-    expect(finalTranscript.content).toContain('检索完成。');
-    expect(finalTranscript.content).toContain('https://example.com/');
+    expect(finalTranscript.content).toBe('检索完成。');
+    expect(finalTranscript.content).not.toContain('### 搜索线索');
+    expect(finalTranscript.content).not.toContain('https://example.com/');
     expect(finalTranscript.content).not.toContain('我先检索。');
+    const lastProjection = onProjection.mock.calls.at(-1)?.[0] as {
+      sources?: Array<{ url?: string }>;
+    };
+    expect(lastProjection?.sources).toEqual(
+      expect.arrayContaining([expect.objectContaining({ url: 'https://example.com/' })]),
+    );
   });
 
   it('reports a failed tool call and still completes the model answer', async () => {

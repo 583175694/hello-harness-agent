@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import {WorkspaceCall} from '../model/workspace-focus';
+import { useContext, useEffect, useState } from 'react';
 import {
   CircleAlert,
   Clock3,
@@ -157,6 +158,7 @@ export function AgentChainOfThought({
   finalOutputVisible?: boolean;
   onFocusWorkbench: (target: WorkbenchFocusTarget) => void;
 }) {
+  const selected=useContext(WorkspaceCall);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!running) return;
@@ -215,6 +217,7 @@ export function AgentChainOfThought({
               className={`agent-chain-tool${mcpStep ? ' agent-chain-tool--mcp' : ''}`}
               type="button"
               key={item.block.id}
+              aria-current={selected && selected.runId===workbench?.runId && selected.toolCallId===item.block.toolCallId?'step':undefined}
               disabled={!workbench}
               aria-label={`${toolTitle}，${toolStatusLabel(item.block.status)}`}
               title={mcpStep ? toolTitle : undefined}

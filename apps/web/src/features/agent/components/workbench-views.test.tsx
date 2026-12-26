@@ -7,12 +7,8 @@ import type { ArtifactRef } from '@harness/agent-protocol';
 import type * as ClientModule from '../../../api/client';
 
 import { ConfirmProvider } from '../../../components/ui/confirm-provider';
-import { toast } from '../../../components/ui/toast';
 import { AGENT_UI_COPY } from '../config/ui.constants';
-import {
-  DeliverableMarkdownPanel,
-  extractMarkdownHeadings,
-} from './deliverable-document-preview';
+import { DeliverableMarkdownPanel, extractMarkdownHeadings } from './deliverable-document-preview';
 import { WorkbenchShell, workbenchAsideAriaLabel } from './workbench-views';
 
 vi.mock('../../../api/client', async (importOriginal) => {
@@ -33,15 +29,35 @@ function renderWorkbench(ui: ReactElement) {
 }
 
 describe('Workbench views', () => {
+  it.each([
+    ['failed', '运行失败'], ['cancelled', '已取消'], ['paused', '已暂停'],
+    ['waiting_for_user', '等待你确认'], ['completed', '未完成'],
+  ] as const)('distinguishes unfinished plan steps when the run is %s', (activityStatus, label) => {
+    renderWorkbench(
+      <WorkbenchShell
+        state={{
+          runId: 'run', title: '', subtitle: '', open: true, executions: [], sources: [],
+          activeView: 'tool_results', followMode: 'auto', activityStatus,
+          plan: { plan: [{ step: '继续核对', status: 'pending' }] },
+        }}
+        onClose={vi.fn()} onViewChange={vi.fn()} onExecutionSelect={vi.fn()}
+      />,
+    );
+    const plan = within(screen.getByRole('region', { name: '任务计划' }));
+    expect(plan.getByText(label)).toBeVisible();
+    expect(plan.queryByText('全部计划步骤已完成')).toBeNull();
+  });
+
   it('derives aside aria-label from the active tab', () => {
-    expect(
-      workbenchAsideAriaLabel({ activeView: 'deliverables', title: '网页检索' }),
-    ).toBe('文件 · 网页检索');
-    expect(workbenchAsideAriaLabel({ activeView: 'tool_results', title: '' })).toBe('实时跟随');
+    expect(workbenchAsideAriaLabel({ activeView: 'deliverables', title: '网页检索' })).toBe(
+      '文件 · 网页检索',
+    );
+    expect(workbenchAsideAriaLabel({ activeView: 'tool_results', title: '' })).toBe('工作空间');
   });
 
   it('shows follow pin and resume when the user pinned an older step', () => {
     const onResumeAutoFollow = vi.fn();
+    const onScope = vi.fn();
     renderWorkbench(
       <WorkbenchShell
         state={{
@@ -87,13 +103,167 @@ describe('Workbench views', () => {
         onClose={() => undefined}
         onViewChange={() => undefined}
         onExecutionSelect={() => undefined}
+        onScope={onScope}
         onResumeAutoFollow={onResumeAutoFollow}
       />,
     );
 
+    const resident = screen.getByRole('button', { name: '关注小麦' });
+    expect(resident).toHaveAttribute('aria-pressed', 'true');
+    // Clicking the highlighted resident while in tool detail exits detail and selects the resident desk.
+    fireEvent.click(resident);
+    expect(onScope).toHaveBeenCalledTimes(1);
+    expect(onScope).toHaveBeenLastCalledWith({ kind: 'resident', id: 0 });
+    expect(screen.queryByRole('button', { name: /^图书馆 ·/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /^小麦 ·/ }));
+    expect(onScope).toHaveBeenCalledTimes(2);
+    expect(onScope).toHaveBeenLastCalledWith({ kind: 'resident', id: 0 });
+    expect(onResumeAutoFollow).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: /^小悠 ·/ }));
+    expect(onScope).toHaveBeenCalledTimes(3);
+    expect(onScope).toHaveBeenLastCalledWith({ kind: 'resident', id: 1 });
     fireEvent.click(screen.getByRole('button', { name: '回到最新' }));
     expect(onResumeAutoFollow).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole('complementary', { name: '实时跟随 · 网页检索' })).toBeInTheDocument();
+    expect(screen.getByRole('complementary', { name: '工作空间 · 网页检索' })).toBeInTheDocument();
+  });
+
+  it('renders resident desk in-place and drills into execution log and step detail', () => {
+    const onScope = vi.fn();
+    const onExecutionSelect = vi.fn();
+    const resume = vi.fn();
+    const scope = { kind: 'resident', id: 0 } as const;
+    const executions = ['web_search', 'web_fetch', 'web_search'].map((toolName, i) => ({
+      toolName,
+      runId: 'run',
+      toolCallId: String(i),
+      stepId: String(i),
+      title: 'step ' + i,
+      detail: '',
+      status: 'completed' as const,
+      elapsed: '1s',
+      inputSummary: 'query ' + i,
+    }));
+    renderWorkbench(
+      <WorkbenchShell
+        state={{
+          runId: 'run',
+          title: '',
+          subtitle: '',
+          open: true,
+          scope,
+          executions,
+          sources: [],
+          activeView: 'tool_results',
+          followMode: 'pinned',
+          focusTarget: { kind: 'tool_call', runId: 'run', toolCallId: '2', stepId: '2' },
+        }}
+        onScope={onScope}
+        onResumeAutoFollow={resume}
+        onClose={vi.fn()}
+        onViewChange={vi.fn()}
+        onExecutionSelect={onExecutionSelect}
+      />,
+    );
+    expect(screen.getByText('检索关键词')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: /小麦的执行记录/ }));
+    expect(screen.getByRole('button', { name: '返回工作桌' })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: /step 0/ }));
+    expect(onExecutionSelect).toHaveBeenCalledWith(executions[0]);
+    expect(screen.getByRole('button', { name: '返回执行记录' })).toBeVisible();
+    // Clicking the highlighted resident while in detail exits detail back to that resident desk.
+    fireEvent.click(screen.getByRole('button', { name: '关注小麦' }));
+    expect(onScope).toHaveBeenCalledTimes(1);
+    expect(onScope).toHaveBeenLastCalledWith({ kind: 'resident', id: 0 });
+    expect(screen.queryByRole('button', { name: '返回执行记录' })).not.toBeInTheDocument();
+    expect(screen.getByText('检索关键词')).toBeVisible();
+    // Once already on 小麦's desk (subview === null), clicking 小麦 again is a no-op.
+    fireEvent.click(screen.getByRole('button', { name: /^小麦 ·/ }));
+    expect(onScope).toHaveBeenCalledTimes(1);
+    expect(resume).not.toHaveBeenCalled();
+  });
+
+  it('restores resident scope on back from detail and calls onReturnToDesk without jumping runs', () => {
+    const onScope = vi.fn();
+    const onExecutionSelect = vi.fn();
+    const onReturnToDesk = vi.fn();
+    const onResumeAutoFollow = vi.fn();
+    const executions = [
+      {
+        toolName: 'web_search',
+        runId: 'run-past',
+        toolCallId: 'call-0',
+        stepId: 'call-0',
+        title: '搜索历史',
+        detail: '',
+        status: 'completed' as const,
+        elapsed: '1s',
+        inputSummary: 'query 0',
+      },
+    ];
+    const baseState = {
+      runId: 'run-past',
+      title: '网页检索',
+      subtitle: '',
+      open: true,
+      executions,
+      sources: [],
+      activeView: 'tool_results' as const,
+      followMode: 'pinned' as const,
+      focusTarget: { kind: 'tool_call' as const, runId: 'run-past', toolCallId: 'call-0', stepId: 'call-0' },
+    };
+
+    const { rerender } = renderWorkbench(
+      <WorkbenchShell
+        state={{ ...baseState, scope: { kind: 'resident', id: 0 } }}
+        onScope={onScope}
+        onExecutionSelect={onExecutionSelect}
+        onReturnToDesk={onReturnToDesk}
+        onResumeAutoFollow={onResumeAutoFollow}
+        onClose={vi.fn()}
+        onViewChange={vi.fn()}
+      />,
+    );
+
+    // Drill from 小麦's desk into execution log -> step detail, mimicking app.tsx clearing scope.
+    fireEvent.click(screen.getByRole('button', { name: /小麦的执行记录/ }));
+    fireEvent.click(screen.getByRole('button', { name: /搜索历史/ }));
+    expect(onExecutionSelect).toHaveBeenCalledWith(executions[0]);
+    rerender(
+      <ConfirmProvider>
+        <WorkbenchShell
+          state={{ ...baseState, scope: undefined }}
+          onScope={onScope}
+          onExecutionSelect={onExecutionSelect}
+          onReturnToDesk={onReturnToDesk}
+          onResumeAutoFollow={onResumeAutoFollow}
+          onClose={vi.fn()}
+          onViewChange={vi.fn()}
+        />
+      </ConfirmProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: '返回执行记录' }));
+    fireEvent.click(screen.getByRole('button', { name: '返回工作桌' }));
+    expect(onScope).toHaveBeenCalledWith({ kind: 'resident', id: 0 });
+    expect(onResumeAutoFollow).not.toHaveBeenCalled();
+
+    // Direct detail without a resident scope returns via onReturnToDesk, not onResumeAutoFollow.
+    rerender(
+      <ConfirmProvider>
+        <WorkbenchShell
+          key="direct"
+          state={{ ...baseState, scope: undefined }}
+          onScope={onScope}
+          onExecutionSelect={onExecutionSelect}
+          onReturnToDesk={onReturnToDesk}
+          onResumeAutoFollow={onResumeAutoFollow}
+          onClose={vi.fn()}
+          onViewChange={vi.fn()}
+        />
+      </ConfirmProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: '返回工作桌' }));
+    expect(onReturnToDesk).toHaveBeenCalledTimes(1);
+    expect(onResumeAutoFollow).not.toHaveBeenCalled();
   });
 
   it('lists deliverables and opens in-workbench preview from the card', async () => {
@@ -246,11 +416,12 @@ describe('Workbench views', () => {
       />,
     );
 
-    expect(screen.getByRole('tab', { name: '实时跟随' })).toBeVisible();
+    expect(screen.getByRole('tab', { name: '工作空间' })).toBeVisible();
     expect(screen.queryByRole('tab', { name: 'Context' })).not.toBeInTheDocument();
   });
 
-  it('shows tool summaries in 实时跟随 and opens file preview from the 文件 tab', async () => {
+  it('shows deliverable cards in 工作空间 and opens file preview from 查看', async () => {
+    const onSelectArtifact = vi.fn();
     renderWorkbench(
       <WorkbenchShell
         state={{
@@ -293,11 +464,15 @@ describe('Workbench views', () => {
         onClose={() => undefined}
         onViewChange={() => undefined}
         onExecutionSelect={() => undefined}
+        onSelectArtifact={onSelectArtifact}
       />,
     );
 
-    expect(screen.getByText('结果摘要')).toBeVisible();
+    expect(screen.getByText('交付文件')).toBeVisible();
+    expect(screen.getByText('report.md')).toBeVisible();
     expect(screen.queryByRole('region', { name: 'report.md 预览' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '查看' }));
+    expect(onSelectArtifact).toHaveBeenCalledWith('artifact-report');
   });
 
   it('opens artifact detail when focus target points at a deliverable', async () => {
@@ -354,46 +529,49 @@ describe('Workbench views', () => {
       fileKind: 'xlsx' as const,
       mediaType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     },
-  ])('previews normalized $fileKind deliverables via preview API', async ({ fileName, fileKind, mediaType }) => {
-    renderWorkbench(
-      <WorkbenchShell
-        state={{
-          runId: 'run-office',
-          title: '交付文件',
-          subtitle: '1 个文件',
-          activeView: 'deliverables',
-          activityStatus: 'completed',
-          executions: [],
-          followMode: 'auto',
-          sources: [],
-          artifacts: [
-            {
-              artifactId: 'artifact-office',
-              fileId: 'file-office',
-              fileName,
-              mediaType,
-              fileKind,
-              size: 4096,
-              status: 'ready',
-              createdAt: '2026-09-21T09:00:01.000Z',
-            },
-          ],
-          open: true,
-        }}
-        onClose={() => undefined}
-        onViewChange={() => undefined}
-        onExecutionSelect={() => undefined}
-      />,
-    );
+  ])(
+    'previews normalized $fileKind deliverables via preview API',
+    async ({ fileName, fileKind, mediaType }) => {
+      renderWorkbench(
+        <WorkbenchShell
+          state={{
+            runId: 'run-office',
+            title: '交付文件',
+            subtitle: '1 个文件',
+            activeView: 'deliverables',
+            activityStatus: 'completed',
+            executions: [],
+            followMode: 'auto',
+            sources: [],
+            artifacts: [
+              {
+                artifactId: 'artifact-office',
+                fileId: 'file-office',
+                fileName,
+                mediaType,
+                fileKind,
+                size: 4096,
+                status: 'ready',
+                createdAt: '2026-09-21T09:00:01.000Z',
+              },
+            ],
+            open: true,
+          }}
+          onClose={() => undefined}
+          onViewChange={() => undefined}
+          onExecutionSelect={() => undefined}
+        />,
+      );
 
-    fireEvent.click(screen.getByText(fileName));
-    await waitFor(() => expect(screen.getByText('Hello')).toBeVisible());
-    expect(screen.getByRole('note')).toHaveTextContent(
-      AGENT_UI_COPY.deliverableBinaryFormatPreviewNotice,
-    );
-    expect(screen.queryByText(/暂不支持内联预览/u)).not.toBeInTheDocument();
-    expect(screen.getByRole('region', { name: `${fileName} 预览` })).toBeInTheDocument();
-  });
+      fireEvent.click(screen.getByText(fileName));
+      await waitFor(() => expect(screen.getByText('Hello')).toBeVisible());
+      expect(screen.getByRole('note')).toHaveTextContent(
+        AGENT_UI_COPY.deliverableBinaryFormatPreviewNotice,
+      );
+      expect(screen.queryByText(/暂不支持内联预览/u)).not.toBeInTheDocument();
+      expect(screen.getByRole('region', { name: `${fileName} 预览` })).toBeInTheDocument();
+    },
+  );
 
   it('previews image artifacts inline via preview URL', async () => {
     renderWorkbench(
@@ -455,7 +633,8 @@ describe('Workbench views', () => {
               artifactId: 'artifact-pptx',
               fileId: 'file-pptx',
               fileName: 'slides.pptx',
-              mediaType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+              mediaType:
+                'application/vnd.openxmlformats-officedocument.presentationml.presentation',
               fileKind: 'pptx' satisfies ArtifactRef['fileKind'],
               size: 4096,
               status: 'ready',
@@ -475,55 +654,50 @@ describe('Workbench views', () => {
     expect(screen.queryByText(/暂不支持内联预览/u)).not.toBeInTheDocument();
   });
 
-  it('shows toast.error instead of window.alert when fetching full MCP output fails', async () => {
-    const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => undefined);
-    const toastErrorSpy = vi.spyOn(toast, 'error').mockImplementation(() => '');
-    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('network down')));
-
-    try {
-      renderWorkbench(
-        <WorkbenchShell
-          state={{
+  it('does not render a full output download button for truncated MCP tool results', () => {
+    renderWorkbench(
+      <WorkbenchShell
+        state={{
+          runId: 'run-mcp',
+          title: '工具执行',
+          subtitle: '1 次调用',
+          activeView: 'tool_results',
+          activityStatus: 'completed',
+          executions: [
+            {
+              toolCallId: 'call-mcp-1',
+              runId: 'run-mcp',
+              stepId: 'call-mcp-1',
+              toolName: 'mcp__demo__query',
+              title: '查询数据',
+              detail: '已完成',
+              status: 'completed',
+              elapsed: '0.5 秒',
+              inputSummary: 'query',
+              outputRef: 'tool-outputs/call-mcp-1.json',
+              outputPreview: '{"ok":true}',
+              outputPreviewTruncated: true,
+            },
+          ],
+          followMode: 'pinned',
+          focusTarget: {
+            kind: 'tool_call',
             runId: 'run-mcp',
-            title: '工具执行',
-            subtitle: '1 次调用',
-            activeView: 'tool_results',
-            activityStatus: 'completed',
-            executions: [
-              {
-                toolCallId: 'call-mcp-1',
-                runId: 'run-mcp',
-                stepId: 'call-mcp-1',
-                toolName: 'mcp__demo__query',
-                title: '查询数据',
-                detail: '已完成',
-                status: 'completed',
-                elapsed: '0.5 秒',
-                inputSummary: 'query',
-                outputPreview: '{"ok":true}',
-                outputPreviewTruncated: true,
-              },
-            ],
-            followMode: 'auto',
-            sources: [],
-            open: true,
-          }}
-          onClose={() => undefined}
-          onViewChange={() => undefined}
-          onExecutionSelect={() => undefined}
-        />,
-      );
+            stepId: 'call-mcp-1',
+            toolCallId: 'call-mcp-1',
+          },
+          sources: [],
+          open: true,
+        }}
+        onClose={() => undefined}
+        onViewChange={() => undefined}
+        onExecutionSelect={() => undefined}
+      />,
+    );
 
-      fireEvent.click(screen.getByRole('button', { name: '查看完整输出' }));
-      await waitFor(() =>
-        expect(toastErrorSpy).toHaveBeenCalledWith('无法获取完整工具输出，请稍后重试。'),
-      );
-      expect(alertSpy).not.toHaveBeenCalled();
-    } finally {
-      vi.unstubAllGlobals();
-      alertSpy.mockRestore();
-      toastErrorSpy.mockRestore();
-    }
+    expect(screen.queryByRole('button', { name: '查看完整输出' })).not.toBeInTheDocument();
+    expect(screen.getByRole('region', { name: '工具返回 JSON' })).toBeInTheDocument();
+    expect(screen.getByText('查看调用参数')).toBeInTheDocument();
   });
 
   it('renders JSON outputPreview and does not show in-flight placeholder for completed builtin tools', () => {
@@ -550,7 +724,13 @@ describe('Workbench views', () => {
               outputPreview: '{"lines":[{"lineNumber":1,"text":"hello"}]}',
             },
           ],
-          followMode: 'auto',
+          followMode: 'pinned',
+          focusTarget: {
+            kind: 'tool_call',
+            runId: 'run-builtin-preview',
+            stepId: 'call-read-1',
+            toolCallId: 'call-read-1',
+          },
           sources: [],
           open: true,
         }}
@@ -561,7 +741,7 @@ describe('Workbench views', () => {
     );
 
     expect(screen.queryByText('执行中，结果尚未生成')).not.toBeInTheDocument();
-    expect(screen.getByText('文件读取已完成')).toBeInTheDocument();
+    expect(screen.getByText('读取 1 行文件内容')).toBeVisible();
     expect(screen.getByRole('region', { name: '工具返回 JSON' })).toBeInTheDocument();
     expect(screen.getByText('"hello"')).toBeInTheDocument();
   });
@@ -589,7 +769,13 @@ describe('Workbench views', () => {
               outputSummary: '成功 1 个，失败 1 个，跳过 0 个，网络请求 2 次，提取 1 段原文',
             },
           ],
-          followMode: 'auto',
+          followMode: 'pinned',
+          focusTarget: {
+            kind: 'tool_call',
+            runId: 'run-fetch-json',
+            stepId: 'call-fetch-1',
+            toolCallId: 'call-fetch-1',
+          },
           sources: [
             {
               id: 'F1',
@@ -627,8 +813,7 @@ describe('Workbench views', () => {
     expect(
       screen.getByText('成功 1 个，失败 1 个，跳过 0 个，网络请求 2 次，提取 1 段原文'),
     ).toBeInTheDocument();
-    expect(screen.getByText('application/json')).toBeInTheDocument();
-    expect(screen.getByText('回答采用')).toBeInTheDocument();
+    expect(screen.getByText('push2.eastmoney.com')).toBeInTheDocument();
     expect(screen.getByRole('region', { name: '网页返回 JSON' })).toBeInTheDocument();
     expect(screen.getByText('"total"')).toBeInTheDocument();
   });
@@ -656,7 +841,13 @@ describe('Workbench views', () => {
               outputSummary: '成功 1 个，失败 0 个，跳过 0 个，网络请求 1 次，提取 1 段原文',
             },
           ],
-          followMode: 'auto',
+          followMode: 'pinned',
+          focusTarget: {
+            kind: 'tool_call',
+            runId: 'run-fetch-article',
+            stepId: 'call-fetch-2',
+            toolCallId: 'call-fetch-2',
+          },
           sources: [
             {
               id: 'F1',
@@ -691,7 +882,8 @@ describe('Workbench views', () => {
       />,
     );
 
-    expect(screen.getByText('缓存命中')).toBeInTheDocument();
+    expect(screen.getByText('A股复盘文章')).toBeInTheDocument();
+    expect(screen.getByText('news.example.com')).toBeInTheDocument();
     expect(screen.getByText('市场综述')).toBeInTheDocument();
     expect(screen.getByText('今日沪指缩量微涨，成交额维持高位。')).toBeInTheDocument();
   });
@@ -735,7 +927,13 @@ describe('Workbench views', () => {
               }),
             },
           ],
-          followMode: 'auto',
+          followMode: 'pinned',
+          focusTarget: {
+            kind: 'tool_call',
+            runId: 'run-fetch-failed',
+            stepId: 'call-fetch-fail',
+            toolCallId: 'call-fetch-fail',
+          },
           sources: [
             {
               id: 'F1',
@@ -806,6 +1004,7 @@ describe('Workbench views', () => {
       name: AGENT_UI_COPY.workbenchTabLabels.deliverables,
     });
 
+    expect(screen.queryByRole('tab', { name: '小镇' })).toBeNull();
     liveTab.focus();
     fireEvent.keyDown(liveTab, { key: 'ArrowRight' });
     expect(onViewChange).toHaveBeenCalledWith('deliverables');
@@ -899,5 +1098,625 @@ describe('Workbench views', () => {
     expect(screen.getByText('共 2 个文件')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '打包下载' }));
     expect(onDownloadAll).toHaveBeenCalledTimes(1);
+  });
+
+  it('deduplicates raw JSON outputSummary above JsonViewer for persisted get_current_time', () => {
+    const rawJson =
+      '{"iso":"2026-12-25T12:04:08.809Z","date":"2026-12-25","time":"20:04:08","weekday":"星期五","timezone":"Asia/Shanghai"}';
+    renderWorkbench(
+      <WorkbenchShell
+        state={{
+          runId: 'run-time',
+          title: '工具执行',
+          subtitle: '1 次调用',
+          activeView: 'tool_results',
+          activityStatus: 'completed',
+          executions: [
+            {
+              toolCallId: 'call-time-1',
+              runId: 'run-time',
+              stepId: 'call-time-1',
+              toolName: 'get_current_time',
+              title: '获取当前日期和时间',
+              detail: '工具调用已完成',
+              status: 'completed',
+              elapsed: '7 毫秒',
+              inputSummary: '获取当前日期和时间',
+              outputSummary: rawJson,
+              outputPreview: rawJson,
+            },
+          ],
+          followMode: 'pinned',
+          focusTarget: {
+            kind: 'tool_call',
+            runId: 'run-time',
+            stepId: 'call-time-1',
+            toolCallId: 'call-time-1',
+          },
+          sources: [],
+          open: true,
+        }}
+        onClose={() => undefined}
+        onViewChange={() => undefined}
+        onExecutionSelect={() => undefined}
+      />,
+    );
+
+    expect(screen.queryByText(rawJson)).not.toBeInTheDocument();
+    expect(screen.getByRole('region', { name: '工具返回 JSON' })).toBeInTheDocument();
+    expect(screen.getByText('小满 · 7 毫秒')).toBeVisible();
+  });
+
+  it('renders tool_search output only once when outputSummary and outputPreview differ only by punctuation', () => {
+    renderWorkbench(
+      <WorkbenchShell
+        state={{
+          runId: 'run-tool-search',
+          title: '工具执行',
+          subtitle: '1 次调用',
+          activeView: 'tool_results',
+          activityStatus: 'completed',
+          executions: [
+            {
+              toolCallId: 'call-search-1',
+              runId: 'run-tool-search',
+              stepId: 'call-search-1',
+              toolName: 'tool_search',
+              title: '检索工具：trade_cal',
+              detail: '工具检索已完成',
+              status: 'completed',
+              elapsed: '3 毫秒',
+              inputSummary: 'trade_cal',
+              outputSummary: '找到 1 个工具：tushareMcp · trade_cal',
+              outputPreview: '找到 1 个工具: tushareMcp · trade_cal',
+            },
+          ],
+          followMode: 'pinned',
+          focusTarget: {
+            kind: 'tool_call',
+            runId: 'run-tool-search',
+            stepId: 'call-search-1',
+            toolCallId: 'call-search-1',
+          },
+          sources: [],
+          open: true,
+        }}
+        onClose={() => undefined}
+        onViewChange={() => undefined}
+        onExecutionSelect={() => undefined}
+      />,
+    );
+
+    expect(screen.getAllByText(/找到 1 个工具[:：]?\s*tushareMcp · trade_cal/)).toHaveLength(1);
+    expect(screen.getByText('找到 1 个工具：tushareMcp · trade_cal')).toBeVisible();
+  });
+
+  it('does not duplicate MCP inputSummary as summary above JsonViewer', () => {
+    const { container } = renderWorkbench(
+      <WorkbenchShell
+        state={{
+          runId: 'run-mcp-dedupe',
+          title: '工具执行',
+          subtitle: '1 次调用',
+          activeView: 'tool_results',
+          activityStatus: 'completed',
+          executions: [
+            {
+              toolCallId: 'call-mcp-dedupe',
+              runId: 'run-mcp-dedupe',
+              stepId: 'call-mcp-dedupe',
+              toolName: 'mcp__tushareMcp__index_daily',
+              title: 'tushareMcp · index_daily',
+              detail: '工具调用已完成',
+              status: 'completed',
+              elapsed: '120 毫秒',
+              inputSummary: 'ts_code=000001.SH',
+              outputSummary: 'ts_code=000001.SH',
+              outputPreview: '{"items":[["000001.SH",3300]]}',
+            },
+          ],
+          followMode: 'pinned',
+          focusTarget: {
+            kind: 'tool_call',
+            runId: 'run-mcp-dedupe',
+            stepId: 'call-mcp-dedupe',
+            toolCallId: 'call-mcp-dedupe',
+          },
+          sources: [],
+          open: true,
+        }}
+        onClose={() => undefined}
+        onViewChange={() => undefined}
+        onExecutionSelect={() => undefined}
+      />,
+    );
+
+    expect(container.querySelector('.tool-detail-summary')).not.toBeInTheDocument();
+    expect(screen.getByRole('region', { name: '工具返回 JSON' })).toBeInTheDocument();
+    expect(screen.getByText('查看调用参数')).toBeInTheDocument();
+    expect(screen.getAllByText('ts_code=000001.SH')).toHaveLength(1);
+  });
+
+  it('renders search queries as surface list rows and filters discovered sources by query', () => {
+    renderWorkbench(
+      <WorkbenchShell
+        state={{
+          runId: 'run-search-desk',
+          title: '网页检索',
+          subtitle: '2 次调用 · 3 个来源',
+          activeView: 'tool_results',
+          activityStatus: 'completed',
+          scope: { kind: 'resident', id: 0 },
+          executions: [
+            {
+              toolCallId: 'search-1',
+              runId: 'run-search-desk',
+              stepId: 'search-1',
+              toolName: 'web_search',
+              title: '搜索：A股 本周 复盘',
+              detail: '',
+              status: 'completed',
+              elapsed: '0.4 秒',
+              inputSummary: 'A股 本周 复盘',
+            },
+            {
+              toolCallId: 'search-2',
+              runId: 'run-search-desk',
+              stepId: 'search-2',
+              toolName: 'web_search',
+              title: '搜索：创业板指 周线',
+              detail: '',
+              status: 'completed',
+              elapsed: '0.5 秒',
+              inputSummary: '创业板指 周线',
+            },
+          ],
+          sources: [
+            {
+              id: 'R1',
+              kind: 'clue',
+              title: '来源一',
+              domain: 'a.example.com',
+              url: 'https://a.example.com/1',
+              excerpt: '摘要一',
+              time: '2026-12-25 12:00:00',
+              toolCallIds: ['search-1'],
+            },
+            {
+              id: 'R2',
+              kind: 'clue',
+              title: '来源二',
+              domain: 'b.example.com',
+              url: 'https://b.example.com/2',
+              excerpt: '摘要二',
+              time: '2026-12-25 12:00:00',
+              toolCallIds: ['search-1'],
+            },
+            {
+              id: 'R3',
+              kind: 'clue',
+              title: '来源三',
+              domain: 'c.example.com',
+              url: 'https://c.example.com/3',
+              excerpt: '摘要三',
+              time: '2026-12-25 12:00:00',
+              toolCallIds: ['search-2'],
+            },
+          ],
+          followMode: 'auto',
+          open: true,
+        }}
+        onClose={() => undefined}
+        onViewChange={() => undefined}
+        onExecutionSelect={() => undefined}
+      />,
+    );
+
+    const querySection = screen.getByRole('region', { name: '检索关键词' });
+    const firstQueryBtn = within(querySection).getByRole('button', { name: /A股 本周 复盘/ });
+    const secondQueryBtn = within(querySection).getByRole('button', { name: /创业板指 周线/ });
+
+    expect(firstQueryBtn).toHaveTextContent('2 条');
+    expect(secondQueryBtn).toHaveTextContent('1 条');
+    expect(firstQueryBtn).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByText('3 条')).toBeVisible();
+
+    fireEvent.click(firstQueryBtn);
+    expect(firstQueryBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByText('2 / 3 条')).toBeVisible();
+    expect(screen.getByText('来源一')).toBeVisible();
+    expect(screen.getByText('来源二')).toBeVisible();
+    expect(screen.queryByText('来源三')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '显示全部' }));
+    expect(firstQueryBtn).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByText('3 条')).toBeVisible();
+    expect(screen.getByText('来源三')).toBeVisible();
+
+    fireEvent.click(secondQueryBtn);
+    expect(secondQueryBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByText('1 / 3 条')).toBeVisible();
+    expect(screen.queryByText('来源一')).not.toBeInTheDocument();
+    expect(screen.getByText('来源三')).toBeVisible();
+
+    fireEvent.click(secondQueryBtn);
+    expect(secondQueryBtn).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByText('3 条')).toBeVisible();
+  });
+
+  it('shows image searches on the desk and scopes conversation details to one call', () => {
+    const executions = ['上海', '深圳', '旧记录'].map((query, id) => ({
+      toolCallId: String(id),
+      stepId: String(id),
+      toolName: 'image_search',
+      runId: 'run',
+      inputSummary: query,
+      title: '搜索图片：' + query,
+      detail: '',
+      elapsed: '1 秒',
+      status: 'completed' as const,
+      resultCount: 1,
+      imageResults:
+        id === 2
+          ? undefined
+          : [
+              {
+                id: String(id),
+                provider: 'pexels',
+                url: '/api/media/images/pexels-' + id + '.jpg',
+                alt: query,
+                width: 800,
+                height: 600,
+              },
+            ],
+    }));
+    const state = {
+      runId: 'run',
+      title: '检索',
+      subtitle: '',
+      activeView: 'tool_results',
+      open: true,
+      followMode: 'pinned',
+      executions,
+      sources: [],
+    } as const;
+    const handlers = { onClose: vi.fn(), onViewChange: vi.fn(), onExecutionSelect: vi.fn() };
+    const desk = renderWorkbench(
+      <WorkbenchShell
+        {...handlers}
+        state={{ ...state, sources: [], scope: { kind: 'resident', id: 0 } }}
+      />,
+    );
+    expect(screen.queryByText('暂无检索记录')).not.toBeInTheDocument();
+    expect(screen.getByAltText('上海')).toBeVisible();
+    expect(screen.getByAltText('深圳')).toBeVisible();
+    expect(screen.getByText(/历史记录未保存图片预览/)).toBeVisible();
+    const web = {
+      ...executions[0]!,
+      toolCallId: 'web',
+      stepId: 'web',
+      toolName: 'web_search',
+      title: '搜索网页',
+      inputSummary: '市场新闻',
+      imageResults: undefined,
+    };
+    desk.rerender(
+      <ConfirmProvider>
+        <WorkbenchShell
+          {...handlers}
+          state={{
+            ...state,
+            sources: [],
+            executions: [...executions, web],
+            scope: { kind: 'resident', id: 0 },
+          }}
+        />
+      </ConfirmProvider>,
+    );
+    expect(screen.getByText('市场新闻')).toBeVisible();
+    expect(screen.getByAltText('上海')).toBeVisible();
+    desk.unmount();
+    renderWorkbench(
+      <WorkbenchShell
+        {...handlers}
+        state={{
+          ...state,
+          sources: [],
+          focusTarget: { kind: 'tool_call', runId: 'run', toolCallId: '1', stepId: '1' },
+        }}
+      />,
+    );
+    expect(screen.queryByAltText('上海')).not.toBeInTheDocument();
+    const image = screen.getByAltText('深圳');
+    expect(image).toHaveAttribute('src', '/api/media/images/pexels-1.jpg');
+    fireEvent.error(image);
+    expect(screen.getByText('图片已失效')).toBeVisible();
+  });
+
+  it('highlights 查看总览 in global view and keeps resident bar synced with scope and log filters', () => {
+    const onResumeAutoFollow = vi.fn();
+    const baseExecutions = [
+      {
+        toolCallId: 'exec-search',
+        runId: 'run-scope-sync',
+        stepId: 'exec-search',
+        toolName: 'web_search',
+        title: '搜索 A股',
+        detail: '',
+        status: 'completed' as const,
+        elapsed: '0.4 秒',
+        inputSummary: 'A股',
+      },
+      {
+        toolCallId: 'exec-mcp',
+        runId: 'run-scope-sync',
+        stepId: 'exec-mcp',
+        toolName: 'mcp__tushareMcp__daily',
+        title: 'tushareMcp · daily',
+        detail: '',
+        status: 'completed' as const,
+        elapsed: '0.2 秒',
+        inputSummary: 'ts_code=000001.SH',
+      },
+    ];
+
+    const { rerender } = renderWorkbench(
+      <WorkbenchShell
+        state={{
+          runId: 'run-scope-sync',
+          title: '工具执行',
+          subtitle: '2 次调用',
+          activeView: 'tool_results',
+          activityStatus: 'completed',
+          followMode: 'auto',
+          executions: baseExecutions,
+          focusTarget: {
+            kind: 'tool_call',
+            runId: 'run-scope-sync',
+            stepId: 'exec-search',
+            toolCallId: 'exec-search',
+          },
+          sources: [],
+          open: true,
+        }}
+        onClose={() => undefined}
+        onViewChange={() => undefined}
+        onExecutionSelect={() => undefined}
+        onResumeAutoFollow={onResumeAutoFollow}
+      />,
+    );
+
+    expect(screen.getByRole('button', { name: '查看总览' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    expect(screen.getByRole('button', { name: '关注小麦' })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    );
+    expect(screen.getByRole('button', { name: '关注阿启' })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    );
+
+    // Opening execution log from global view keeps 查看总览 highlighted; switching filter syncs highlight.
+    fireEvent.click(screen.getByRole('button', { name: /执行记录 · 2 次/ }));
+    expect(screen.getByRole('button', { name: '查看总览' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    const logTabs = screen.getByRole('tablist', { name: '筛选执行记录' });
+    fireEvent.click(within(logTabs).getByRole('tab', { name: /阿启/ }));
+    expect(screen.getByRole('button', { name: '关注阿启' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    expect(screen.getByRole('button', { name: '查看总览' })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    );
+    fireEvent.click(within(logTabs).getByRole('tab', { name: /全部/ }));
+    expect(screen.getByRole('button', { name: '查看总览' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    expect(screen.getByRole('button', { name: '关注阿启' })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    );
+    fireEvent.click(screen.getByRole('button', { name: '返回工作桌' }));
+
+    // When scoped to a resident, that resident is highlighted and clicking 查看总览 resumes auto-follow.
+    rerender(
+      <ConfirmProvider>
+        <WorkbenchShell
+          state={{
+            runId: 'run-scope-sync',
+            title: '工具执行',
+            subtitle: '2 次调用',
+            activeView: 'tool_results',
+            activityStatus: 'completed',
+            followMode: 'pinned',
+            scope: { kind: 'resident', id: 0 },
+            executions: baseExecutions,
+            focusTarget: {
+              kind: 'tool_call',
+              runId: 'run-scope-sync',
+              stepId: 'exec-search',
+              toolCallId: 'exec-search',
+            },
+            sources: [],
+            open: true,
+          }}
+          onClose={() => undefined}
+          onViewChange={() => undefined}
+          onExecutionSelect={() => undefined}
+          onResumeAutoFollow={onResumeAutoFollow}
+        />
+      </ConfirmProvider>,
+    );
+
+    expect(screen.getByRole('button', { name: '关注小麦' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    expect(screen.getByRole('button', { name: '查看总览' })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    );
+    fireEvent.click(screen.getByRole('button', { name: '关注小麦' }));
+    fireEvent.click(screen.getByRole('button', { name: /^小麦 ·/ }));
+    expect(onResumeAutoFollow).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '查看总览' }));
+    expect(onResumeAutoFollow).toHaveBeenCalledTimes(1);
+  });
+
+  it('can switch to text categories and remember them across workspace mounts', () => {
+    const onScope = vi.fn();
+    const shell = (
+      <WorkbenchShell
+        state={{
+          runId: 'plain', title: '', subtitle: '', open: true, executions: [], sources: [],
+          activeView: 'tool_results', followMode: 'auto', activityStatus: 'running',
+          plan: { plan: [{ step: '核查资料', status: 'in_progress' }] },
+        }}
+        onClose={vi.fn()} onViewChange={vi.fn()} onExecutionSelect={vi.fn()} onScope={onScope}
+      />
+    );
+    const first = renderWorkbench(shell);
+    fireEvent.click(screen.getByRole('button', { name: '隐藏像素小镇' }));
+    expect(first.container.querySelector('.town-map,.town-face')).toBeNull();
+    expect(screen.getByText('核查资料')).toBeVisible();
+    first.unmount();
+    const next = renderWorkbench(shell);
+    expect(next.container.querySelector('.town-map,.town-face')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '检索' }));
+    expect(onScope).toHaveBeenCalledWith({ kind: 'resident', id: 0 });
+    fireEvent.click(screen.getByRole('button', { name: '显示像素小镇' }));
+    expect(screen.getByAltText('像素小镇全景')).toBeVisible();
+  });
+
+  it('keeps the town view intact across tab switches between 工作空间 and 文件', () => {
+    const baseState = {
+      runId: 'run-tab-motion',
+      title: '工具执行',
+      subtitle: '1 次调用',
+      activityStatus: 'running' as const,
+      followMode: 'auto' as const,
+      executions: [
+        {
+          toolCallId: 'exec-1',
+          runId: 'run-tab-motion',
+          stepId: 'exec-1',
+          toolName: 'web_search',
+          title: '搜索动态',
+          detail: '',
+          status: 'running' as const,
+          elapsed: '进行中',
+          inputSummary: '测试',
+        },
+      ],
+      sources: [],
+      open: true,
+    };
+    const { rerender } = renderWorkbench(
+      <WorkbenchShell
+        state={{ ...baseState, activeView: 'tool_results' }}
+        onClose={vi.fn()}
+        onViewChange={vi.fn()}
+        onExecutionSelect={vi.fn()}
+      />,
+    );
+    expect(screen.getByAltText('像素小镇全景')).toBeVisible();
+    rerender(
+      <ConfirmProvider>
+        <WorkbenchShell
+          state={{ ...baseState, activeView: 'deliverables' }}
+          onClose={vi.fn()}
+          onViewChange={vi.fn()}
+          onExecutionSelect={vi.fn()}
+        />
+      </ConfirmProvider>,
+    );
+    expect(screen.queryByAltText('像素小镇全景')).not.toBeInTheDocument();
+    rerender(
+      <ConfirmProvider>
+        <WorkbenchShell
+          state={{ ...baseState, activeView: 'tool_results' }}
+          onClose={vi.fn()}
+          onViewChange={vi.fn()}
+          onExecutionSelect={vi.fn()}
+        />
+      </ConfirmProvider>,
+    );
+    expect(screen.getByAltText('像素小镇全景')).toBeVisible();
+  });
+
+  it('expands the 参考来源 section on the overview desk when focused on a source', () => {
+    renderWorkbench(
+      <WorkbenchShell
+        state={{
+          runId: 'run-sources-focus',
+          title: '网页检索',
+          subtitle: '4 个来源',
+          activeView: 'tool_results',
+          activityStatus: 'completed',
+          followMode: 'pinned',
+          focusTarget: {
+            kind: 'source',
+            runId: 'run-sources-focus',
+            sourceId: 'R1',
+          },
+          executions: [],
+          sources: [
+            {
+              id: 'R1',
+              title: '来源一',
+              domain: 'one.example.com',
+              url: 'https://one.example.com/1',
+              excerpt: '',
+              time: '',
+              kind: 'clue',
+            },
+            {
+              id: 'R2',
+              title: '来源二',
+              domain: 'two.example.com',
+              url: 'https://two.example.com/2',
+              excerpt: '',
+              time: '',
+              kind: 'clue',
+            },
+            {
+              id: 'R3',
+              title: '来源三',
+              domain: 'three.example.com',
+              url: 'https://three.example.com/3',
+              excerpt: '',
+              time: '',
+              kind: 'clue',
+            },
+            {
+              id: 'R4',
+              title: '来源四',
+              domain: 'four.example.com',
+              url: 'https://four.example.com/4',
+              excerpt: '',
+              time: '',
+              kind: 'clue',
+            },
+          ],
+          open: true,
+        }}
+        onClose={vi.fn()}
+        onViewChange={vi.fn()}
+        onExecutionSelect={vi.fn()}
+      />,
+    );
+
+    const section = screen.getByRole('region', { name: '参考来源' });
+    expect(within(section).getByText('来源一')).toBeInTheDocument();
+    expect(within(section).getByText('来源四')).toBeInTheDocument();
+    expect(within(section).queryByRole('button', { name: /查看全部/ })).not.toBeInTheDocument();
   });
 });

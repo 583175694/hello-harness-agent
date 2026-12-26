@@ -11,7 +11,9 @@
       (function () {
         var key = 'harness-theme';
         var stored = localStorage.getItem(key);
-        var dark = stored === 'dark';
+        // Match the local daylight boundaries before the first paint.
+        var hour = new Date().getHours();
+        var dark = stored === 'dark' || (stored !== 'light' && (hour < 5 || hour >= 19));
         var root = document.documentElement;
         root.dataset.theme = dark ? 'dark' : 'light';
         root.style.colorScheme = dark ? 'dark' : 'light';

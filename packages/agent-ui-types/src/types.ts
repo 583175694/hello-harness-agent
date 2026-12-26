@@ -1,4 +1,5 @@
 import type {
+  ImageSearchResultItem,
   MessageWidget,
   AssistantContentBlock,
   BashTerminalView,
@@ -46,7 +47,7 @@ export type PreviewState =
   | 'fetch-running'
   | 'fetch-candidate'
   | 'fetch-failed';
-/** C5 Workbench Tab：workbench | 文件（内部 id：tool_results | deliverables） */
+/** 工作台视图 */
 export type WorkspaceView = 'tool_results' | 'deliverables';
 export type ActivityStatus =
   | 'queued'
@@ -109,6 +110,8 @@ export type ConversationItem =
     };
 
 export type ToolCallView = {
+  imageResults?: ImageSearchResultItem[];
+  isExternal?: boolean;
   toolCallId: string;
   runId: string;
   stepId: string;
@@ -116,6 +119,8 @@ export type ToolCallView = {
   title: string;
   detail: string;
   status: ToolCallStatus;
+  startedAt?: string;
+  durationMs?: number;
   elapsed: string;
   inputSummary: string;
   outputSummary?: string;

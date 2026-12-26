@@ -1,3 +1,5 @@
+import * as Dialog from '@radix-ui/react-dialog';
+import type { WorkspaceView } from '../model/types';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 
 import {
@@ -42,7 +44,7 @@ export function AgentSplitLayout({
   onWorkbenchClose,
 }: {
   /** 仅在打开时选择初始分栏比例。 */
-  initialView?: 'tool_results' | 'deliverables';
+  initialView?: WorkspaceView;
   waiting?: boolean;
   workbenchPresent: boolean;
   /** 用户是否展开工作台 */
@@ -64,7 +66,7 @@ export function AgentSplitLayout({
     return () => observer.disconnect();
   }, [isMobile]);
   const compact = width < 860 && workbenchOpen && !isMobile;
-  const { min, max } = panelBounds(Math.max(860, width));
+  const { min, max } = panelBounds(Math.max(860, width), initialView === 'tool_results');
   const { defaultLayout: openLayout, onLayoutChanged } = useAgentSplitLayout(
     workbenchOpen,
     width,
@@ -138,24 +140,26 @@ export function AgentSplitLayout({
     return (
       <div className="workbench-grid without-workbench relative min-h-0 min-w-0 flex-1 overflow-hidden">
         {conversation}
-        <button
-          type="button"
-          className={`mobile-workbench-backdrop${workbenchOpen ? ' is-open' : ''}`}
-          aria-label="收起工作台"
-          aria-hidden={workbenchOpen ? undefined : true}
-          tabIndex={workbenchOpen ? 0 : -1}
-          onClick={onWorkbenchClose}
-        />
-        <div
-          className={`mobile-workbench-sheet${workbenchOpen ? ' is-open' : ''}`}
-          role="dialog"
-          aria-label="工作台"
-          aria-hidden={workbenchOpen ? undefined : true}
-          {...(!workbenchOpen ? { inert: true as unknown as boolean } : {})}
-        >
-          <div className="mobile-workbench-sheet__handle" aria-hidden="true" />
-          <div className="mobile-workbench-sheet__body">{workbench}</div>
-        </div>
+        <Dialog.Root open={workbenchOpen} onOpenChange={(open) => {
+          if (!open) onWorkbenchClose?.();
+        }}>
+          <Dialog.Portal>
+            <Dialog.Overlay className="mobile-workbench-backdrop is-open" />
+            <Dialog.Content
+              className="mobile-workbench-sheet is-open"
+              aria-describedby={undefined}
+              onCloseAutoFocus={(event) => {
+                event.preventDefault();
+                document.querySelector<HTMLButtonElement>('.topbar .workbench-open-button')
+                  ?.focus({ preventScroll: true });
+              }}
+            >
+              <Dialog.Title className="sr-only">工作台</Dialog.Title>
+              <div className="mobile-workbench-sheet__handle" aria-hidden="true" />
+              <div className="mobile-workbench-sheet__body">{workbench}</div>
+            </Dialog.Content>
+          </Dialog.Portal>
+        </Dialog.Root>
       </div>
     );
   }

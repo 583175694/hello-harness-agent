@@ -1,6 +1,10 @@
 import { useCallback, useSyncExternalStore } from 'react';
 
+import { resolveDaylightPhase } from './features/agent/model/landing-landscape-light';
+
 export type Theme = 'light' | 'dark';
+
+export type ThemePreference = Theme | 'auto';
 
 export const THEME_STORAGE_KEY = 'harness-theme';
 const FONT_SIZE_STORAGE_KEY = 'harness-content-font-size';
@@ -25,10 +29,21 @@ function readStoredContentFontSize(): number {
   return clampContentFontSize(parsed);
 }
 
-export function readStoredTheme(): Theme {
+export function readStoredTheme(): ThemePreference {
   const stored = window.localStorage.getItem(THEME_STORAGE_KEY);
-  if (stored === 'dark' || stored === 'light') return stored;
-  return 'light';
+  return stored === 'dark' || stored === 'light' ? stored : 'auto';
+}
+
+function resolveTheme(preference: ThemePreference): Theme {
+  if (preference === 'auto') {
+    return resolveDaylightPhase(new Date().getHours()) === 'night' ? 'dark' : 'light';
+  }
+  return preference;
+}
+
+function subscribePreference(notify: () => void) {
+  window.addEventListener(THEME_CHANGE_EVENT, notify);
+  return () => window.removeEventListener(THEME_CHANGE_EVENT, notify);
 }
 
 export function readDocumentTheme(): Theme {
@@ -99,14 +114,13 @@ export function applyTheme(theme: Theme): void {
   const root = document.documentElement;
   root.dataset.theme = theme;
   root.style.colorScheme = theme;
+  document
+    .querySelector('meta[name="theme-color"]')
+    ?.setAttribute('content', theme === 'dark' ? '#141414' : '#f7f7f6');
 }
 
-export function setThemePreference(theme: Theme): void {
-  if (readDocumentTheme() !== theme) {
-    applyTheme(theme);
-    const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute('content', theme === 'dark' ? '#141414' : '#f7f7f6');
-  }
+export function setThemePreference(theme: ThemePreference): void {
+  applyTheme(resolveTheme(theme));
   window.localStorage.setItem(THEME_STORAGE_KEY, theme);
   window.dispatchEvent(new Event(THEME_CHANGE_EVENT));
 }
@@ -124,24 +138,44 @@ export function setContentFontSizePreference(size: number): void {
 }
 
 /** 在 React mount 前调用，与 index.html boot script 对齐。 */
-export function bootstrapAppearance(): void {
-  applyTheme(readStoredTheme());
+export function bootstrapAppearance(): () => void {
   applyContentFontSize(readStoredContentFontSize());
+  let timer: number | undefined;
+  const sync = () => {
+    window.clearTimeout(timer);
+    const preference = readStoredTheme();
+    const resolved = resolveTheme(preference);
+    if (document.documentElement.dataset.theme !== resolved) applyTheme(resolved);
+    // Check the local clock each minute so time-zone changes are picked up too.
+    if (preference === 'auto') timer = window.setTimeout(sync, 60_000 - (Date.now() % 60_000));
+  };
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === null || event.key === THEME_STORAGE_KEY) {
+      window.dispatchEvent(new Event(THEME_CHANGE_EVENT));
+    }
+  };
+  sync();
+  const unsubscribe = subscribePreference(sync);
+  window.addEventListener('storage', onStorage);
+  window.addEventListener('pageshow', sync);
+  document.addEventListener('visibilitychange', sync);
+  return () => {
+    unsubscribe();
+    window.clearTimeout(timer);
+    window.removeEventListener('storage', onStorage);
+    window.removeEventListener('pageshow', sync);
+    document.removeEventListener('visibilitychange', sync);
+  };
 }
 
-export function useThemeControls(): {
-  theme: Theme;
-  toggleTheme: () => void;
-  setTheme: (theme: Theme) => void;
-} {
+export function useThemeControls() {
   const theme = useDocumentTheme();
-  const toggleTheme = useCallback(() => {
-    toggleThemePreference();
-  }, []);
-  const setTheme = useCallback((next: Theme) => {
-    setThemePreference(next);
-  }, []);
-  return { theme, toggleTheme, setTheme };
+  const preference = useSyncExternalStore(
+    subscribePreference,
+    readStoredTheme,
+    () => 'auto' as const,
+  );
+  return { theme, preference, toggleTheme: toggleThemePreference, setTheme: setThemePreference };
 }
 
 export function useContentFontSizeControls(): {

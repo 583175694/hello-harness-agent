@@ -134,9 +134,17 @@ export function createArtifactsApi(ctx: ClientContext) {
     anchor.remove();
   }
 
-  function downloadSessionArtifactsBundle(sessionId: string): void {
+  function downloadSessionArtifactsBundle(
+    sessionId: string,
+    selection?: { runId: string; ids: string[] },
+  ): void {
     const anchor = document.createElement('a');
     anchor.href = `${ctx.baseUrl}/api/agent/artifacts/sessions/${encodeURIComponent(sessionId)}/bundle`;
+    if (selection) {
+      const query = new URLSearchParams({ runId: selection.runId });
+      for (const id of selection.ids) query.append('artifactId', id);
+      anchor.href += '?' + query.toString();
+    }
     anchor.download = '';
     document.body.append(anchor);
     anchor.click();

@@ -137,6 +137,11 @@ import {
 import { collectMessageWidgets, RichMessageResponse } from '../slots/rich-message-response';
 import { presentAssistantBlocks } from '../elements/assistant-message-adapter';
 import { AgentChainOfThought } from '../elements/agent-chain-of-thought';
+import {
+  extractTrailingAutoSourceSection,
+  resolveMessageSources,
+} from '../model/message-sources';
+import { MessageSourcesControl } from './message-sources-control';
 import { toolInputSummary, toolTitle, type ToolCopyInput } from '../model/tool-copy';
 import {
   Confirmation,
@@ -493,7 +498,7 @@ function ArtifactCard({
         <button
           type="button"
           className="user-attachment-button user-attachment-document"
-          aria-label={`在实时跟随中查看 ${block.fileName}`}
+          aria-label={`在工作空间中查看 ${block.fileName}`}
           disabled={block.status !== 'ready'}
           onClick={() => {
             onFocusWorkbench({ kind: 'artifact', runId, artifactId: block.artifactId });
@@ -705,8 +710,25 @@ const AssistantMessage = memo(
     onRegenerate?: () => void;
     onFeedback?: (messageId: string, feedback: MessageFeedbackInput | null) => void;
   }) {
-    const text = flattenAssistantText(item.blocks);
-    const presentation = presentAssistantBlocks(item.blocks);
+    const isCompletedMessage = !item.pending && item.deliveryStatus !== 'streaming';
+    const workbenchRunId = item.runId ?? item.workbench?.runId;
+    const canJumpToWorkbench = isCompletedMessage && Boolean(workbenchRunId);
+    const { presentation, displayFinalText, copyText, messageSources } = useMemo(() => {
+      const nextText = flattenAssistantText(item.blocks);
+      const nextPresentation = presentAssistantBlocks(item.blocks);
+      const stripped = canJumpToWorkbench
+        ? extractTrailingAutoSourceSection(nextPresentation.finalText)
+        : { content: nextPresentation.finalText, extractedSources: [] };
+      const nextSources = canJumpToWorkbench
+        ? resolveMessageSources(item.workbench?.sources, stripped.extractedSources)
+        : [];
+      return {
+        presentation: nextPresentation,
+        displayFinalText: stripped.content,
+        copyText: nextText,
+        messageSources: nextSources,
+      };
+    }, [canJumpToWorkbench, item.blocks, item.workbench?.sources]);
     const executions = useMemo(() => item.workbench?.executions ?? [], [item.workbench?.executions]);
     const messageWidgets = useMemo(() => collectMessageWidgets(executions), [executions]);
     const artifactBlocks = presentation.artifacts;
@@ -715,7 +737,6 @@ const AssistantMessage = memo(
       Boolean(presentation.pendingText) ||
       Boolean(presentation.finalText) ||
       artifactBlocks.length > 0;
-    const isCompletedMessage = !item.pending && item.deliveryStatus !== 'streaming';
     const [reasonOpen, setReasonOpen] = useState(false);
     const [selectedReasons, setSelectedReasons] = useState<string[]>(
       () => item.feedback?.reasons ?? [],
@@ -804,7 +825,7 @@ const AssistantMessage = memo(
               executions={executions}
               widgets={messageWidgets}
               onFocusWorkbench={onFocusWorkbench}
-              text={presentation.finalText}
+              text={displayFinalText}
               pending={presentation.pendingText}
               isAnimating={isAnimating}
               complete={isCompletedMessage}
@@ -823,9 +844,11 @@ const AssistantMessage = memo(
               </div>
             ) : null}
           </div>
-          <MessageActions className="message-actions">
+          <MessageActions
+            className={`message-actions${messageSources.length ? ' message-actions--has-sources' : ''}`}
+          >
             <span>{formatMessageTime(item.createdAt, item.time)}</span>
-            {text ? <CopyButton text={text} /> : null}
+            {copyText ? <CopyButton text={copyText} /> : null}
             {isCompletedMessage && onRegenerate ? (
               <button
                 type="button"
@@ -875,6 +898,13 @@ const AssistantMessage = memo(
                   <ThumbsDown size={14} aria-hidden="true" />
                 </button>
               </>
+            ) : null}
+            {canJumpToWorkbench && workbenchRunId && messageSources.length > 0 ? (
+              <MessageSourcesControl
+                sources={messageSources}
+                runId={workbenchRunId}
+                onFocusWorkbench={onFocusWorkbench}
+              />
             ) : null}
           </MessageActions>
           {reasonOpen && isCompletedMessage && onFeedback ? (

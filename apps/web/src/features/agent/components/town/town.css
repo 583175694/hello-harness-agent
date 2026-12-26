@@ -1,0 +1,427 @@
+.town-map {
+  width: 100%;
+  overflow: clip;
+  isolation: isolate;
+}
+/* At 16:9, 72vh of width gives the town 40.5% of the window height.
+   Keep the full core visible and the 2.4× panorama wide enough to fill the pane. */
+.town-core {
+  position: relative;
+  margin-inline: auto;
+  width: clamp(calc(100% / 2.4), max(512px, 72vh), 100%);
+  aspect-ratio: 16 / 9;
+  container-type: inline-size;
+}
+.town-landscape {
+  position: absolute;
+  left: -70%;
+  width: 240%;
+  max-width: none;
+  height: 100%;
+  image-rendering: pixelated;
+  pointer-events: none;
+}
+.town-face {
+  display: block;
+  background: url('./people.png') 0 0/300% 700%;
+  image-rendering: pixelated;
+  flex: none;
+  width: 32px;
+  height: 32px;
+}
+.town-actor {
+  position: absolute;
+  transform: translate(-50%, -90%);
+  width: max(3.25%, 20px);
+  aspect-ratio: 1;
+}
+.town-actor .town-face {
+  width: 100%;
+  height: 100%;
+  animation: town-breathe 3s steps(1) infinite;
+}
+.town-actor:nth-child(even) .town-face {
+  animation-delay: -1.3s;
+}
+.town-map button {
+  border: none;
+  background: transparent;
+  color: inherit;
+  opacity: 1;
+  padding: 0;
+}
+.town-map button:enabled,
+.town-list button:enabled {
+  cursor: pointer;
+}
+.town-talk {
+  position: absolute;
+  bottom: 105%;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #fffef4;
+  color: #362c35;
+  border: 1px solid #342f38;
+  border-radius: 3px;
+  white-space: nowrap;
+  font: 600 clamp(9px, 1.12cqw, 18px)/1.5 system-ui;
+  padding: 0 0.4em;
+  max-width: 24cqw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.town-prop {
+  position: absolute;
+  bottom: 12%;
+  left: 28%;
+  width: 44%;
+  height: 26%;
+  border: 1px solid #403345;
+  background: #fffadf;
+}
+.prop-0,
+.prop-1 {
+  background: linear-gradient(90deg, #ffedbf 45%, #7c6142 45% 55%, #ffedbf 55%);
+  border-bottom: 2px solid teal;
+}
+.prop-2 {
+  background: #696583;
+  border-bottom: 2px solid #342f38;
+}
+.prop-4 {
+  background: #fdcf7b;
+}
+.prop-6 {
+  background: #7e6ed4;
+  border-bottom: 2px solid #5243a3;
+}
+.busy .town-prop {
+  animation: town-work 0.8s steps(2) infinite;
+}
+@keyframes town-breathe {
+  55% {
+    transform: translateY(-4%);
+  }
+}
+@keyframes town-work {
+  50% {
+    transform: translateY(-23%) rotate(-6deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .town .town-actor,
+  .town .town-face,
+  .town .town-prop {
+    transition: none;
+    animation: none;
+  }
+}
+.town-actor.moving .town-face {
+  animation: town-step 0.26s steps(2) infinite;
+}
+.town-actor:is(.east, .west) .town-face {
+  background-position-x: 50%;
+}
+.town-actor.west .town-face {
+  scale: -1 1;
+}
+.town-actor.north .town-face {
+  background-position-x: 100%;
+}
+@keyframes town-step {
+  50% {
+    transform: translateY(-7%);
+  }
+}
+.town-actor.east .town-prop {
+  left: 52%;
+}
+.town-actor.west .town-prop {
+  left: 4%;
+}
+.town-actor.north .town-prop {
+  visibility: hidden;
+}
+.town-actor.east .town-talk {
+  left: 0;
+}
+.town-actor.west .town-talk {
+  left: 100%;
+}
+.town {
+  --accent: light-dark(#127053, #63dcb5);
+  --line: color-mix(in srgb, currentColor 10%, transparent);
+  --wash: color-mix(in srgb, var(--accent) 9%, transparent);
+  flex: none;
+  container-type: inline-size;
+  font-size: 13px;
+}
+.town button:not(:where(.town-map button)) {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.town button:not(:where(.town-map button)) {
+  border: 0;
+  cursor: pointer;
+  color: inherit;
+  background: transparent;
+  padding: 6px;
+  border-radius: 7px;
+  min-width: 0;
+  font-size: inherit;
+}
+.town button:not(:where(.town-map button)):hover {
+  background: color-mix(in srgb, currentColor 6%, transparent);
+}
+.town-list small {
+  font-size: 12px;
+  opacity: 0.7;
+}
+.town-list .busy small {
+  color: var(--accent);
+  opacity: 1;
+}
+.town-list .busy small:before {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  background: currentColor;
+  border-radius: 50%;
+  margin-right: 5px;
+  vertical-align: 2px;
+}
+.town-list {
+  --tab-gap: 3px;
+  position: relative;
+  isolation: isolate;
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: var(--tab-gap);
+}
+.town-list.has-all {
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+}
+.town-all-icon {
+  background: url('./all.png') center / contain no-repeat;
+}
+.town .town-list button {
+  height: 44px;
+  gap: clamp(2px, 0.6cqw, 6px);
+  white-space: nowrap;
+  text-align: left;
+  padding: 5px 2px;
+  justify-content: center;
+  line-height: 1.4;
+}
+.town-list button span:not(.town-face) {
+  /* Keep the centered portrait and name stationary as the status changes. */
+  flex: 0 1 52px;
+  min-width: 0;
+}
+.town-list small {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.town-list small {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+/* Anchor to the first grid track so the highlight follows responsive tab widths. */
+.town-selection {
+  position: absolute;
+  grid-column: 1 / 2;
+  inset: 0;
+  pointer-events: none;
+  z-index: -1;
+  background: color-mix(in srgb, #27ab82 12%, transparent);
+  box-shadow: inset 0 0 0 1px #37b38c55;
+  border-radius: 8px;
+}
+.town .town-list button[aria-pressed='true'] {
+  background: transparent;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .town-selection {
+    transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .town-list button {
+    transition: background-color 150ms ease-out;
+  }
+  .town-list button[aria-pressed='true'] .town-face {
+    animation: town-select 340ms cubic-bezier(0.33, 0, 0.2, 1);
+  }
+}
+@keyframes town-select {
+  45% {
+    transform: translateY(-3px);
+  }
+}
+.town svg {
+  flex: none;
+  white-space: nowrap;
+}
+.town-list .town-face {
+  width: clamp(22px, 5.1cqw, 32px);
+  height: auto;
+  aspect-ratio: 1;
+}
+@container (max-width: 660px) {
+  .town .town-list button {
+    flex-direction: column;
+    height: auto;
+    min-height: 50px;
+    gap: 2px;
+    padding: 4px 2px;
+    text-align: center;
+    line-height: 1.25;
+    font-size: 11.5px;
+  }
+  .town-list button span:not(.town-face) {
+    flex: 0 0 auto;
+    width: 100%;
+  }
+  .town-list .town-face {
+    width: clamp(20px, 4.2cqw, 26px);
+  }
+  .town-list small {
+    font-size: 10px;
+    line-height: 1.2;
+  }
+  .town-list .busy small:before {
+    width: 5px;
+    height: 5px;
+    margin-right: 3px;
+    vertical-align: 1px;
+  }
+}
+@container (max-width: 420px) {
+  .town .town-list button {
+    min-height: 42px;
+    font-size: 10.5px;
+    padding: 4px 1px;
+  }
+  .town-list small {
+    display: none;
+  }
+  .town-list .town-face {
+    width: 20px;
+  }
+}
+.town-reading {
+  min-height: 100%;
+}
+.town-sticky {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  padding: 6px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--theme-canvas);
+}
+
+.town-landscape img,
+.town-landscape svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  image-rendering: pixelated;
+}
+.town-landscape:is([data-phase='night'], [data-phase='dusk']) ~ .town-actor .town-face {
+  filter: drop-shadow(0 0 2px #fff2b599);
+}
+.town-smoke {
+  opacity: 0.65;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .town-landscape[data-motion='true'] {
+    .town-desk-light {
+      transition: opacity 800ms ease;
+    }
+    .town-smoke {
+      animation: town-smoke 4.8s steps(14) infinite;
+    }
+    .town-mist {
+      animation: town-mist 18s ease-in-out infinite alternate;
+    }
+    .town-firefly {
+      animation: town-firefly 6s steps(24) infinite;
+    }
+  }
+}
+@keyframes town-smoke {
+  from {
+    opacity: 0;
+  }
+  22% {
+    opacity: 0.83;
+  }
+  to {
+    transform: translate(23px, -39px);
+    opacity: 0;
+  }
+}
+@keyframes town-mist {
+  to {
+    transform: translateX(94px);
+    opacity: 0.09;
+  }
+}
+@keyframes town-firefly {
+  0%,
+  100% {
+    opacity: 0.2;
+  }
+  32% {
+    transform: translate(7px, -14px);
+    opacity: 1;
+  }
+  68% {
+    transform: translate(-9px, -7px);
+    opacity: 0.68;
+  }
+}
+
+.town-mcp-transfer path {
+  fill: none;
+  stroke-width: 4;
+  stroke-dasharray: 7 15;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .town-landscape[data-motion='true'] .town-mcp-transfer path {
+    animation: town-transfer 1s steps(11) infinite;
+  }
+}
+@keyframes town-transfer {
+  to {
+    stroke-dashoffset: -22;
+  }
+}
+
+.workbench-chrome .workbench-town-toggle {
+  align-self: center;
+  justify-content: center;
+  flex: none;
+  width: 32px;
+  padding: 0;
+}
+.town-reading.is-compact .town-list button {
+  min-height: 32px;
+  height: 32px;
+  padding: 0;
+  font-size: clamp(12px, 2.4cqw, 13px);
+  text-align: center;
+}
+.town-reading.is-compact .town-list button.busy {
+  color: var(--accent);
+  font-weight: 500;
+}
+.town-reading.is-compact .town-list button span {
+  text-align: center;
+}

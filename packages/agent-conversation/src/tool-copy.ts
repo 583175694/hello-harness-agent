@@ -458,7 +458,7 @@ export function liveToolCounts(
   fileReadLines?: { result: { lines: unknown[] } },
   fileRead?: {
     result:
-      { scope: 'file'; sections?: unknown[] } | { scope: 'section' | 'lines'; lines: unknown[] };
+      { scope: 'file'; lineCount: number } | { scope: 'section' | 'lines'; lines: unknown[] };
   },
 ): number | undefined {
   if (
@@ -472,7 +472,7 @@ export function liveToolCounts(
   }
   if (fileSearch) return fileSearch.result.matches.length;
   if (fileRead) {
-    if (fileRead.result.scope === 'file') return fileRead.result.sections?.length ?? 0;
+    if (fileRead.result.scope === 'file') return fileRead.result.lineCount;
     return fileRead.result.lines.length;
   }
   if (fileReadLines) return fileReadLines.result.lines.length;

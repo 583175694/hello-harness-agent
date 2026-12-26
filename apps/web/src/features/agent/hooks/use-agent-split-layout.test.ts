@@ -4,6 +4,7 @@ import {
   agentSplitLayoutStorage,
   clampConversationPercent,
   DEFAULT_AGENT_SPLIT,
+  panelBounds,
 } from './use-agent-split-layout';
 
 describe('clampConversationPercent', () => {
@@ -11,6 +12,18 @@ describe('clampConversationPercent', () => {
     expect(clampConversationPercent(20)).toBe(32);
     expect(clampConversationPercent(80)).toBe(55);
     expect(clampConversationPercent(40)).toBe(40);
+  });
+});
+
+describe('town panel bounds', () => {
+  it('reserves 540px for the town when possible without squeezing the conversation', () => {
+    for (const width of [860, 920, 960, 1100, 1252, 1920]) {
+      const { min, max } = panelBounds(width, true);
+      expect(min).toBeLessThanOrEqual(max);
+      expect((width * min) / 100).toBeGreaterThanOrEqual(419.99);
+      expect((width * (100 - max)) / 100).toBeGreaterThanOrEqual(Math.min(540, width - 420) - 0.01);
+    }
+    expect(panelBounds(1100).max).toBe(55);
   });
 });
 

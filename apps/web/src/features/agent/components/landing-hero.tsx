@@ -1,7 +1,8 @@
-import { memo, useMemo, useState, type RefObject } from 'react';
+import { memo, useMemo, type RefObject } from 'react';
 import { AGENT_UI_COPY } from '../config/ui.constants';
 import { resolveUpcomingHolidayLabel } from '../model/landing-festival';
 import { useLandingLandscapePreference } from '../model/landing-landscape-preference';
+import { useLandscapeClock } from '../model/use-landscape-clock';
 import { LandingLandscapeArt } from './landing-landscape-art';
 
 const WEEKDAY_LABELS = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'] as const;
@@ -41,9 +42,7 @@ export const LandingHero = memo(function LandingHero({
   className,
 }: LandingHeroProps) {
   const { preference } = useLandingLandscapePreference();
-  // 保持默认时间引用稳定，避免父组件重渲染时破坏子组件 memo。
-  const [defaultNow] = useState(() => new Date());
-  const effectiveNow = now ?? defaultNow;
+  const effectiveNow = useLandscapeClock(now);
 
   const metaText = useMemo(() => formatEditorialGreetingMeta(effectiveNow), [effectiveNow]);
   const badgeLabel = useMemo(

@@ -272,7 +272,7 @@ describe('R1 workbench shell', () => {
     await mountProductionApp();
     expect(screen.getByRole('img', { name: 'pipishrimp' })).toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: '任务输入' })).toBeInTheDocument();
-    expect(screen.queryByRole('complementary', { name: /实时跟随/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('complementary', { name: /工作空间/ })).not.toBeInTheDocument();
     await waitFor(() => expect(vi.mocked(fetch).mock.calls.length).toBeGreaterThanOrEqual(4));
   });
 
@@ -390,9 +390,9 @@ describe('R1 workbench shell', () => {
         }}
       />,
     );
-    expect(screen.getByRole('complementary', { name: /实时跟随/ })).toBeInTheDocument();
+    expect(screen.getByRole('complementary', { name: /工作空间/ })).toBeInTheDocument();
     expect(screen.getByText('来源标题')).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: '实时跟随' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: '工作空间' })).toHaveAttribute('aria-selected', 'true');
   });
 
   it('produces the same canonical sources during streaming and persisted recovery', () => {
@@ -523,6 +523,10 @@ describe('R1 workbench shell', () => {
         },
       },
     };
+    for (const deliveryStatus of ['failed', 'cancelled'] as const) {
+      expect(workbenchFromPersistedMessage({ ...persisted, deliveryStatus })?.activityStatus)
+        .toBe(deliveryStatus);
+    }
     const restored = workbenchFromPersistedMessage(persisted);
 
     expect(streamed.sources).toHaveLength(1);
@@ -567,6 +571,18 @@ describe('R1 workbench shell', () => {
     expect(workbenchFromPersistedMessage(message)).toBeUndefined();
   });
 
+  it('keeps a legacy link on its own run without a detail projection', () => {
+    const restored = workbenchFromPersistedMessage({
+      id: 'answer', sessionId: 's', runId: 'old', role: 'assistant', kind: 'assistant_delivery',
+      createdAt: '2026-12-20T00:00:00Z', deliveryStatus: 'completed', metadata: {},
+      content: '回答。\n\n### 搜索来源\n\n- [历史资料](https://example.org/old)',
+    });
+    expect(restored).toMatchObject({
+      runId: 'old', activityStatus: 'completed',
+      sources: [{ id: 'E1', url: 'https://example.org/old' }],
+    });
+  });
+
   it('restores a detailRef stub workbench when session metadata omits model', () => {
     const message: PersistedMessage = {
       id: 'assistant-light',
@@ -608,6 +624,71 @@ describe('R1 workbench shell', () => {
     });
   });
 
+  it('restores lightweight sourceSummaries into workbench.sources when agent.sources is empty', () => {
+    const message: PersistedMessage = {
+      id: 'assistant-summaries',
+      sessionId: 'session-summaries',
+      role: 'assistant',
+      kind: 'assistant_delivery',
+      content: '结论',
+      runId: 'run-summaries',
+      createdAt: '2026-10-12T05:00:00.000Z',
+      metadata: {
+        deliveryStatus: 'completed',
+        runId: 'run-summaries',
+        agent: {
+          toolCallCount: 1,
+          executions: [],
+          sources: [],
+          sourceSummaries: [
+            {
+              id: 'R1',
+              title: '报告大厅',
+              url: 'https://www.chinabgao.com/report/1.html',
+              domain: 'chinabgao.com',
+              kind: 'clue',
+              used: false,
+            },
+            {
+              id: 'F1',
+              title: '中研网',
+              url: 'https://www.askci.com/news/2.html',
+              domain: 'askci.com',
+              kind: 'fetched',
+              used: true,
+            },
+          ],
+          detailRef: 'run-summaries',
+        },
+      },
+    };
+
+    expect(workbenchFromPersistedMessage(message)).toMatchObject({
+      runId: 'run-summaries',
+      open: false,
+      sources: [
+        {
+          id: 'R1',
+          title: '报告大厅',
+          url: 'https://www.chinabgao.com/report/1.html',
+          domain: 'chinabgao.com',
+          kind: 'clue',
+          used: false,
+          excerpt: '',
+        },
+        {
+          id: 'F1',
+          title: '中研网',
+          url: 'https://www.askci.com/news/2.html',
+          domain: 'askci.com',
+          kind: 'fetched',
+          used: true,
+          excerpt: '',
+        },
+      ],
+    });
+  });
+
   it('auto-opens workbench on tool.started unless the user suppressed this run', () => {
     const started: ToolStreamEvent = {
       type: 'tool.started',
@@ -634,6 +715,107 @@ describe('R1 workbench shell', () => {
         hasNewResource: false,
       }),
     ).toBe(false);
+  });
+
+  it('restores the exact artifact for each call even with duplicate filenames', () => {
+    const createdAt = '2026-09-08T04:00:01.000Z';
+    const fileName = 'report.md';
+    const ids = ['first', 'second'];
+    const restored = workbenchFromPersistedMessage({
+      id: 'assistant', sessionId: 'session', role: 'assistant', kind: 'assistant_delivery',
+      content: '报告', runId: 'run', createdAt,
+      metadata: {
+        model: 'deepseek-v4-flash',
+        blocks: ids.map((id) => ({
+          type: 'artifact', id, artifactId: id, fileId: id, fileName, createdAt,
+          mediaType: 'text/markdown', fileKind: 'markdown', size: 12, status: 'ready',
+        })),
+        agent: {
+          toolCallCount: 2, sources: [],
+          executions: ids.map((id) => ({
+            toolCallId: id, toolName: 'create_file', status: 'completed', artifactId: id,
+            input: { fileName, contentCharacterCount: 12, contentByteCount: 12 },
+            startedAt: createdAt, completedAt: createdAt, durationMs: 0,
+          })),
+        },
+      },
+    });
+    expect(restored?.executions.map((tool) => tool.artifactId)).toEqual(ids);
+  });
+
+  it('keeps image search previews and counts through streaming and history restore', () => {
+    const call = { toolCallId: 'images', toolName: 'image_search' as const };
+    const event = {
+      ...call,
+      messageId: 'assistant',
+      blockId: 'block',
+      roundId: 'round',
+      roundSequence: 1,
+      blockSequence: 0,
+    };
+    const input = { query: '上海夜景' };
+    const startedAt = '2026-09-08T04:00:00.000Z';
+    const completedAt = '2026-09-08T04:00:01.000Z';
+    const results = [
+      {
+        id: '1',
+        provider: 'pexels',
+        url: '/api/media/images/pexels-1.jpg',
+        width: 800,
+        height: 600,
+      },
+    ];
+    const started = applyToolEvent(
+      undefined,
+      { ...event, type: 'tool.started', title: '搜索配图', input, startedAt },
+      true,
+    );
+    const live = applyToolEvent(
+      started,
+      {
+        ...event,
+        type: 'tool.completed',
+        completedAt,
+        durationMs: 1000,
+        result: { ...input, providers: ['pexels'], results },
+      },
+      true,
+    );
+    const history = workbenchFromPersistedMessage({
+      id: 'assistant',
+      sessionId: 'session',
+      role: 'assistant',
+      kind: 'assistant_delivery',
+      content: '图片',
+      runId: 'run',
+      createdAt: completedAt,
+      metadata: {
+        model: 'deepseek-v4-flash',
+        agent: {
+          toolCallCount: 1,
+          sources: [],
+          executions: [
+            {
+              ...call,
+              input,
+              startedAt,
+              completedAt,
+              durationMs: 1000,
+              status: 'completed',
+              resultCount: 1,
+              imageResults: results,
+            },
+          ],
+        },
+      },
+    });
+    for (const state of [live, history]) {
+      expect(state?.executions[0]).toMatchObject({
+        imageResults: results,
+        resultCount: 1,
+        outputSummary: '返回 1 张配图',
+      });
+    }
   });
 
   it('labels file-only tool activity as file reading in streaming and recovery', () => {
@@ -780,6 +962,14 @@ describe('R1 workbench shell', () => {
       sources: [],
       open: true,
     };
+    const revision = {
+      ...previous.artifacts![0]!, artifactId: 'v2', versionNumber: 2, runId: next.runId,
+    };
+    const advanced = mergeWorkbenchDeliverables({ ...next, artifacts: [revision] }, previous);
+    expect(advanced.artifactSeries?.[0]?.currentArtifactId).toBe('v2');
+    expect(advanced.artifacts?.filter((a) => a.isCurrent)).toEqual([revision]);
+    const delayed = mergeWorkbenchDeliverables(next, advanced, { artifactSeries: previous.artifactSeries });
+    expect(delayed.artifactSeries?.[0]?.currentArtifactId).toBe('v2');
     expect(mergeWorkbenchDeliverables(next, previous).artifacts).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ artifactId: 'artifact-html', fileName: '分时图操作精髓.html' }),
@@ -1071,12 +1261,12 @@ describe('R1 workbench shell', () => {
     await waitFor(() =>
       expect(screen.getByRole('button', { name: '交叉验证关键结论，执行中' })).toBeInTheDocument(),
     );
-    expect(screen.queryByRole('complementary', { name: /实时跟随/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('complementary', { name: /工作空间/ })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '交叉验证关键结论，执行中' }));
-    expect(screen.getByRole('complementary', { name: /实时跟随/ })).toHaveClass('is-open');
-    expect(screen.getByRole('tab', { name: '实时跟随' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('complementary', { name: /工作空间/ })).toHaveClass('is-open');
+    expect(screen.getByRole('tab', { name: '工作空间' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.queryByText('调用时间线')).not.toBeInTheDocument();
-    const workspace = screen.getByRole('complementary', { name: /实时跟随/ });
+    const workspace = screen.getByRole('complementary', { name: /工作空间/ });
     expect(within(workspace).getByText(/交叉验证关键结论/)).toBeInTheDocument();
   });
 
@@ -1360,9 +1550,9 @@ describe('R1 workbench shell', () => {
       expect(screen.getByRole('textbox', { name: '任务输入' })).toHaveTextContent(''),
     );
     await waitFor(() => expect(screen.getByText('你好，我已经接入模型了。')).toBeInTheDocument());
-    expect(screen.queryByRole('complementary', {name:/实时跟随/})).not.toBeInTheDocument();
+    expect(screen.queryByRole('complementary', {name:/工作空间/})).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button',{name:'打开工作台'}));
-    expect(screen.getByRole('complementary', { name: /实时跟随/ })).toHaveClass('is-open');
+    expect(screen.getByRole('complementary', { name: /工作空间/ })).toHaveClass('is-open');
     expect(screen.getByText('市场数据来源')).toBeInTheDocument();
     expect(screen.queryByText('思考过程')).not.toBeInTheDocument();
     expect(fetch).toHaveBeenCalledWith(

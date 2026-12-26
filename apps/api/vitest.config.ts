@@ -1,6 +1,27 @@
+import ts from 'typescript';
 import { defineConfig } from 'vitest/config';
 
+const integration = process.argv.some((arg) => arg.includes('test/integration'));
+
 export default defineConfig({
+  // Nest uses constructor metadata when assembling the real application in integration tests.
+  plugins: [
+    integration && {
+      name: 'nest-test-metadata',
+      enforce: 'pre',
+      transform(code, id) {
+        if (!id.includes('/src/') || !id.endsWith('.ts') || !code.includes('@')) return;
+        return ts.transpileModule(code, {
+          compilerOptions: {
+            module: ts.ModuleKind.ESNext,
+            target: ts.ScriptTarget.ES2022,
+            experimentalDecorators: true,
+            emitDecoratorMetadata: true,
+          },
+        }).outputText;
+      },
+    },
+  ],
   test: {
     environment: 'node',
     globals: true,
@@ -8,7 +29,7 @@ export default defineConfig({
     pool: 'threads',
     poolOptions: {
       threads: {
-        singleThread: true,
+        singleThread: !integration,
       },
     },
     fileParallelism: false,

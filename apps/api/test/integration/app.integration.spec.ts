@@ -97,6 +97,29 @@ describe('foundation API', () => {
           }),
         );
       }
+      const bundlePath = `/api/agent/artifacts/sessions/${sessionId}/bundle`;
+      const ids = generated.slice(0, 2).map(({ artifact }) => artifact.artifactId);
+      const bundle = await request(app.getHttpServer())
+        .get(bundlePath)
+        .query({ runId, artifactId: ids })
+        .buffer(true)
+        .parse((response, done) => {
+          const chunks: Buffer[] = [];
+          response.on('data', (chunk: Buffer) => chunks.push(chunk));
+          response.on('end', () => done(null, Buffer.concat(chunks)));
+        })
+        .expect(200);
+      expect(bundle.body.readUInt16LE(bundle.body.length - 12)).toBe(2); // ZIP entry count
+      for (const [index, input] of inputs.entries()) {
+        expect(bundle.body.includes(Buffer.from(input.fileName))).toBe(index < 2);
+      }
+      await request(app.getHttpServer()).get(bundlePath).query({ artifactId: ids }).expect(400);
+      await request(app.getHttpServer()).get(bundlePath)
+        .query({ runId: crypto.randomUUID(), artifactId: ids }).expect(400);
+      await request(app.getHttpServer()).get(bundlePath)
+        .query({ runId, artifactId: [...ids, crypto.randomUUID()] }).expect(400);
+      await request(app.getHttpServer()).get(bundlePath).expect(200);
+
       await prisma.message.create({
         data: {
           id: crypto.randomUUID(),
@@ -135,7 +158,7 @@ describe('foundation API', () => {
           expect(preview.headers['content-security-policy']).toContain("connect-src 'none'");
           expect(preview.headers['referrer-policy']).toBe('no-referrer');
           expect(preview.headers['cache-control']).toBe('private, no-store');
-          expect(Buffer.compare(preview.body, download.body)).toBe(0);
+          expect(preview.text).toBe(download.text);
         } else {
           expect(preview.text).toContain(file.fileKind === 'xlsx' ? '[Sheet:' : '# 中文报告');
         }

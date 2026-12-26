@@ -41,7 +41,16 @@ describe('SessionsService pagination', () => {
     const first = new Date('2026-01-01T00:00:00.000Z');
     const messages = [
       message('m3', new Date('2026-01-01T00:00:01.000Z')),
-      message('m2', first),
+      {
+        ...message('m2', first, 'assistant'),
+        metadata: {
+          blocks: [{
+            type: 'artifact', operation: 'restore', artifactId: 'restored-3', fileId: 'file-3',
+            fileName: 'report.md', fileKind: 'markdown', mediaType: 'text/markdown',
+            status: 'ready', size: 12, createdAt: first.toISOString(),
+          }],
+        },
+      },
       message('m1', first),
     ];
     const prisma = {
@@ -63,6 +72,9 @@ describe('SessionsService pagination', () => {
     const result = await service.detail('user-1', 'session-1', { limit: 2 });
 
     expect(result.session.messages.map((item) => item.id)).toEqual(['m2', 'm3']);
+    expect(result.session.messages[0]?.metadata).toMatchObject({
+      blocks: [{ id: 'artifact-restored-3', artifactId: 'restored-3' }],
+    });
     expect(result.session.pagination).toEqual({
       limit: 2,
       hasMore: true,

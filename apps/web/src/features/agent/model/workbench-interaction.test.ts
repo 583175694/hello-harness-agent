@@ -685,6 +685,53 @@ describe('town motion', () => {
     );
     expect(ticks.some((f) => f[4]?.hint === '收到啦' && f[4]?.prop === 4)).toBe(true);
   });
+
+  it('does not hijack a delivering resident into a report meeting mid-trip', () => {
+    const initial = projectTown({ ...research(), executions: [], artifacts: [] });
+    const step = createMotion(initial);
+    // Start 小麦's report first so 阿森's report batch waits at desk (>= 0.85s),
+    // then trigger 阿森's delivery while 小麦's report finishes and cooldown clears mid-trip.
+    const wheatDone = projectTown({
+      ...research(),
+      executions: [{ ...tool('s1'), toolName: 'web_search', status: 'completed' }],
+    });
+    const ticks: ReturnType<typeof step>[] = [];
+    for (let i = 0; i < 10; i++) ticks.push(step(wheatDone, 0.1));
+    const asenReportQueued = projectTown({
+      ...research(),
+      executions: [
+        { ...tool('s1'), toolName: 'web_search', status: 'completed' },
+        { ...tool('b0'), toolName: 'bash', status: 'completed' },
+      ],
+    });
+    for (let i = 0; i < 10; i++) ticks.push(step(asenReportQueued, 0.1));
+    const asenDelivering = projectTown({
+      ...research(),
+      executions: [
+        { ...tool('s1'), toolName: 'web_search', status: 'completed' },
+        { ...tool('b0'), toolName: 'bash', status: 'completed' },
+        { ...tool('b1'), toolName: 'bash', status: 'completed', artifactId: 'xlsx-1' },
+      ],
+      artifacts: [file('xlsx-1')],
+    });
+    for (let i = 0; i < 180; i++) ticks.push(step(asenDelivering, 0.1));
+
+    // Assert 阿森 never teleports between consecutive ticks (step distance <= speed * dt + epsilon).
+    for (let i = 1; i < ticks.length; i++) {
+      const prev = ticks[i - 1]![2]!;
+      const curr = ticks[i]![2]!;
+      expect(Math.hypot(curr.x - prev.x, curr.y - prev.y)).toBeLessThanOrEqual(14.5);
+    }
+    // 阿森 completes delivery to 阿枫 at [373, 239] without being hijacked to 小满 [583, 239] mid-trip.
+    const deliveryIdx = ticks.findIndex(
+      (f) => f[2]?.hint === '交结果' && f[2]?.x === 373 && f[2]?.y === 239,
+    );
+    expect(deliveryIdx).toBeGreaterThan(-1);
+    const hijackedBeforeDelivery = ticks
+      .slice(0, deliveryIdx)
+      .some((f) => f[2]?.hint === '交结果' && f[2]?.x === 583 && f[2]?.y === 239);
+    expect(hijackedBeforeDelivery).toBe(false);
+  });
   it('finishes delivery after completion without replaying it on history open', () => {
     const step = createMotion(start);
     const done = projectTown({

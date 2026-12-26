@@ -1261,7 +1261,7 @@
 
 .desk-resident-empty strong {
   font-size: var(--desk-font-heading);
-  font-weight: 550;
+  font-weight: 500;
   color: var(--theme-text-primary);
 }
 

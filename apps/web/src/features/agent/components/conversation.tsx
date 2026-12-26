@@ -719,16 +719,13 @@ const AssistantMessage = memo(
       const stripped = canJumpToWorkbench
         ? extractTrailingAutoSourceSection(nextPresentation.finalText)
         : { content: nextPresentation.finalText, extractedSources: [] };
-      const nextCopyText = canJumpToWorkbench
-        ? extractTrailingAutoSourceSection(nextText).content
-        : nextText;
       const nextSources = canJumpToWorkbench
         ? resolveMessageSources(item.workbench?.sources, stripped.extractedSources)
         : [];
       return {
         presentation: nextPresentation,
         displayFinalText: stripped.content,
-        copyText: nextCopyText,
+        copyText: nextText,
         messageSources: nextSources,
       };
     }, [canJumpToWorkbench, item.blocks, item.workbench?.sources]);

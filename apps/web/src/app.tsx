@@ -34,7 +34,8 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 
-import { observeRunConnection } from '@harness/agent-conversation';
+import { extractTrailingAutoSourceSection } from './features/agent/model/message-sources';
+import { observeRunConnection, presentAssistantBlocks } from '@harness/agent-conversation';
 import {
   applyRunEventToSession,
   applyRunSnapshotToSession,
@@ -410,6 +411,8 @@ export function workbenchFromPersistedMessage(
   if (!metadata.success) return undefined;
   const executions = metadata.data.agent?.executions ?? [];
   const sources = metadata.data.agent?.sources ?? [];
+  const delivery = message.deliveryStatus ?? metadata.data.deliveryStatus;
+  const terminal = delivery === 'streaming' ? 'running' : delivery;
   const sourceSummaries = metadata.data.agent?.sourceSummaries ?? [];
   const summarySourceViews: SourceView[] = sourceSummaries.map((source) => ({
     id: source.id,
@@ -422,6 +425,10 @@ export function workbenchFromPersistedMessage(
     used: source.used,
   }));
   const contentBlocks = metadata.data.blocks ?? [];
+  // Keep legacy citations addressable on their original turn, even without a run detail.
+  const legacy = extractTrailingAutoSourceSection(
+    presentAssistantBlocks(contentBlocks).finalText || message.content,
+  ).extractedSources;
   const detailRef = metadata.data.agent?.detailRef;
   const toolCallCount = metadata.data.agent?.toolCallCount ?? 0;
   const hasToolActivity = contentBlocks.some((block) => block.type === 'tool_activity');
@@ -444,11 +451,18 @@ export function workbenchFromPersistedMessage(
     !executions.length &&
     !sources.length &&
     !sourceSummaries.length &&
+    !legacy.length &&
     !hasToolActivity &&
     !metadata.data.plan &&
     !artifactBlocks.length
   )
     return undefined;
+  function withLegacy(items: SourceView[]) {
+    const urls = new Set(items.map((item) => item.url));
+    return items.concat(legacy.filter((item) => !urls.has(item.url)).map((item) => ({
+      ...item, excerpt: '', time: '',
+    })));
+  }
   const runIdForWorkbench = detailRef ?? message.runId;
   if (!executions.length && runIdForWorkbench && (hasToolActivity || toolCallCount > 0)) {
     const fallbackExecutions = toolCallViewsFromActivityBlocks(contentBlocks, runIdForWorkbench);
@@ -459,11 +473,11 @@ export function workbenchFromPersistedMessage(
         ? `${fallbackExecutions.length} 次调用`
         : '正在加载工具详情…',
       activeView: 'tool_results',
-      activityStatus: fallbackExecutions.some((item) => item.status === 'running')
+      activityStatus: terminal ?? (fallbackExecutions.some((item) => item.status === 'running')
         ? 'running'
-        : 'completed',
+        : 'completed'),
       executions: fallbackExecutions,
-      sources: summarySourceViews,
+      sources: withLegacy(summarySourceViews),
       followMode: 'auto',
       open: false,
       ...(metadata.data.plan ? { plan: metadata.data.plan } : {}),
@@ -526,7 +540,9 @@ export function workbenchFromPersistedMessage(
     title: header.title,
     subtitle: header.subtitle,
     activeView: 'tool_results',
-    activityStatus: persistedActivityStatus(completedCount, cancelledCount, executions.length),
+    activityStatus: terminal ?? (executions.length
+      ? persistedActivityStatus(completedCount, cancelledCount, executions.length)
+      : 'completed'),
     executions: executions.map((execution) => {
       const input = asToolCopyInput(execution.input);
       let artifactId = execution.artifactId;
@@ -611,7 +627,7 @@ export function workbenchFromPersistedMessage(
       };
     }),
     followMode: 'auto',
-    sources: sourceViews,
+    sources: withLegacy(sourceViews),
     ...(artifacts.length ? { artifacts } : {}),
     ...(metadata.data.plan ? { plan: metadata.data.plan } : {}),
     open: false,
@@ -644,15 +660,31 @@ export function mergeWorkbenchDeliverables(
   previous?: WorkbenchState,
   options?: { artifactSeries?: ArtifactSeriesRef[] },
 ): WorkbenchState {
-  const artifactSeries = options?.artifactSeries?.length
+  const seriesSnapshot = options?.artifactSeries?.length
     ? options.artifactSeries
     : workbench.artifactSeries?.length
       ? workbench.artifactSeries
       : previous?.artifactSeries;
+  // A tool can deliver a new current version before the session refresh arrives.
+  // Only advance a known series, never regress it on an older snapshot.
+  const candidates = [...(previous?.artifacts ?? []), ...(workbench.artifacts ?? [])];
+  const artifactSeries = seriesSnapshot?.map((series) => {
+    let latest: ArtifactRef | undefined;
+    const known = Math.max(0, ...series.versions.map((v) => v.versionNumber ?? 0));
+    for (const file of candidates) {
+      if (file.seriesId !== series.seriesId || !file.isCurrent || file.status !== 'ready') continue;
+      if ((file.versionNumber ?? 0) > (latest?.versionNumber ?? known)) latest = file;
+    }
+    if (!latest) return series;
+    return {
+      ...series,
+      currentArtifactId: latest.artifactId,
+      versions: [...series.versions.map((v) => ({ ...v, isCurrent: false })), latest],
+    };
+  });
   const byId = new Map<string, ArtifactRef>();
   for (const artifact of [
-    ...(previous?.artifacts ?? []),
-    ...(workbench.artifacts ?? []),
+    ...candidates,
     ...(artifactSeries?.flatMap((series) => series.versions) ?? []),
   ]) {
     byId.set(artifact.artifactId, artifact);
@@ -3515,7 +3547,7 @@ function PersistentAgentApp() {
 
                 onDownloadAll={
                   selectedSessionId
-                    ? () => downloadSessionArtifactsBundle(selectedSessionId)
+                    ? (selection) => downloadSessionArtifactsBundle(selectedSessionId, selection)
                     : undefined
                 }
                 onReviseArtifact={beginArtifactRevision}

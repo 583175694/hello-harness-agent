@@ -4,7 +4,6 @@ import {
   extractTrailingAutoSourceSection,
   pickPreviewDomains,
   resolveMessageSources,
-  sourceFaviconUrl,
   sourceMonogram,
 } from './message-sources';
 
@@ -140,7 +139,7 @@ describe('resolveMessageSources', () => {
   });
 });
 
-describe('pickPreviewDomains / sourceFaviconUrl / sourceMonogram', () => {
+describe('pickPreviewDomains / sourceMonogram', () => {
   it('picks up to 3 distinct domains for overlapping favicons', () => {
     const sources = [
       { id: '1', title: 'A1', url: 'https://a.com/1', domain: 'a.com', kind: 'clue' as const },
@@ -150,13 +149,6 @@ describe('pickPreviewDomains / sourceFaviconUrl / sourceMonogram', () => {
       { id: '5', title: 'D1', url: 'https://d.com/1', domain: 'd.com', kind: 'clue' as const },
     ];
     expect(pickPreviewDomains(sources, 3).map((s) => s.id)).toEqual(['1', '3', '4']);
-  });
-
-  it('builds origin /favicon.ico URLs only for http(s)', () => {
-    expect(sourceFaviconUrl('https://www.chinabgao.com/report/1.html')).toBe(
-      'https://www.chinabgao.com/favicon.ico',
-    );
-    expect(sourceFaviconUrl('javascript:alert(1)')).toBeUndefined();
   });
 
   it('generates deterministic monogram letter and toneIndex in 0..5', () => {

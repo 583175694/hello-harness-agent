@@ -842,7 +842,14 @@ export class SessionsService implements OnModuleInit {
   ): AssistantContentBlock[] {
     if (role !== 'assistant' || !Array.isArray(metadata.blocks)) return [];
     return metadata.blocks.flatMap((value) => {
-      const parsed = assistantContentBlockSchema.safeParse(value);
+      // Older restore messages were written without the required block ID.
+      const block = value && typeof value === 'object' ? value as Record<string, unknown> : undefined;
+      const parsed = assistantContentBlockSchema.safeParse(
+        block?.type === 'artifact' && block.operation === 'restore' &&
+          block.id === undefined && typeof block.artifactId === 'string'
+          ? { ...block, id: `artifact-${block.artifactId}` }
+          : value,
+      );
       return parsed.success ? [parsed.data] : [];
     });
   }

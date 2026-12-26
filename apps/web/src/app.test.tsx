@@ -523,6 +523,10 @@ describe('R1 workbench shell', () => {
         },
       },
     };
+    for (const deliveryStatus of ['failed', 'cancelled'] as const) {
+      expect(workbenchFromPersistedMessage({ ...persisted, deliveryStatus })?.activityStatus)
+        .toBe(deliveryStatus);
+    }
     const restored = workbenchFromPersistedMessage(persisted);
 
     expect(streamed.sources).toHaveLength(1);
@@ -565,6 +569,18 @@ describe('R1 workbench shell', () => {
     };
 
     expect(workbenchFromPersistedMessage(message)).toBeUndefined();
+  });
+
+  it('keeps a legacy link on its own run without a detail projection', () => {
+    const restored = workbenchFromPersistedMessage({
+      id: 'answer', sessionId: 's', runId: 'old', role: 'assistant', kind: 'assistant_delivery',
+      createdAt: '2026-12-20T00:00:00Z', deliveryStatus: 'completed', metadata: {},
+      content: '回答。\n\n### 搜索来源\n\n- [历史资料](https://example.org/old)',
+    });
+    expect(restored).toMatchObject({
+      runId: 'old', activityStatus: 'completed',
+      sources: [{ id: 'E1', url: 'https://example.org/old' }],
+    });
   });
 
   it('restores a detailRef stub workbench when session metadata omits model', () => {
@@ -946,6 +962,14 @@ describe('R1 workbench shell', () => {
       sources: [],
       open: true,
     };
+    const revision = {
+      ...previous.artifacts![0]!, artifactId: 'v2', versionNumber: 2, runId: next.runId,
+    };
+    const advanced = mergeWorkbenchDeliverables({ ...next, artifacts: [revision] }, previous);
+    expect(advanced.artifactSeries?.[0]?.currentArtifactId).toBe('v2');
+    expect(advanced.artifacts?.filter((a) => a.isCurrent)).toEqual([revision]);
+    const delayed = mergeWorkbenchDeliverables(next, advanced, { artifactSeries: previous.artifactSeries });
+    expect(delayed.artifactSeries?.[0]?.currentArtifactId).toBe('v2');
     expect(mergeWorkbenchDeliverables(next, previous).artifacts).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ artifactId: 'artifact-html', fileName: '分时图操作精髓.html' }),

@@ -7,6 +7,7 @@ import {
   Inject,
   Param,
   Post,
+  Query,
   Res,
 } from '@nestjs/common';
 import type { Response } from 'express';
@@ -63,8 +64,19 @@ export class ArtifactsController {
     @CurrentUser() user: RequestUser,
     @Param('sessionId') sessionId: string,
     @Res() response: Response,
+    @Query('runId') runId?: string,
+    @Query('artifactId') artifactId?: string | string[],
   ) {
-    const result = await this.artifacts.downloadSessionBundle(user.id, sessionId);
+    const ids = Array.isArray(artifactId) ? artifactId : [artifactId];
+    let selection: { runId: string; ids: string[] } | undefined;
+    if (runId !== undefined || artifactId !== undefined) {
+      if (typeof runId !== 'string' || !runId.trim() || !ids.length ||
+          !ids.every((id): id is string => typeof id === 'string' && !!id.trim())) {
+        throw new BadRequestException('请指定本轮要下载的文件。');
+      }
+      selection = { runId, ids: [...new Set(ids)] };
+    }
+    const result = await this.artifacts.downloadSessionBundle(user.id, sessionId, selection);
     response.type(result.mediaType);
     response.attachment(result.fileName);
     return response.send(result.content);

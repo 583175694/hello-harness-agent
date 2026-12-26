@@ -43,7 +43,7 @@ const jobs = new Map<string, [number, string]>(
     update_plan: [5, '制定计划'],
   }),
 );
-const statusText = {
+export const statusText = {
   queued: '排队中',
   running: '运行中',
   waiting: '等待中',

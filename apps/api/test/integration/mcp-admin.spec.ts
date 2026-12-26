@@ -1,15 +1,12 @@
 import { type INestApplication } from '@nestjs/common';
-import { ConfigModule } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { BootstrapConfigModule } from '../../src/bootstrap/config.module';
+import { AppModule } from '../../src/app.module';
 import { configureHttpBodyParsing } from '../../src/bootstrap/http-body';
-import { DatabaseModule } from '../../src/database/database.module';
 import { HttpExceptionFilter } from '../../src/shared/http-exception.filter';
 import { PrismaService } from '../../src/database/prisma.service';
-import { McpModule } from '../../src/mcp/mcp.module';
 
 describe('MCP Admin API', () => {
   let app: INestApplication;
@@ -18,7 +15,7 @@ describe('MCP Admin API', () => {
 
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({
-      imports: [BootstrapConfigModule, DatabaseModule, McpModule, ConfigModule.forRoot({ isGlobal: true })],
+      imports: [AppModule],
     }).compile();
     app = moduleRef.createNestApplication({ bodyParser: false });
     configureHttpBodyParsing(app);

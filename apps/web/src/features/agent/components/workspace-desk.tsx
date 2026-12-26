@@ -18,7 +18,7 @@ import {
   type WorkspacePlanSummary,
 } from '../model/workspace-projection';
 import { downloadArtifact } from '../../../api/client';
-import { active, assignment, residents } from './town/projection';
+import { active, assignment, residents, statusText } from './town/projection';
 
 const LazyMarketPoint = lazy(() => import('../slots/market/market-point'));
 
@@ -341,8 +341,11 @@ function DeskPlanRow({
 }) {
   const [open, setOpen] = useState(defaultOpen);
   const activeStep = plan.items.find((item) => item.status === 'in_progress');
-  const headline = activeStep?.step ?? (live ? '按计划推进中' : '全部计划步骤已完成');
-  const statusLabel = live ? '进行中' : '已完成';
+  const done = plan.completed === plan.total;
+  const headline = done ? '全部计划步骤已完成' :
+    (activeStep ?? plan.items.find((item) => item.status === 'pending'))?.step ?? '任务计划';
+  const statusLabel = done ? '已完成' : live ? '进行中' :
+    plan.status && plan.status !== 'completed' ? statusText[plan.status] : '未完成';
 
   return (
     <section className="desk-section" aria-label="任务计划">
@@ -362,7 +365,7 @@ function DeskPlanRow({
           <span className="desk-list-row__title" title={headline}>
             {headline}
           </span>
-          <span className={`desk-list-row__meta ${live ? 'is-live' : ''}`}>{statusLabel}</span>
+          <span className={`desk-list-row__meta ${live && !done ? 'is-live' : ''}`}>{statusLabel}</span>
           <span
             className="desk-list-row__chev"
             data-open={open ? 'true' : 'false'}
@@ -382,7 +385,7 @@ function DeskPlanRow({
                 <span className="desk-plan-item__icon" aria-hidden="true">
                   {item.status === 'completed' ? (
                     <Check size={13} />
-                  ) : item.status === 'in_progress' ? (
+                  ) : item.status === 'in_progress' && live ? (
                     <Loader2 size={13} className="is-spinning" />
                   ) : (
                     <Circle size={11} />

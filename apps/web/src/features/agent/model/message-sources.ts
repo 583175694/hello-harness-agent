@@ -222,19 +222,6 @@ export function pickPreviewDomains(
 }
 
 /**
- * 直连目标站点的 `/favicon.ico`，避免依赖国内不可达的第三方 favicon 代理。
- */
-export function sourceFaviconUrl(url: string): string | undefined {
-  try {
-    const parsed = new URL(url);
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return undefined;
-    return `${parsed.origin}/favicon.ico`;
-  } catch {
-    return undefined;
-  }
-}
-
-/**
  * 当网站图标不可用时，生成确定性单字徽章与色盘索引（0..5）。
  */
 export function sourceMonogram(

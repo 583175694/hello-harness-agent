@@ -29,6 +29,25 @@ function renderWorkbench(ui: ReactElement) {
 }
 
 describe('Workbench views', () => {
+  it.each([
+    ['failed', '运行失败'], ['cancelled', '已取消'], ['paused', '已暂停'],
+    ['waiting_for_user', '等待你确认'], ['completed', '未完成'],
+  ] as const)('distinguishes unfinished plan steps when the run is %s', (activityStatus, label) => {
+    renderWorkbench(
+      <WorkbenchShell
+        state={{
+          runId: 'run', title: '', subtitle: '', open: true, executions: [], sources: [],
+          activeView: 'tool_results', followMode: 'auto', activityStatus,
+          plan: { plan: [{ step: '继续核对', status: 'pending' }] },
+        }}
+        onClose={vi.fn()} onViewChange={vi.fn()} onExecutionSelect={vi.fn()}
+      />,
+    );
+    const plan = within(screen.getByRole('region', { name: '任务计划' }));
+    expect(plan.getByText(label)).toBeVisible();
+    expect(plan.queryByText('全部计划步骤已完成')).toBeNull();
+  });
+
   it('derives aside aria-label from the active tab', () => {
     expect(workbenchAsideAriaLabel({ activeView: 'deliverables', title: '网页检索' })).toBe(
       '文件 · 网页检索',

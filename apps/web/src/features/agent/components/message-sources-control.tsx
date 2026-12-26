@@ -1,43 +1,22 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo } from 'react';
 
 import {
   pickPreviewDomains,
-  sourceFaviconUrl,
   sourceMonogram,
   type MessageSourceItem,
 } from '../model/message-sources';
 import type { WorkbenchFocusTarget } from '../model/types';
 
 function SourceFavicon({ source }: { source: MessageSourceItem }) {
-  const faviconUrl = sourceFaviconUrl(source.url);
-  const [failed, setFailed] = useState(false);
-
-  useEffect(() => {
-    setFailed(false);
-  }, [faviconUrl]);
-
-  if (!faviconUrl || failed) {
-    const { letter, toneIndex } = sourceMonogram(source.domain, source.title);
-    return (
-      <span
-        className="message-sources-favicon message-sources-favicon--fallback"
-        data-tone={toneIndex}
-        aria-hidden="true"
-      >
-        {letter}
-      </span>
-    );
-  }
-
+  const { letter, toneIndex } = sourceMonogram(source.domain, source.title);
   return (
-    <img
-      className="message-sources-favicon"
-      src={faviconUrl}
-      alt=""
-      loading="lazy"
-      referrerPolicy="no-referrer"
-      onError={() => setFailed(true)}
-    />
+    <span
+      className="message-sources-favicon message-sources-favicon--fallback"
+      data-tone={toneIndex}
+      aria-hidden="true"
+    >
+      {letter}
+    </span>
   );
 }
 

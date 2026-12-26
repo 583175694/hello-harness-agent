@@ -1905,6 +1905,7 @@ describe('Conversation UX polish', () => {
     const actionsBar = trigger.closest('.message-actions');
     expect(actionsBar).toHaveClass('message-actions--has-sources');
     expect(actionsBar?.querySelector('.message-actions__divider')).toBeInTheDocument();
+    expect(trigger.querySelector('img')).toBeNull();
     expect(trigger.querySelectorAll('.message-sources-favicon')).toHaveLength(3);
 
     fireEvent.click(trigger);

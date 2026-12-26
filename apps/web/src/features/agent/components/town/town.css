@@ -270,29 +270,46 @@
   height: auto;
   aspect-ratio: 1;
 }
-@container (max-width: 589px) {
+@container (max-width: 660px) {
   .town .town-list button {
+    flex-direction: column;
+    height: auto;
+    min-height: 50px;
     gap: 2px;
-    padding-inline: 0;
+    padding: 4px 2px;
+    text-align: center;
+    line-height: 1.25;
+    font-size: 11.5px;
+  }
+  .town-list button span:not(.town-face) {
+    flex: 0 0 auto;
+    width: 100%;
+  }
+  .town-list .town-face {
+    width: clamp(20px, 4.2cqw, 26px);
   }
   .town-list small {
     font-size: 10px;
+    line-height: 1.2;
   }
-}
-@container (max-width: 510px) {
-  .town .town-list button {
-    font-size: 12px;
+  .town-list .busy small:before {
+    width: 5px;
+    height: 5px;
+    margin-right: 3px;
+    vertical-align: 1px;
   }
 }
 @container (max-width: 420px) {
-  .town-list button span:not(.town-face) {
-    flex-basis: 2em;
+  .town .town-list button {
+    min-height: 42px;
+    font-size: 10.5px;
+    padding: 4px 1px;
   }
   .town-list small {
     display: none;
   }
   .town-list .town-face {
-    width: clamp(16px, 5.5cqw, 23px);
+    width: 20px;
   }
 }
 .town-reading {

@@ -142,7 +142,7 @@ type WorkbenchShellProps = {
   onSelectArtifact?: (id: string) => void;
   thisRunOnly?: boolean;
   onArtifactDetailClose?: () => void;
-  onDownloadAll?: () => void;
+  onDownloadAll?: (selection?: { runId: string; ids: string[] }) => void;
 };
 
 /** 输入框等 App 层 state 变化时不应带动整块 Workbench 重绘（尤其预览 Markdown）。 */
@@ -252,7 +252,7 @@ export const WorkbenchShell = memo(function WorkbenchShell({
       return;
     }
     setSubview({ kind: 'detail', toolCallId: externalToolFocusId });
-  }, [externalToolFocusId, state.focusTarget?.kind, state.followMode]);
+  }, [externalToolFocusId, state.focusTarget, state.followMode]);
 
   useEffect(() => {
     setSubview(
@@ -482,7 +482,10 @@ export const WorkbenchShell = memo(function WorkbenchShell({
                       sources={state.sources}
                       focusTarget={state.focusTarget}
                       onSelectArtifact={onSelectArtifact}
-                      onDownloadAll={onDownloadAll}
+                      onDownloadAll={onDownloadAll && (() => onDownloadAll({
+                        runId: state.runId,
+                        ids: desk.files.map((file) => file.artifactId),
+                      }))}
                       onSelectTool={(tool) => openDetailFromDesk(tool)}
                       onOpenLog={openLogFromDesk}
                     />
@@ -515,7 +518,7 @@ export const WorkbenchShell = memo(function WorkbenchShell({
                   onSelectArtifact={onSelectArtifact}
                   thisRunOnly={thisRunOnly}
                   onDetailClose={onArtifactDetailClose}
-                  onDownloadAll={onDownloadAll}
+                  onDownloadAll={onDownloadAll && (() => onDownloadAll())}
                 />
               )}
             </div>

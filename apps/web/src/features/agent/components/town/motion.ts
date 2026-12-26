@@ -136,7 +136,14 @@ export function createMotion(initial: Snapshot) {
         continue;
       }
       if (walkers[id]!.distance === 0) batch.desk += dt;
-      if (!report && !cooldown && batch.desk >= 0.85 && !state.people[id]!.working) {
+      if (
+        !report &&
+        !cooldown &&
+        delivery?.from !== id &&
+        walkers[id]!.distance === 0 &&
+        batch.desk >= 0.85 &&
+        !state.people[id]!.working
+      ) {
         pending.delete(id);
         walkers[id]!.route = streets[id]!;
         report = { from: id, to: 5, arrived: 0, count: batch.count };

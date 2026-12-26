@@ -220,6 +220,14 @@ describe('formatToolHeadline and formatToolRowMeta', () => {
       elapsed: '1.5 秒',
       inputSummary: '',
     };
+    const fetch = { ...base, toolName: 'web_fetch', status: 'completed' as const, resultCount: 2 };
+    expect(formatToolRowMeta({ ...fetch, sourceCount: 0 })).toEqual({
+      text: '成功 0 · 失败 2', tone: 'fail',
+    });
+    expect(formatToolRowMeta({
+      ...fetch, sourceCount: 1,
+      outputPreview: JSON.stringify({ items: [{ requestedUrl: 'https://example.org', status: 'skipped' }] }),
+    }).text).toBe('成功 1 · 跳过 1');
     expect(formatToolRowMeta({ ...base, status: 'running' })).toEqual({
       text: '执行中…',
       tone: 'live',

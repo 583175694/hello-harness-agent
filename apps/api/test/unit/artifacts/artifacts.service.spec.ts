@@ -315,3 +315,31 @@ describe('ArtifactsService', () => {
     );
   });
 });
+
+describe('workspace bundle', () => {
+  it('limits downloads to selected current files of the requested run and rejects partial matches', async () => {
+    const findMany = vi.fn().mockResolvedValue([artifact]);
+    const prisma = {
+      session: { findFirst: vi.fn().mockResolvedValue({ title: 'test' }) },
+      artifact: { findMany },
+    };
+    const readObject = vi.fn().mockResolvedValue({ content: Buffer.from('file') });
+    const service = new ArtifactsService(prisma as never, {} as never, { readObject } as never);
+    const selection = { runId: artifact.runId, ids: [artifact.id] };
+    await service.downloadSessionBundle(artifact.userId, artifact.sessionId, selection);
+    expect(findMany.mock.calls[0]![0].where).toEqual({
+      sessionId: artifact.sessionId,
+      userId: artifact.userId,
+      runId: artifact.runId,
+      id: { in: selection.ids },
+      status: 'ready',
+      currentFor: { isNot: null },
+    });
+    await expect(service.downloadSessionBundle(artifact.userId, artifact.sessionId, {
+      ...selection, ids: [artifact.id, 'missing'],
+    })).rejects.toThrow(BadRequestException);
+    expect(readObject).toHaveBeenCalledTimes(1);
+    await service.downloadSessionBundle(artifact.userId, artifact.sessionId);
+    expect(findMany.mock.calls[2]![0].where).not.toHaveProperty('runId');
+  });
+});

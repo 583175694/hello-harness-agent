@@ -13,6 +13,7 @@ export type WebFetchOutcomeItem = {
 };
 
 export type WorkspacePlanSummary = {
+  status: WorkbenchState['activityStatus'];
   items: PlanSnapshot['plan'];
   completed: number;
   total: number;
@@ -278,6 +279,15 @@ export function formatToolRowMeta(tool: ToolCallView): {
   if (active(tool)) return { text: '执行中…', tone: 'live' };
   if (tool.status === 'failed') return { text: '未成功', tone: 'fail' };
   if (tool.status === 'cancelled') return { text: '已取消' };
+  if (tool.toolName === 'web_fetch' && tool.sourceCount !== undefined) {
+    const outcomes = parseWebFetchOutcomes(tool.outputPreview);
+    const skipped = outcomes.filter((item) => item.status === 'skipped').length;
+    const failed = Math.max(0, (tool.resultCount ?? outcomes.length) - tool.sourceCount - skipped);
+    const parts = [`成功 ${tool.sourceCount}`];
+    if (failed) parts.push(`失败 ${failed}`);
+    if (skipped) parts.push(`跳过 ${skipped}`);
+    return { text: parts.join(' · '), ...(failed && !tool.sourceCount ? { tone: 'fail' } : {}) };
+  }
   if (tool.resultCount !== undefined && (tool.toolName === 'read_file' || tool.toolName === 'read_file_lines'))
     return { text: `${tool.resultCount} 行` };
   if (tool.toolName === 'image_search')
@@ -335,6 +345,7 @@ export function projectWorkspaceDesk(state: WorkbenchState): WorkspaceDeskProjec
   const planItems = state.plan?.plan;
   const plan: WorkspacePlanSummary | undefined = planItems?.length
     ? {
+        status,
         items: planItems,
         completed: planItems.filter((item) => item.status === 'completed').length,
         total: planItems.length,

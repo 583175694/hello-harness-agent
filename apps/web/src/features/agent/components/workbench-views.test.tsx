@@ -1571,6 +1571,31 @@ describe('Workbench views', () => {
     expect(onResumeAutoFollow).toHaveBeenCalledTimes(1);
   });
 
+  it('can switch to text categories and remember them across workspace mounts', () => {
+    const onScope = vi.fn();
+    const shell = (
+      <WorkbenchShell
+        state={{
+          runId: 'plain', title: '', subtitle: '', open: true, executions: [], sources: [],
+          activeView: 'tool_results', followMode: 'auto', activityStatus: 'running',
+          plan: { plan: [{ step: '核查资料', status: 'in_progress' }] },
+        }}
+        onClose={vi.fn()} onViewChange={vi.fn()} onExecutionSelect={vi.fn()} onScope={onScope}
+      />
+    );
+    const first = renderWorkbench(shell);
+    fireEvent.click(screen.getByRole('button', { name: '隐藏像素小镇' }));
+    expect(first.container.querySelector('.town-map,.town-face')).toBeNull();
+    expect(screen.getByText('核查资料')).toBeVisible();
+    first.unmount();
+    const next = renderWorkbench(shell);
+    expect(next.container.querySelector('.town-map,.town-face')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '检索' }));
+    expect(onScope).toHaveBeenCalledWith({ kind: 'resident', id: 0 });
+    fireEvent.click(screen.getByRole('button', { name: '显示像素小镇' }));
+    expect(screen.getByAltText('像素小镇全景')).toBeVisible();
+  });
+
   it('keeps the town view intact across tab switches between 工作空间 and 文件', () => {
     const baseState = {
       runId: 'run-tab-motion',

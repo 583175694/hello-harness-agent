@@ -12,7 +12,7 @@
   aspect-ratio: 16 / 9;
   container-type: inline-size;
 }
-.town-core img {
+.town-landscape {
   position: absolute;
   left: -70%;
   width: 240%;
@@ -322,4 +322,106 @@
   padding: 6px 16px;
   border-bottom: 1px solid var(--line);
   background: var(--theme-canvas);
+}
+
+.town-landscape img,
+.town-landscape svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  image-rendering: pixelated;
+}
+.town-landscape:is([data-phase='night'], [data-phase='dusk']) ~ .town-actor .town-face {
+  filter: drop-shadow(0 0 2px #fff2b599);
+}
+.town-smoke {
+  opacity: 0.65;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .town-landscape[data-motion='true'] {
+    .town-desk-light {
+      transition: opacity 800ms ease;
+    }
+    .town-smoke {
+      animation: town-smoke 4.8s steps(14) infinite;
+    }
+    .town-mist {
+      animation: town-mist 18s ease-in-out infinite alternate;
+    }
+    .town-firefly {
+      animation: town-firefly 6s steps(24) infinite;
+    }
+  }
+}
+@keyframes town-smoke {
+  from {
+    opacity: 0;
+  }
+  22% {
+    opacity: 0.83;
+  }
+  to {
+    transform: translate(23px, -39px);
+    opacity: 0;
+  }
+}
+@keyframes town-mist {
+  to {
+    transform: translateX(94px);
+    opacity: 0.09;
+  }
+}
+@keyframes town-firefly {
+  0%,
+  100% {
+    opacity: 0.2;
+  }
+  32% {
+    transform: translate(7px, -14px);
+    opacity: 1;
+  }
+  68% {
+    transform: translate(-9px, -7px);
+    opacity: 0.68;
+  }
+}
+
+.town-mcp-transfer path {
+  fill: none;
+  stroke-width: 4;
+  stroke-dasharray: 7 15;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .town-landscape[data-motion='true'] .town-mcp-transfer path {
+    animation: town-transfer 1s steps(11) infinite;
+  }
+}
+@keyframes town-transfer {
+  to {
+    stroke-dashoffset: -22;
+  }
+}
+
+.workbench-chrome .workbench-town-toggle {
+  align-self: center;
+  justify-content: center;
+  flex: none;
+  width: 32px;
+  padding: 0;
+}
+.town-reading.is-compact .town-list button {
+  min-height: 32px;
+  height: 32px;
+  padding: 0;
+  font-size: clamp(12px, 2.4cqw, 13px);
+  text-align: center;
+}
+.town-reading.is-compact .town-list button.busy {
+  color: var(--accent);
+  font-weight: 500;
+}
+.town-reading.is-compact .town-list button span {
+  text-align: center;
 }

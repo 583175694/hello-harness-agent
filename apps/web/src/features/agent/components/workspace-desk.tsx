@@ -1,3 +1,4 @@
+import { useLandingLandscapePreference } from '../model/landing-landscape-preference';
 import { fileToolResult } from './file-tool-result';
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { ArtifactRef } from '@harness/agent-protocol';
@@ -946,6 +947,8 @@ const emptyDesks = [
 
 function EmptyResidentDesk({ id, live }: { id: number; live: boolean }) {
   const [title, description] = emptyDesks[id]!;
+  const { preference: { showTown } } = useLandingLandscapePreference();
+  if (!showTown) return <div className="desk-empty">{id === 5 && live ? '正在处理任务' : title}</div>;
   return (
     <div className="desk-resident-empty">
       <div className="desk-resident-empty__scene" aria-hidden>
@@ -1142,6 +1145,7 @@ export function ResidentDeskView({
   onSelectTool: (tool: ToolCallView) => void;
   onOpenLog: (filter?: 'all' | number) => void;
 }) {
+  const { preference: { showTown } } = useLandingLandscapePreference();
   const residentName = residents[residentId]?.[0] ?? '小满';
   const residentTools = projection.byResident[residentId] ?? [];
 
@@ -1318,7 +1322,7 @@ export function ResidentDeskView({
                   <DeskDeliverableCard
                     key={artifact.artifactId}
                     artifact={artifact}
-                    producerName={producerNameByArtifact.get(artifact.artifactId)}
+                    producerName={showTown ? producerNameByArtifact.get(artifact.artifactId) : undefined}
                     onSelectArtifact={onSelectArtifact}
                     onDownload={() => void downloadArtifact(artifact.artifactId)}
                   />
@@ -1350,7 +1354,7 @@ export function ResidentDeskView({
       {body}
       {residentTools.length > 0 ? (
         <DeskLogEntryBar
-          label={`${residentName}的执行记录`}
+          label={showTown ? `${residentName}的执行记录` : '执行记录'}
           count={residentTools.length}
           onOpenLog={() => onOpenLog(residentId)}
         />

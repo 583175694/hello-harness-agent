@@ -1,5 +1,6 @@
+import { useLandingLandscapePreference } from '../model/landing-landscape-preference';
 import { useMemo, useState } from 'react';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Wrench } from 'lucide-react';
 import type { ToolCallView } from '../model/types';
 import type { WorkspaceDeskProjection } from '../model/workspace-projection';
 import { assignment, residents } from './town/projection';
@@ -32,6 +33,7 @@ export function WorkspaceLogView({
   onSelectTool: (tool: ToolCallView, activeFilter: LogFilter) => void;
   onFilterChange?: (filter: LogFilter) => void;
 }) {
+  const { preference: { showTown } } = useLandingLandscapePreference();
   const [filter, setFilter] = useState<LogFilter>(initialFilter);
 
   const handleFilterChange = (next: LogFilter) => {
@@ -66,7 +68,7 @@ export function WorkspaceLogView({
         >
           全部 {projection.runExecutions.length}
         </button>
-        {residents.map(([name], id) => {
+        {residents.map(([name, role], id) => {
           const count = projection.byResident[id]?.length ?? 0;
           if (count === 0) return null;
           return (
@@ -78,7 +80,7 @@ export function WorkspaceLogView({
               className={`desk-log-chip ${filter === id ? 'is-active' : ''}`}
               onClick={() => handleFilterChange(id)}
             >
-              {name} {count}
+              {showTown ? name : role} {count}
             </button>
           );
         })}
@@ -98,7 +100,7 @@ export function WorkspaceLogView({
                 className="desk-log-row"
                 onClick={() => onSelectTool(tool, filter)}
               >
-                <ResidentFace id={residentId} />
+                {showTown ? <ResidentFace id={residentId} /> : <Wrench size={15} aria-hidden />}
                 <span className="desk-log-row__index">{timeLabel || `#${index + 1}`}</span>
                 <span className="desk-log-row__title" title={tool.title}>
                   {tool.title}

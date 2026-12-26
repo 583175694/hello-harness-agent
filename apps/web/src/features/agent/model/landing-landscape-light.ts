@@ -64,7 +64,11 @@ export function resolveDaylightPhase(hour: number): LightingPhase {
 }
 
 // 在晨昏交界前后各 1 小时做平滑过渡。
-function resolveExposure(light: LandingLight, hour: number): [LightingPhase, LightingPhase, number] {
+export function resolveExposure(
+  light: LandingLight,
+  now: Date,
+): [LightingPhase, LightingPhase, number] {
+  const hour = now.getHours() + now.getMinutes() / 60;
   if (light !== 'auto') return [light, light, 0];
   for (const [center, before, after] of TRANSITIONS) {
     const t = (hour - center + 1) / 2;
@@ -76,8 +80,7 @@ function resolveExposure(light: LandingLight, hour: number): [LightingPhase, Lig
 
 /** 计算指定时段或当前时间下的风景光影与 SVG 滤镜参数。 */
 export function computeLandscapeLighting(light: LandingLight, now: Date): LandscapeLighting {
-  const hour = now.getHours() + now.getMinutes() / 60;
-  const [from, to, t] = resolveExposure(light, hour);
+  const [from, to, t] = resolveExposure(light, now);
   const a = PALETTES[from];
   const b = PALETTES[to];
 
@@ -99,7 +102,7 @@ export function computeLandscapeLighting(light: LandingLight, now: Date): Landsc
       .join(' ');
 
   return {
-    phase: light === 'auto' ? resolveDaylightPhase(hour) : light,
+    phase: t < 0.5 ? from : to,
     sky: [
       formatColor(a.sky[0], b.sky[0]),
       formatColor(a.sky[1], b.sky[1]),

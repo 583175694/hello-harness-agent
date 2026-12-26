@@ -396,21 +396,19 @@
 }
 
 .settings-dialog__theme-cubes {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
-  align-items: stretch;
 }
 
 .settings-dialog__theme-cube {
   box-sizing: border-box;
-  flex: 1 1 180px;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 4px;
-  padding: 20px 32px;
+  padding: 16px 4px;
   border: 0.5px solid var(--settings-cube-border, rgb(0 0 0 / 16%));
   border-radius: 20px;
   background: transparent;

@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
+  Clock3,
   Moon,
   Pencil,
   Plus,
@@ -245,7 +246,7 @@ export function SettingsDialog({
   onLogout,
   onRequestLogin,
 }: SettingsDialogProps) {
-  const { theme, setTheme: onThemeChange } = useThemeControls();
+  const { preference: theme, setTheme: onThemeChange } = useThemeControls();
   const { fontSize: contentFontSize, setFontSize: onContentFontSizeChange } =
     useContentFontSizeControls();
   const titleId = useId();
@@ -512,25 +513,28 @@ export function SettingsDialog({
                   <div className="settings-dialog__appearance">
                     <div className="settings-dialog__row-title">外观</div>
                     <div className="settings-dialog__theme-cubes" role="group" aria-label="主题风格">
-                      <button
-                        type="button"
-                        className={`settings-dialog__theme-cube${theme === 'light' ? ' is-selected' : ''}`}
-                        aria-pressed={theme === 'light'}
-                        onClick={() => onThemeChange('light')}
-                      >
-                        <Sun size={16} aria-hidden="true" />
-                        浅色
-                      </button>
-                      <button
-                        type="button"
-                        className={`settings-dialog__theme-cube${theme === 'dark' ? ' is-selected' : ''}`}
-                        aria-pressed={theme === 'dark'}
-                        onClick={() => onThemeChange('dark')}
-                      >
-                        <Moon size={16} aria-hidden="true" />
-                        深色
-                      </button>
+                      {([
+                        ['light', '浅色', Sun],
+                        ['dark', '深色', Moon],
+                        ['auto', '跟随时间', Clock3],
+                      ] as const).map(([value, label, Icon]) => (
+                        <button
+                          key={value}
+                          type="button"
+                          className={`settings-dialog__theme-cube${theme === value ? ' is-selected' : ''}`}
+                          aria-pressed={theme === value}
+                          onClick={() => onThemeChange(value)}
+                        >
+                          <Icon size={16} aria-hidden="true" />
+                          {label}
+                        </button>
+                      ))}
                     </div>
+                    {theme === 'auto' && (
+                      <div className="settings-dialog__row-desc">
+                        按本地时间，05:00 切换为浅色，19:00 切换为深色。
+                      </div>
+                    )}
                   </div>
 
                   <div className="settings-dialog__row">
@@ -566,6 +570,25 @@ export function SettingsDialog({
                         <span className="settings-dialog__font-default">默认</span>
                       ) : null}
                     </div>
+                  </div>
+
+                  <div className="settings-dialog__row">
+                    <div className="settings-dialog__row-text">
+                      <div className="settings-dialog__row-title">像素小镇</div>
+                      <div className="settings-dialog__row-desc">
+                        关闭后，工作台隐藏地图和人物，按任务类别显示进度和结果。
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={landscape.showTown}
+                      aria-label="像素小镇"
+                      className={`settings-dialog__toggle shrink-0${landscape.showTown ? ' is-on' : ''}`}
+                      onClick={() => updateLandscape({ showTown: !landscape.showTown })}
+                    >
+                      <span className="settings-dialog__toggle-thumb" />
+                    </button>
                   </div>
 
                   <div className="settings-dialog__landscape">

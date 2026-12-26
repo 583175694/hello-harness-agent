@@ -2,7 +2,7 @@ import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 import type { SpaceScope } from '../../model/workbench-interaction';
 import { residents, type projectTown } from './projection';
 import { home, createMotion, type Frame } from './motion';
-import map from './map.png';
+import { TownLandscape } from './town-landscape';
 import './town.css';
 
 type Person = ReturnType<typeof projectTown>['people'][number];
@@ -105,6 +105,7 @@ function Actor({
 }
 type Props = {
   snapshot: Snapshot;
+  showTown: boolean;
   motion?: ReturnType<typeof createMotion>;
   selected?: number;
   onScope: (scope: SpaceScope) => void;
@@ -123,7 +124,7 @@ function Scene({
   return (
     <div className="town town-top town-map">
       <div className="town-core">
-        <img src={map} alt="像素小镇全景" draggable={false} />
+        <TownLandscape people={people} />
         {people.map((p) => (
           <Actor
             key={p.id}
@@ -139,6 +140,7 @@ function Scene({
 }
 export default function Town({
   snapshot,
+  showTown,
   motion,
   selected,
   children,
@@ -173,8 +175,8 @@ export default function Town({
 
   return (
     <>
-      <Scene step={step} snapshot={snapshot} selected={selected} onScope={onScope} />
-      <div className="town-reading">
+      {showTown && <Scene step={step} snapshot={snapshot} selected={selected} onScope={onScope} />}
+      <div className={showTown ? 'town-reading' : 'town-reading is-compact'}>
         <div className="town town-sticky">
           <div className={`town-list${onSelectAll ? ' has-all' : ''}`}>
             {activeIndex >= 0 && (
@@ -192,10 +194,10 @@ export default function Town({
                 title={`总览 · 共 ${totalCount ?? 0} 次执行`}
                 onClick={onSelectAll}
               >
-                <span className="town-face town-all-icon" aria-hidden />
+                {showTown && <span className="town-face town-all-icon" aria-hidden />}
                 <span>
                   总览
-                  <small>{totalCount ?? 0} 次</small>
+                  {showTown && <small>{totalCount ?? 0} 次</small>}
                 </span>
               </button>
             ) : null}
@@ -203,29 +205,33 @@ export default function Town({
               <button
                 type="button"
                 key={p.id}
-                aria-label={'关注' + p.name}
+                aria-label={showTown ? '关注' + p.name : p.role}
                 aria-pressed={selected === p.id}
                 className={p.working ? 'busy' : ''}
-                title={p.name + ' · ' + p.detail}
+                title={(showTown ? p.name : p.role) + ' · ' + p.detail}
                 onClick={() => onScope({ kind: 'resident', id: p.id })}
               >
-                {portrait(p.id)}
-                <span>
-                  {p.name}
-                  <small>
-                    {p.working
-                      ? p.activeCount > 1
-                        ? p.role + ' ×' + p.activeCount
-                        : p.role + '中'
-                      : p.output
-                        ? fileCount + ' 份'
-                        : p.history.length
-                          ? p.completed === p.history.length
-                            ? p.completed + ' 次'
-                            : p.completed + '/' + p.history.length
-                          : p.role}
-                  </small>
-                </span>
+                {showTown && portrait(p.id)}
+                {showTown ? (
+                  <span>
+                    {p.name}
+                    <small>
+                      {p.working
+                        ? p.activeCount > 1
+                          ? p.role + ' ×' + p.activeCount
+                          : p.role + '中'
+                        : p.output
+                          ? fileCount + ' 份'
+                          : p.history.length
+                            ? p.completed === p.history.length
+                              ? p.completed + ' 次'
+                              : p.completed + '/' + p.history.length
+                            : p.role}
+                    </small>
+                  </span>
+                ) : (
+                  p.role
+                )}
               </button>
             ))}
           </div>

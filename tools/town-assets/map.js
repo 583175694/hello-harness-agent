@@ -2,10 +2,14 @@
 // Coordinates use the original 1120 × 630 workbench grid.
 // Keep the seed local so repeated exports always have the same trees and flowers.
 window.drawTownMap = function drawTownMap() {
-  const core = document.createElement('canvas');
-  core.width = 1120;
-  core.height = 630;
-  let c = core.getContext('2d');
+  // Use a single surface so tree crowns and shadows can cross both edges of the
+  // 1120px town without being clipped by a separate, opaque center image.
+  const margin = 784;
+  const canvas = document.createElement('canvas');
+  canvas.width = 1120 + 2 * margin;
+  canvas.height = 630;
+  const c = canvas.getContext('2d');
+  c.translate(margin, 0);
   const F = Math.floor;
   let seed = 9;
   function rand(n) {
@@ -217,7 +221,7 @@ window.drawTownMap = function drawTownMap() {
   }
   const lawn = '#b8ed85',
     sand = '#fff2aa';
-  r(0, 0, 1120, 630, lawn);
+  r(-margin, 0, canvas.width, canvas.height, lawn);
   function path(x, y, w, h, k = sand) {
     let R = Math.min(16, F(w / 2), F(h / 2));
     for (let j = 0; j < h; j++) {
@@ -227,10 +231,10 @@ window.drawTownMap = function drawTownMap() {
     }
   }
   for (let p of [
-    [-20, 199, 269, 47],
+    [-margin - 16, 199, margin + 265, 47],
     [202, 199, 194, 48],
     [337, 191, 544, 58],
-    [850, 194, 290, 43],
+    [850, 194, margin + 286, 43],
     [329, -30, 29, 275],
     [730, -10, 43, 235],
     [313, 210, 59, 254],
@@ -238,7 +242,7 @@ window.drawTownMap = function drawTownMap() {
     [167, 424, 707, 46],
     [35, 408, 197, 46],
     [33, 224, 45, 210],
-    [813, 436, 324, 37],
+    [813, 436, 395, 37],
     [230, 441, 46, 213],
     [826, 449, 38, 206],
   ])
@@ -423,48 +427,83 @@ window.drawTownMap = function drawTownMap() {
   chair(128, 571);
   for (let i = 0; i < 3; i++) parcel(187, 535 + i * 15);
 
-  // MCP Relay & Dispatch Hub (7th resident area)
+  // 阿启 · one client console connected to several external tool ports.
   trail(972, 466, 28);
   shell(892, 493, 160, 106, true, false);
-  plank(899, 497, 56, 20);
-  box(902, 499, 50, 15, '#2d3f59');
-  r(908, 505, 5, 4, '#6dc7ae');
-  r(924, 502, 6, 4, '#f6c678');
-  r(940, 507, 5, 4, '#8878e0');
-  r(913, 506, 11, 1, '#70efd2');
-  r(930, 504, 10, 1, '#ffd98e');
-  r(918, 509, 22, 1, '#96a8d6');
+  const navy = '#253552', mint = '#55e7cd', amber = '#ffb753', steel = '#7687a3';
+  // Insulated floor panels. Keep the original doorway and walking lane clear.
+  for (let y = 518; y < 594; y += 19) {
+    for (let x = 897; x < 1047; x += 15) {
+      r(x, y, 15, 19, '#9baabc');
+      r(x + 1, y + 1, 14, 18, '#ccd7d8');
+      r(x + 1, y + 1, 14, 1, paper);
+      r(x + 2, y + 3, 1, 1, steel);
+    }
+  }
   windowPane(1014, 497);
   clock(995, 506);
-  rug(936, 540, 72, 42, '#7e6ed4');
-  box(899, 526, 30, 40, dark);
-  plank(899, 526, 30, 5);
-  for (let row = 0; row < 3; row++) {
-    const cy = 534 + row * 10;
-    r(901, cy + 7, 26, 2, tan);
-    const colors = ['#fc7562', '#f6c678', '#6dc7ae', '#8878e0'];
-    for (let col = 0; col < 4; col++) {
-      box(902 + col * 6, cy, 5, 7, colors[(row + col) % 4], ink);
-      r(903 + col * 6, cy + 2, 3, 1, milk);
+  // Wall display with a three-way network diagram.
+  box(899, 496, 56, 21, steel);
+  box(901, 498, 52, 17, navy);
+  r(911, 505, 32, 2, mint);
+  r(925, 502, 2, 9, mint);
+  for (const [x, y, color] of [[906, 503, mint], [923, 500, amber], [923, 508, paper], [941, 503, '#c7aeff']])
+    r(x, y, 6, 5, color);
+
+  // Routes also carry the animated request and response in TownLandscape.
+  for (const [x, color] of [[901, mint], [1016, amber]]) {
+    const bend = x === 901 ? 936 : 1008;
+    const end = x === 901 ? 947 : 997;
+    const port = x + 13;
+    for (const [w, paint] of [[6, navy], [2, color]]) {
+      r(Math.min(port, bend) - w / 2, 540 - w / 2, Math.abs(bend - port) + w, w, paint);
+      r(bend - w / 2, 540, w, 28, paint);
+      r(Math.min(bend, end) - w / 2, 568 - w / 2, Math.abs(bend - end) + w, w, paint);
+    }
+    r(x + 3, 527, 27, 39, shadow);
+    box(x, 522, 27, 39, steel);
+    r(x + 1, 523, 25, 3, paper);
+    for (let j = 0; j < 3; j++) {
+      const y = 527 + 11 * j;
+      box(x + 2, y, 23, 10, navy);
+      r(x + 4, y + 2, 5, 5, [color, '#bd94ff', mint][j]);
+      r(x + 12, y + 3, 10, 2, steel);
+      r(x + 12, y + 6, 6, 1, '#a0bfce');
     }
   }
   pot(906, 586);
-  chair(966, 569, '#7e6ed4');
-  desk(946, 544, 52);
-  oval(958, 542, 6, 6, '#396282');
-  oval(958, 541, 5, 5, '#62b2dc');
-  r(955, 539, 3, 3, '#8dc963');
-  r(959, 542, 3, 2, '#8dc963');
-  r(956, 547, 4, 2, wood);
-  box(972, 545, 16, 8, paper, stone);
-  r(974, 547, 6, 1, '#7e6ed4');
-  r(974, 549, 10, 1, '#888194');
-  mug(990, 545);
-  parcel(1028, 542);
   pot(1035, 586);
-  plank(942, 476, 5, 16);
-  box(937, 472, 15, 9, '#7e6ed4', ink);
-  r(939, 475, 11, 2, milk);
+  // Wraparound terminal with two CRTs flanking the resident sprite.
+  r(946, 562, 56, 24, shadow);
+  box(943, 558, 58, 24, steel);
+  r(944, 559, 56, 15, '#f0e8ce');
+  r(946, 576, 52, 3, navy);
+  for (const [x, color] of [[943, mint], [978, amber]]) {
+    box(x + 7, 557, 9, 6, steel);
+    box(x, 543, 23, 17, '#e8e5cc');
+    r(x + 2, 545, 19, 12, navy);
+    r(x + 4, 547, 8, 2, color);
+    r(x + 4, 551, 14, 1, color);
+    r(x + 4, 554, 5, 1, paper);
+    r(x + 4, 576, 10, 2, color);
+  }
+  box(962, 564, 20, 8, steel);
+  for (let i = 964; i < 981; i += 3) r(i, 566, 2, 3, paper);
+  mug(987, 565);
+
+  // Stepped parabolic dish and feed on the west roof.
+  box(918, 478, 7, 15, steel);
+  box(911, 489, 21, 5, navy);
+  for (let i = 0; i < 14; i++) {
+    const h = Math.round(Math.sqrt(1 - ((i - 6.5) / 7) ** 2) * 15);
+    r(904 + i * 2, 481 - i * 2, 2, h + 3, navy);
+    r(904 + i * 2, 482 - i * 2, 2, h, steel);
+    r(904 + i * 2, 482 - i * 2, 2, Math.ceil(h * .6), '#c1dfe6');
+    r(904 + i * 2, 482 - i * 2, 2, 3, paper);
+    r(907 + i, 459 + i, 3, 2, navy);
+  }
+  box(904, 455, 7, 7, '#ff775a');
+  r(905, 456, 3, 2, milk);
   flowers(926, 488, 3);
   flowers(1008, 488, 3);
   box(1055, 522, 16, 18, '#d6cbbd', stone);
@@ -509,18 +548,8 @@ window.drawTownMap = function drawTownMap() {
   fence(904, 429, 13);
   for (let x of [285, 391, 779, 1042, 36]) flowers(x, 188, 5);
   for (let x of [397, 541, 628, 755]) flowers(x, 416, 4);
-  // Render the original grid at its own origin to avoid subpixel rounding in scaled trees.
-  const margin = 784;
-  const canvas = document.createElement('canvas');
-  canvas.width = core.width + 2 * margin;
-  canvas.height = core.height;
-  c = canvas.getContext('2d');
-  c.translate(margin, 0);
-  r(-margin, 0, canvas.width, canvas.height, lawn);
+  // Keep the outskirts deterministic independently of the central buildings.
   seed = 1703;
-  r(-margin, 199, margin, 47, sand);
-  r(1120, 194, margin, 43, sand);
-  path(1100, 436, 108, 37);
   path(1170, 210, 38, 263);
   for (let i = 0; i < 840; i++) {
     const x = i % 2 ? -rand(margin) : 1120 + rand(margin);
@@ -600,7 +629,7 @@ window.drawTownMap = function drawTownMap() {
     [1128, 40, 1, 10],
     [-9, 280, 1, 8],
     [-12, 490, 1, 13],
-    [1126, 509, 1, 12],
+    [1114, 509, 1, 12],
     [-88, 4, 5, 4],
     [-344, 15, 5, 6],
     [-390, 148, 8, 4],
@@ -627,7 +656,6 @@ window.drawTownMap = function drawTownMap() {
     forest(edge, 561, 24, 8);
     for (let i = 0; i < 9; i++) pine(edge + 34 + i * 42, 504 + rand(60));
   }
-  c.drawImage(core, 0, 0);
   c.resetTransform();
   return canvas;
 };

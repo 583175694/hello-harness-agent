@@ -1,3 +1,4 @@
+import { useLandingLandscapePreference } from '../model/landing-landscape-preference';
 import { fileToolResult } from './file-tool-result';
 import type { SpaceScope, SpaceState } from '../model/workbench-interaction';
 import { assignment, projectTown } from './town/projection';
@@ -34,6 +35,8 @@ import {
   FileText,
   Globe,
   Image as ImageIcon,
+  Map as MapIcon,
+  List,
   PanelRight,
   Pencil,
   Presentation,
@@ -192,6 +195,7 @@ export const WorkbenchShell = memo(function WorkbenchShell({
   onArtifactDetailClose,
   onDownloadAll,
 }: WorkbenchShellProps) {
+  const { preference: { showTown }, updatePreference } = useLandingLandscapePreference();
   const snapshot = useMemo(() => projectTown(state), [state]);
   const [motionEntry, setMotionEntry] = useState(() => ({
     runId: state.runId,
@@ -226,6 +230,7 @@ export const WorkbenchShell = memo(function WorkbenchShell({
           : undefined
         : resident?.id;
   const internalSelectRef = useRef<string | null>(null);
+  const previousTown = useRef(showTown);
   const previousRun = useRef<string | undefined>(undefined);
   const intent = useRef(false);
   const viewport = useRef<HTMLDivElement>(null);
@@ -282,13 +287,15 @@ export const WorkbenchShell = memo(function WorkbenchShell({
   useLayoutEffect(() => {
     intent.current = false;
     const panel = viewport.current;
+    const townChanged = previousTown.current !== showTown;
+    previousTown.current = showTown;
     const sameRun = previousRun.current === state.runId;
     previousRun.current = state.open && workspace ? state.runId : undefined;
     if (!panel || !state.open) return;
     if (workspace && sameRun) {
       // Keep any visible part of the map. Only rewind the lower content area.
       const map = panel.querySelector<HTMLElement>('.town-top');
-      if (map) panel.scrollTop = Math.min(panel.scrollTop, map.offsetHeight);
+      panel.scrollTop = map && !townChanged ? Math.min(panel.scrollTop, map.offsetHeight) : 0;
       return;
     }
     const top = offsets?.get(scrollKey) ?? 0;
@@ -308,7 +315,7 @@ export const WorkbenchShell = memo(function WorkbenchShell({
     });
     observer.observe(panel, { childList: true, subtree: true });
     return () => observer.disconnect();
-  }, [scrollKey, offsets, state.open, state.activeView, state.runId, workspace]);
+  }, [scrollKey, offsets, state.open, state.activeView, state.runId, workspace, showTown]);
 
   const tabListId = useId();
   const visibleTabs = WORKBENCH_TABS;
@@ -371,6 +378,17 @@ export const WorkbenchShell = memo(function WorkbenchShell({
               tablistAriaLabel={workbenchTablistAriaLabel(visibleTabs)}
               onViewChange={onViewChange}
             />
+            {workspace && (
+              <button
+                type="button"
+                className="workbench-open-button workbench-town-toggle"
+                aria-label={showTown ? '隐藏像素小镇' : '显示像素小镇'}
+                title={showTown ? '隐藏像素小镇' : '显示像素小镇'}
+                onClick={() => updatePreference({ showTown: !showTown })}
+              >
+                {showTown ? <List size={18} aria-hidden /> : <MapIcon size={18} aria-hidden />}
+              </button>
+            )}
             <button
               className="workbench-open-button workbench-chrome__close"
               type="button"
@@ -431,6 +449,7 @@ export const WorkbenchShell = memo(function WorkbenchShell({
               {workspace ? (
                 <Town
                   key={state.runId}
+                  showTown={showTown}
                   snapshot={snapshot}
                   motion={motion}
                   selected={selected}
@@ -692,6 +711,7 @@ function ToolDetailView({
     [artifacts, tool.artifactId],
   );
 
+  const { preference: { showTown } } = useLandingLandscapePreference();
   const statusLabel = TOOL_STATUS_COPY[tool.status] ?? tool.status;
   const isInFlight =
     tool.status === 'running' || tool.status === 'pending' || tool.status === 'waiting';
@@ -793,7 +813,7 @@ function ToolDetailView({
 
   const hasFooterSection = Boolean(display.showInputDisclosure);
   const showStatusPill = tool.status !== 'completed';
-  const metaParts = [formatToolSourceMeta(tool)];
+  const metaParts = [formatToolSourceMeta(tool, showTown)];
   if (tool.toolName === 'web_search' && toolSources.length > 0) {
     metaParts.push(`${toolSources.length} 条结果`);
   }

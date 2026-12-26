@@ -238,9 +238,9 @@ export function formatDurationMs(totalMs: number): string {
   return seconds > 0 ? `${minutes} 分 ${seconds} 秒` : `${minutes} 分`;
 }
 
-export function formatToolSourceMeta(tool: ToolCallView): string {
+export function formatToolSourceMeta(tool: ToolCallView, showTown = true): string {
   const [residentId] = assignment(tool);
-  const residentName = residents[residentId]?.[0] ?? '小满';
+  const residentName = residents[residentId]?.[showTown ? 0 : 1] ?? '统筹';
   const mcpMatch = /^mcp__(.+?)__(.+)$/.exec(tool.toolName);
   if (mcpMatch) {
     const server = mcpMatch[1]!.replace(/Mcp$/i, '');

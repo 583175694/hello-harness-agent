@@ -7,6 +7,7 @@ export type LandingLandscapePreference = {
   scene: LandingScene;
   light: LandingLight;
   motion: boolean;
+  showTown: boolean;
 };
 
 export const LANDING_LANDSCAPE_STORAGE_KEY = 'harness-landing-landscape';
@@ -16,6 +17,7 @@ export const DEFAULT_LANDING_LANDSCAPE_PREFERENCE: LandingLandscapePreference = 
   scene: 'ridge',
   light: 'auto',
   motion: true,
+  showTown: true,
 };
 
 export const LANDING_SCENES: ReadonlyArray<{ id: LandingScene; label: string }> = [
@@ -65,6 +67,7 @@ export function readLandingLandscapePreference(): LandingLandscapePreference {
     const next: LandingLandscapePreference = {
       scene: isValidScene(parsed.scene) ? parsed.scene : DEFAULT_LANDING_LANDSCAPE_PREFERENCE.scene,
       light: isValidLight(parsed.light) ? parsed.light : DEFAULT_LANDING_LANDSCAPE_PREFERENCE.light,
+      showTown: parsed.showTown !== false,
       motion:
         typeof parsed.motion === 'boolean'
           ? parsed.motion
@@ -87,6 +90,7 @@ export function setLandingLandscapePreference(
     scene: patch.scene ?? current.scene,
     light: patch.light ?? current.light,
     motion: patch.motion ?? current.motion,
+    showTown: patch.showTown ?? current.showTown,
   };
   if (typeof window !== 'undefined') {
     const serialized = JSON.stringify(next);

@@ -10,7 +10,8 @@ import './styles.css';
 import './styles/workbench.css';
 import './styles/agent-chain.css';
 
-bootstrapAppearance();
+const stopAppearance = bootstrapAppearance();
+if (import.meta.hot) import.meta.hot.dispose(stopAppearance);
 
 const root = document.getElementById('root');
 

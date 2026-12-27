@@ -1,0 +1,101 @@
+name: Deploy to Production
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DEPLOY_HOST: ${{ vars.DEPLOY_HOST || '175.178.23.83' }}
+      DEPLOY_USER: ${{ vars.DEPLOY_USER || 'ubuntu' }}
+      DEPLOY_PORT: ${{ vars.DEPLOY_PORT || '22' }}
+      DEPLOY_DIR: /www/hello-harness-agent
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+
+      - name: Setup SSH
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "$DEPLOY_SSH_KEY" ]; then
+            echo "::error::Missing repository secret DEPLOY_SSH_KEY"
+            exit 1
+          fi
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -p "$DEPLOY_PORT" -H "$DEPLOY_HOST" >> ~/.ssh/known_hosts
+          chmod 644 ~/.ssh/known_hosts
+
+      - name: Upload files via rsync
+        run: |
+          set -euo pipefail
+          chmod 755 "$GITHUB_WORKSPACE"
+          rsync -az --delete \
+            --exclude='.git/' \
+            --exclude='.github/' \
+            --exclude='node_modules/' \
+            --exclude='.env' \
+            --exclude='/artifacts/' \
+            --exclude='dist/' \
+            --exclude='.DS_Store' \
+            --exclude='/.cache/' \
+            --exclude='/dev/opensandbox-local/' \
+            -e "ssh -i ~/.ssh/deploy_key -p ${DEPLOY_PORT} -o IdentitiesOnly=yes" \
+            "$GITHUB_WORKSPACE"/ "${DEPLOY_USER}@${DEPLOY_HOST}:${DEPLOY_DIR}/"
+
+      - name: Install, migrate, build, and restart API
+        run: |
+          set -euo pipefail
+          ssh -i ~/.ssh/deploy_key -p "$DEPLOY_PORT" -o IdentitiesOnly=yes \
+            "${DEPLOY_USER}@${DEPLOY_HOST}" \
+            'set -euo pipefail
+            chmod 755 /www/hello-harness-agent
+            mkdir -p /www/hello-harness-agent/.cache
+            cd /www/hello-harness-agent
+            export PATH=/home/ubuntu/.local/node-v22/bin:$PATH
+            corepack pnpm install --frozen-lockfile
+            corepack pnpm --filter @harness/api db:generate
+            corepack pnpm --filter @harness/api db:deploy
+            corepack pnpm build
+            sudo systemctl restart hello-harness-agent'
+
+      - name: Verify deployment health
+        run: |
+          set -euo pipefail
+          ssh -i ~/.ssh/deploy_key -p "$DEPLOY_PORT" -o IdentitiesOnly=yes \
+            "${DEPLOY_USER}@${DEPLOY_HOST}" \
+            'set -euo pipefail
+            for i in $(seq 1 15); do
+              if curl -fsS http://127.0.0.1:4317/readyz; then
+                echo ""
+                break
+              fi
+              if [ "$i" -eq 15 ]; then
+                echo "::error::readyz check failed after 30s"
+                sudo journalctl -u hello-harness-agent -n 40 --no-pager
+                exit 1
+              fi
+              sleep 2
+            done
+            code_https=$(curl -s -o /dev/null -w "%{http_code}" https://pipishrimp.cn/agent)
+            code_http=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:4317/agent)
+            echo "https /agent: ${code_https}, local :4317 /agent: ${code_http}"
+            test "$code_https" = "200"
+            test "$code_http" = "200"
+            sudo systemctl is-active --quiet hello-harness-agent opensandbox nginx'
+
+      - name: Cleanup SSH key
+        if: always()
+        run: rm -f ~/.ssh/deploy_key

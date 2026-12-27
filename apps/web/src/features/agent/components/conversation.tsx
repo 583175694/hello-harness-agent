@@ -40,6 +40,7 @@ import { createPortal } from 'react-dom';
 import { useVirtualizer } from '@tanstack/react-virtual';
 
 import { Skeleton } from '../../../components/ui/skeleton';
+import { useDampedScroll } from '../../../lib/use-damped-scroll';
 import { copyTextToClipboard } from '../../../lib/clipboard';
 import {
   Message,
@@ -827,7 +828,12 @@ const AssistantMessage = memo(
               onFocusWorkbench={onFocusWorkbench}
               text={displayFinalText}
               pending={presentation.pendingText}
-              isAnimating={isAnimating}
+              isAnimating={
+                isAnimating &&
+                !isCompletedMessage &&
+                item.deliveryStatus !== 'cancelled' &&
+                item.deliveryStatus !== 'failed'
+              }
               complete={isCompletedMessage}
               stopped={item.deliveryStatus === 'cancelled' || item.deliveryStatus === 'failed'}
             />
@@ -1521,7 +1527,7 @@ function ConversationBody({
   const landingComposerTopRef = useRef<number | null>(null);
   const pendingLandingComposerAnimRef = useRef(false);
   const stickToBottomRef = useRef(true);
-  const scrollFrameRef = useRef<number | null>(null);
+  const { follow, cancel: cancelScheduledAutoScroll } = useDampedScroll();
   const suppressStickToBottomUntilRef = useRef(0);
   const programmaticScrollUntilRef = useRef(0);
   const lastScrollTopRef = useRef(0);
@@ -1569,12 +1575,6 @@ function ConversationBody({
     initialRect: { width: 0, height: 800 },
     onChange: () => undefined,
   });
-  const cancelScheduledAutoScroll = useCallback(() => {
-    if (scrollFrameRef.current !== null) {
-      cancelAnimationFrame(scrollFrameRef.current);
-      scrollFrameRef.current = null;
-    }
-  }, []);
   const disengageStickToBottom = useCallback(() => {
     stickToBottomRef.current = false;
     programmaticScrollUntilRef.current = 0;
@@ -1913,30 +1913,25 @@ function ConversationBody({
     userMessageAnchors,
   ]);
 
+  const wasLive = useRef(liveOutput);
   const followOrUpdateBottomVisibility = useCallback(() => {
     const live = liveOutputRef.current;
+    const finishing = wasLive.current && !live;
+    wasLive.current = live;
+    const node = scrollRef.current;
+    if (!node) return;
     if (
-      live &&
+      (live || finishing) &&
       stickToBottomRef.current &&
       performance.now() >= suppressStickToBottomUntilRef.current
     ) {
-      cancelScheduledAutoScroll();
-      scrollFrameRef.current = requestAnimationFrame(() => {
-        scrollFrameRef.current = null;
-        if (
-          !liveOutputRef.current ||
-          !stickToBottomRef.current ||
-          performance.now() < suppressStickToBottomUntilRef.current
-        ) {
-          return;
-        }
-        scrollConversationToBottom({ behavior: 'auto' });
+      follow(node, () => {
+        programmaticScrollUntilRef.current = performance.now() + 80;
+        lastScrollTopRef.current = node.scrollTop;
         setShowScrollToBottom(false);
       });
       return;
     }
-    const node = scrollRef.current;
-    if (!node) return;
     const distance = distanceFromBottom(node);
     if (!live && distance > AGENT_UI_BEHAVIOR.stickToBottomThresholdPx) {
       stickToBottomRef.current = false;
@@ -1945,11 +1940,11 @@ function ConversationBody({
       const nextShow = distance > AGENT_UI_BEHAVIOR.scrollToBottomButtonThresholdPx;
       setShowScrollToBottom((current) => (current === nextShow ? current : nextShow));
     }
-  }, [cancelScheduledAutoScroll, liveOutput, scrollConversationToBottom]);
+  }, [follow]);
 
   useEffect(() => {
     followOrUpdateBottomVisibility();
-  }, [followOrUpdateBottomVisibility, state.conversation, submitting, shouldVirtualize]);
+  }, [followOrUpdateBottomVisibility, liveOutput, state.conversation, submitting, shouldVirtualize]);
 
   const hasConversationRows = renderedConversation.length > 0;
   useEffect(() => {
@@ -1960,13 +1955,10 @@ function ConversationBody({
     });
     observer.observe(list);
     return () => observer.disconnect();
-  }, [followOrUpdateBottomVisibility, hasConversationRows, scopeKey, sessionLoading]);
+  }, [followOrUpdateBottomVisibility, liveOutput, hasConversationRows, scopeKey, sessionLoading]);
 
   useEffect(() => {
     return () => {
-      if (scrollFrameRef.current !== null) {
-        cancelAnimationFrame(scrollFrameRef.current);
-      }
       if (flashTimerRef.current !== null) {
         window.clearTimeout(flashTimerRef.current);
       }
@@ -2469,7 +2461,7 @@ function ConversationBody({
                                 (submitting && item.id === latestAssistantId)
                               }
                               latest={item.id === latestAssistantId}
-                              isAnimating={submitting && item.id === latestAssistantId}
+                              isAnimating={liveOutput && item.id === latestAssistantId}
                               onFocusWorkbench={handleFocusWorkbench}
                               onRetry={
                                 isFailedOrCancelled && precedingUserPrompt
@@ -2530,7 +2522,7 @@ function ConversationBody({
                                 Boolean(item.pending) || (submitting && item.id === latestAssistantId)
                               }
                               latest={item.id === latestAssistantId}
-                              isAnimating={submitting && item.id === latestAssistantId}
+                              isAnimating={liveOutput && item.id === latestAssistantId}
                               onFocusWorkbench={handleFocusWorkbench}
                               onRetry={
                                 isFailedOrCancelled && precedingUserPrompt

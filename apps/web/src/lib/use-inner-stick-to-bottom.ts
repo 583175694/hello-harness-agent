@@ -1,3 +1,4 @@
+import { useDampedScroll } from './use-damped-scroll';
 import {
   useCallback,
   useLayoutEffect,
@@ -34,27 +35,38 @@ export function useInnerStickToBottom(
     enabled: boolean;
     contentKey: unknown;
     thresholdPx?: number;
+    damped?: boolean;
   },
 ): InnerStickToBottomBind {
   const { enabled, contentKey, thresholdPx = INNER_STICK_TO_BOTTOM_THRESHOLD_PX } = options;
+  const { follow, cancel } = useDampedScroll();
+  const { damped } = options;
   const stickRef = useRef(true);
   const wasEnabledRef = useRef(enabled);
   const lastScrollTopRef = useRef(0);
   const touchStartYRef = useRef<number | null>(null);
 
   const disengage = useCallback(() => {
+    cancel();
     stickRef.current = false;
-  }, []);
+  }, [cancel]);
 
   useLayoutEffect(() => {
+    const finishing = damped && wasEnabledRef.current && !enabled;
     if (enabled && !wasEnabledRef.current) stickRef.current = true;
     wasEnabledRef.current = enabled;
-    if (!enabled) return;
+    if (!enabled && !finishing) return cancel();
     const node = containerRef.current;
-    if (!node || !stickRef.current) return;
+    if (!node || !stickRef.current) return cancel();
+    if (damped) {
+      follow(node, () => {
+        lastScrollTopRef.current = node.scrollTop;
+      });
+      return;
+    }
     node.scrollTop = node.scrollHeight;
     lastScrollTopRef.current = node.scrollTop;
-  }, [containerRef, contentKey, enabled]);
+  }, [containerRef, contentKey, enabled, damped, follow, cancel]);
 
   const onScroll = useCallback(() => {
     const node = containerRef.current;
@@ -63,13 +75,13 @@ export function useInnerStickToBottom(
     const delta = node.scrollTop - lastScrollTopRef.current;
     if (Math.abs(delta) >= 0.5) lastScrollTopRef.current = node.scrollTop;
     if (delta < -0.5 && distance > 0) {
-      stickRef.current = false;
+      disengage();
       return;
     }
     if (distance <= thresholdPx && delta > 0.5) {
       stickRef.current = true;
     }
-  }, [containerRef, thresholdPx]);
+  }, [containerRef, thresholdPx, disengage]);
 
   const onWheel = useCallback(
     (event: WheelEvent<HTMLElement>) => {

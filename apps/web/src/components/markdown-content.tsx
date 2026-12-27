@@ -1,10 +1,11 @@
-import { useDeferredValue, useMemo } from 'react';
+import { memo, useDeferredValue, useMemo } from 'react';
 import { Streamdown, type Components } from 'streamdown';
 import { createCodePlugin } from '@streamdown/code';
 import { mermaid } from '@streamdown/mermaid';
 import { math } from '@streamdown/math';
 import 'katex/dist/katex.min.css';
 
+import { useStreamingFade } from '../lib/use-streaming-fade';
 import { useDocumentTheme } from '../theme';
 
 type MarkdownContentProps = {
@@ -88,12 +89,16 @@ const mermaidThemeVariables = {
 const MERMAID_PATTERN = /```\s*mermaid|^\s*```mermaid/m;
 const STABLE_MERMAID_THEME: MermaidTheme = 'light';
 
-export function MarkdownContent({
+const plugins = { code: codePlugin, mermaid, math };
+const controls = { mermaid: { fullscreen: true, download: true, copy: true, panZoom: false } };
+
+export const MarkdownContent = memo(function MarkdownContent({
   children,
   className,
   variant = 'chat',
   isAnimating = false,
 }: MarkdownContentProps) {
+  const root = useStreamingFade(isAnimating);
   const documentTheme = useDocumentTheme();
   const deferredDocumentTheme = useDeferredValue(documentTheme);
   const hasMermaid = MERMAID_PATTERN.test(children);
@@ -109,6 +114,7 @@ export function MarkdownContent({
     [mermaidTheme],
   );
 
+  const diagram = useMemo(() => ({ config: mermaidConfig }), [mermaidConfig]);
   const rootClassName = ['markdown-content', `markdown-content--${variant}`, className]
     .filter(Boolean)
     .join(' ');
@@ -118,21 +124,14 @@ export function MarkdownContent({
   }
 
   return (
-    <div className={rootClassName}>
+    <div ref={root} className={rootClassName}>
       <Streamdown
         mode="streaming"
         parseIncompleteMarkdown
         isAnimating={isAnimating}
-        plugins={{ code: codePlugin, mermaid, math }}
-        mermaid={{ config: mermaidConfig }}
-        controls={{
-          mermaid: {
-            fullscreen: true,
-            download: true,
-            copy: true,
-            panZoom: false,
-          },
-        }}
+        plugins={plugins}
+        mermaid={diagram}
+        controls={controls}
         components={markdownComponents}
         className="streamdown-markdown"
       >
@@ -140,4 +139,4 @@ export function MarkdownContent({
       </Streamdown>
     </div>
   );
-}
+});

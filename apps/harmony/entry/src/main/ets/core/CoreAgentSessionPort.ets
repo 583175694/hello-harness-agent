@@ -31,6 +31,13 @@ export interface CoreArtifactContent {
 
 let sharedArtifactContent: CoreArtifactContent | undefined = undefined;
 
+export function resetSharedHarmonySession(): void {
+  sharedArtifactContent = undefined;
+  const previous = sharedEngine;
+  sharedEngine = undefined;
+  previous?.dispose();
+}
+
 export function openSharedArtifactContent(content: CoreArtifactContent): void {
   sharedArtifactContent = content;
 }

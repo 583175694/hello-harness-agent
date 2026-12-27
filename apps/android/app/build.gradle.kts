@@ -97,7 +97,7 @@ android {
     }
 
     sourceSets {
-        getByName("test") {
+        getByName("testPreview") {
             kotlin.srcDirs("src/previewTest/kotlin")
         }
     }

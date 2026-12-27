@@ -61,6 +61,16 @@ internal class SessionEngineController(
     private val skillsClient = HarnessSkillsClient.create(config)
     private val artifactsClient = HarnessArtifactsClient.create(config)
     private val pendingAttachments = SessionAttachmentQueue()
+    // Explicit switches invalidate late uploads, even for A → B → A. Creating
+    // the server session for the current landing draft is not a switch.
+    private var draftGeneration = 0L
+
+    private fun discardAttachmentDraft() {
+        draftGeneration++
+        uploads.clear()
+        pendingAttachments.clearAll()
+    }
+
     private val runLoop = RunObserverLoop(config)
     private val runReducer = RunLiveReducer()
     private var liveRun: LiveRunState? = null
@@ -143,6 +153,7 @@ internal class SessionEngineController(
     }
 
     suspend fun selectSession(sessionId: String): Result<Unit> {
+        discardAttachmentDraft()
         if (selectedSessionId != sessionId) {
             resetWorkbenchChrome()
             composerRevisionContext = null
@@ -293,7 +304,10 @@ internal class SessionEngineController(
     }
 
     /** docs/45 §4.9：后台断开 SSE，保留 pending Run 状态。 */
+    private var background = false
+
     fun onAppBackground() {
+        background = true
         followUpSyncJob?.cancel()
         followUpSyncJob = null
         runObserverJobs.values.forEach { it.cancel() }
@@ -308,7 +322,7 @@ internal class SessionEngineController(
         liveRunBySession.clear()
         abandonedRunBySession.clear()
         pendingSessions.clear()
-        pendingAttachments.clearAll()
+        discardAttachmentDraft()
         liveRun = null
         activeRunId = null
         cancelLiveUiCoalesce()
@@ -334,7 +348,17 @@ internal class SessionEngineController(
     }
 
     suspend fun onAppForeground() {
+        background = false
+        abandonedRunBySession.clear()
+        // Wake sleeping retries immediately, without waiting for the list request.
+        val suspended = liveRunBySession.values.toList()
+        for (live in suspended) {
+            if (isTerminal(live.deliveryStatus)) continue
+            runObserverJobs.remove(live.runId)?.cancel()
+            attachRunObserver(live, publishToUi = selectedSessionId == live.sessionId)
+        }
         refreshSessionList()
+        if (background) return
         val pending = pendingSessions.toList()
         for (sessionId in pending) {
             val cached = liveRunBySession[sessionId]
@@ -344,6 +368,7 @@ internal class SessionEngineController(
             }
             val detail = runCatching { sessionsClient.getSession(sessionId, limit = 100).session }.getOrNull()
             val active = detail?.activeRun
+            if (detail == null || background) continue
             if (active == null || abandonedRunBySession[sessionId] == active.runId) {
                 pendingSessions.remove(sessionId)
                 liveRunBySession.remove(sessionId)
@@ -389,9 +414,7 @@ internal class SessionEngineController(
     }
 
     suspend fun beginNewConversation() {
-        selectedSessionId?.let { sessionId ->
-            pendingAttachments.clear(sessionId)
-        }
+        discardAttachmentDraft()
         selectedSessionId = null
         cancelLiveUiCoalesce()
         composerRevisionContext = null
@@ -566,6 +589,7 @@ internal class SessionEngineController(
             val created = sessionsClient.createSession(provisionalSessionTitle(title)).session
             summaries.removeAll { it.id == created.id }
             summaries.add(created)
+            discardAttachmentDraft()
             selectedSessionId = created.id
             resetWorkbenchChrome()
             loadedSessions.remove(created.id)
@@ -690,29 +714,73 @@ internal class SessionEngineController(
     suspend fun listSkills(query: String? = null) =
         runCatching { skillsClient.listSkills(query) }
 
+    // Once the server assigns an ID, never send the original bytes again.
+    private class Upload(
+        val name: String,
+        var bytes: ByteArray?,
+        val mediaType: String,
+        var fileId: String? = null,
+        var busy: Boolean = false,
+    )
+
+    private val uploads = mutableMapOf<String, Upload>()
+
     suspend fun uploadComposerAttachment(
         fileName: String,
         bytes: ByteArray,
         mediaType: String,
-    ): Result<FileRef> =
+        localId: String,
+    ): Result<FileRef> {
+        val key = localId.ifBlank { randomClientId() }
+        uploads[key] = Upload(fileName, bytes, mediaType)
+        return retryComposerAttachment(key).also { if (localId.isBlank()) uploads.remove(key) }
+    }
+
+    suspend fun retryComposerAttachment(localId: String): Result<FileRef> =
         runCatching {
-            val sessionId = ensureSessionForComposer(fileName.ifBlank { "附件" })
-            val uploaded = filesClient.uploadFile(sessionId, fileName, bytes, mediaType)
-            val ready = awaitFileReady(getFile = { filesClient.getFile(it) }, fileId = uploaded.fileId)
-            pendingAttachments.add(sessionId, ready)
-            ready
+            val upload = checkNotNull(uploads[localId]) { "附件已移除" }
+            check(!upload.busy) { "附件正在处理" }
+            upload.busy = true
+            fun checkDraft() = check(uploads[localId] === upload) { "附件已移除或会话已切换" }
+            try {
+                val sessionId = ensureSessionForComposer(upload.name.ifBlank { "附件" })
+                checkDraft()
+                val existing = upload.fileId
+                if (existing == null) {
+                    val file = filesClient.uploadFile(sessionId, upload.name, checkNotNull(upload.bytes), upload.mediaType)
+                    upload.fileId = file.fileId
+                    upload.bytes = null
+                } else {
+                    val current = filesClient.getFile(existing)
+                    checkDraft()
+                    if (current.status == "failed") filesClient.retryFile(existing)
+                }
+                val ready = awaitFileReady(
+                    getFile = { checkDraft(); filesClient.getFile(it) },
+                    fileId = checkNotNull(upload.fileId),
+                )
+                checkDraft()
+                pendingAttachments.add(sessionId, ready)
+                uploads.remove(localId)
+                ready
+            } finally {
+                upload.busy = false
+            }
         }
 
     fun removeComposerAttachment(fileId: String) {
         val trimmed = fileId.trim()
         if (trimmed.isEmpty()) return
+        uploads.remove(trimmed)
         pendingAttachments.remove(trimmed)
     }
 
     private suspend fun ensureSessionForComposer(titleHint: String): String {
         var sessionId = selectedSessionId
         if (sessionId == null) {
+            val generation = draftGeneration
             val created = sessionsClient.createSession(provisionalSessionTitle(titleHint)).session
+            check(generation == draftGeneration) { "会话已切换，请在原会话重试" }
             summaries.removeAll { it.id == created.id }
             summaries.add(created)
             sessionId = created.id
@@ -738,28 +806,40 @@ internal class SessionEngineController(
             val trimmed = text.trim()
             if (trimmed.isEmpty()) return@runCatching Unit
             val sessionId = ensureSessionForComposer(trimmed)
+            check(uploads.isEmpty()) { "请先重试或移除未就绪的附件" }
             if (runtimeActiveFor(sessionId)) {
+                check(attachmentIds.isEmpty() && skillNames.isEmpty() && composerRevisionContext == null) {
+                    "运行中只能追加文字，请移除附件和技能或等待任务结束"
+                }
                 val kind =
                     pendingInputsClient.submitPendingInput(
                         sessionId = sessionId,
                         content = trimmed,
                         idempotencyKey = randomClientId(),
                     )
-                if (kind != "pending") {
-                    error("当前任务已结束，请重新发送。")
+                if (kind == "pending") {
+                    // An acknowledged input must not be sent twice if refreshing fails.
+                    runCatching { refreshPendingInputsUi(sessionId) }
+                    return@runCatching Unit
                 }
-                pendingAttachments.clear(sessionId)
-                refreshPendingInputsUi(sessionId)
-                return@runCatching Unit
+                check(kind == "run" && selectedSessionId == sessionId) { "追加失败，请重试" }
+                // No message was queued. Retire the stale observer before creating a run.
+                liveRunBySession.remove(sessionId)?.let { runObserverJobs.remove(it.runId)?.cancel() }
+                pendingSessions.remove(sessionId)
+                activeRunId = null
+                liveRun = null
             }
             val publicConfig =
                 publicConfigProvider()
                     ?: error("Public agent config not loaded")
             val (model, reasoning) = resolveComposerRunModel(publicConfig, modelId, reasoningEffort)
             val skillsForRun = skillNames.mapNotNull(::normalizeSkillNameForRun).distinct()
-            val pendingRefs = pendingAttachments.refs(sessionId)
-            val attachments = attachmentIds.ifEmpty { pendingAttachments.fileIds(sessionId) }
-            val optimisticUserAttachments = pendingRefs
+            // The visible selection is authoritative, including an empty selection.
+            val attachments = attachmentIds.distinct()
+            val refs = pendingAttachments.refs(sessionId).associateBy { it.fileId }
+            val optimisticUserAttachments = attachments.map { id ->
+                checkNotNull(refs[id]) { "附件已失效，请重新添加" }
+            }
             pendingSessions.add(sessionId)
             publishLiveRun(null, submitting = true)
             val response =
@@ -1134,8 +1214,9 @@ internal class SessionEngineController(
             activeRunId = initial.runId
             publishLiveRun(initial, submitting = false)
         }
-        runObserverJobs[runId] =
-            scope.launch {
+        if (background) return
+        val observer =
+            scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
                 var terminalReached = false
                 try {
                     runLoop.observeRun(
@@ -1175,13 +1256,14 @@ internal class SessionEngineController(
                 } catch (error: CancellationException) {
                     // 新 Run 替换 observer 或 scope 取消：保留 pendingSessions 供后台 Run（E6）
                 } catch (error: Throwable) {
+                    if (!isActive) return@launch
                     if (error.isAuthFailure()) {
                         abortRunObserversForAuth()
                     } else {
                         markRunAbandoned(sessionId, runId, error)
                     }
                 } finally {
-                    runObserverJobs.remove(runId)
+                    if (runObserverJobs[runId] === coroutineContext[Job]) runObserverJobs.remove(runId)
                     if (terminalReached) {
                         if (liveRun?.runId == runId) {
                             liveRun = null
@@ -1192,35 +1274,15 @@ internal class SessionEngineController(
                     }
                 }
             }
+        runObserverJobs[runId] = observer
+        observer.start()
     }
 
-    private fun markRunAbandoned(
-        sessionId: String,
-        runId: String,
-        @Suppress("UNUSED_PARAMETER") error: Throwable,
-    ) {
-        if (summaries.none { it.id == sessionId }) return
-        liveRunBySession.remove(sessionId)
-        pendingSessions.remove(sessionId)
+    private fun markRunAbandoned(sessionId: String, runId: String, error: Throwable) {
+        if (error is CancellationException || liveRunBySession[sessionId]?.runId != runId) return
+        // Losing transport is not a terminal server event. Keep cursor and pending state.
         abandonedRunBySession[sessionId] = runId
-        if (selectedSessionId == sessionId) {
-            val failed =
-                (liveRun?.takeIf { it.runId == runId } ?: LiveRunState(
-                    sessionId = sessionId,
-                    runId = runId,
-                    userMessageId = "",
-                    assistantMessageId = "",
-                    userText = "",
-                )).copy(deliveryStatus = "failed")
-            liveRun = failed
-            publishLiveRun(failed, submitting = false)
-        }
-        if (activeRunId == runId) activeRunId = null
         onConnectionState(ConnectionState.Offline)
-        refreshSessionListDebounced()
-        if (selectedSessionId == sessionId) {
-            scope.launch { loadSessionDetail(sessionId, force = true) }
-        }
     }
 
     private fun Throwable.isAuthFailure(): Boolean =
@@ -1359,6 +1421,7 @@ internal class SessionEngineController(
 
     private suspend fun refreshPendingInputsUi(sessionId: String) {
         val detail = sessionsClient.getSession(sessionId, limit = 100).session
+        if (selectedSessionId != sessionId) return
         val followUps = SessionSnapshotProjector.followUpsFromDetail(detail)
         val current = _activeSnapshot.value ?: emptyLanding()
         publishActive(

@@ -12,7 +12,7 @@ export interface PreviewMemoryEntry {
   text: string;
 }
 
-/** Phase A 本地假持久化（内存单例；DevEco 重启后重置）。 */
+/** 进程内偏好。会话凭据不写入普通偏好存储。 */
 export class PreviewLocalPreferences {
   private static mcp: PreviewMcpServer[] = [
     { id: 'local-files', name: '本地文件（Preview）', url: 'stdio://preview-files', enabled: true },
@@ -30,10 +30,8 @@ export class PreviewLocalPreferences {
   static set apiUrl(_value: string) {
     // 固定线上地址，忽略写入。
   }
-  /** Phase B：`harness_session` Cookie value（verify 后写入）。 */
   static sessionToken: string = '';
-  /** Dev Menu / Settings 开启后 Chat 走 CoreAgentSessionPort（Preview fixture 仍可用）。 */
-  static useCorePort: boolean = false;
+  static authGeneration: number = 0;
   static themeDark: boolean = false;
   static reduceMotion: boolean = false;
   static contentFontSize: number = 15;
@@ -42,7 +40,7 @@ export class PreviewLocalPreferences {
   static composerBlockDemo: PreviewComposerBlockKind = PreviewComposerBlockKind.NONE;
 
   static get isLoggedIn(): boolean {
-    return PreviewLocalPreferences.authProfile !== null ||
+    return PreviewLocalPreferences.authProfile !== null &&
       PreviewLocalPreferences.sessionToken.trim().length > 0;
   }
 
@@ -53,7 +51,9 @@ export class PreviewLocalPreferences {
     return PreviewComposerBlockKind.NONE;
   }
 
-  static updateAuth(profile: PreviewAuthProfile | null): void {
+  static updateAuth(profile: PreviewAuthProfile | null, token: string = ''): void {
+    PreviewLocalPreferences.authGeneration++;
+    PreviewLocalPreferences.sessionToken = profile === null ? '' : token;
     PreviewLocalPreferences.authProfile = profile;
   }
 

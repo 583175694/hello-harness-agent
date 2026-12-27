@@ -137,6 +137,9 @@ jobs:
       - name: Install
         run: pnpm install --frozen-lockfile
 
+      - name: Harmony Core session regression tests
+        run: node --test apps/harmony/scripts/core-session.test.mjs
+
       - name: Validate mobile-contract + Gate A invariants
         run: pnpm --filter @harness/mobile-contract validate:gate-a
 

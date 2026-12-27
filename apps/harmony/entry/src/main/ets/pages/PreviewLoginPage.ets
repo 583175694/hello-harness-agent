@@ -22,6 +22,8 @@ const REFERENCE_KEYBOARD_HEIGHT: number = 280;
 struct PreviewLoginPage {
   @State phone: string = '';
   @State code: string = '';
+  @State busy: boolean = false;
+  private closed: boolean = false;
   @State codeSent: boolean = false;
   @State themeDark: boolean = PreviewLocalPreferences.themeDark;
   @State layoutHeight: number = 800;
@@ -142,7 +144,8 @@ struct PreviewLoginPage {
   phoneField() {
     Row() {
       this.phoneOutlineIcon()
-      TextInput({ placeholder: 'Enter your phone number', text: this.phone })
+      TextInput({ placeholder: '请输入手机号', text: this.phone })
+        .enabled(!this.busy)
         .layoutWeight(1)
         .height(52)
         .fontSize(16)
@@ -153,6 +156,8 @@ struct PreviewLoginPage {
         .padding(0)
         .onChange((v: string) => {
           this.phone = v;
+          this.codeSent = false;
+          this.code = '';
         })
     }
     .width('100%')
@@ -167,7 +172,8 @@ struct PreviewLoginPage {
 
   @Builder
   codeField() {
-    TextInput({ placeholder: 'Enter verification code', text: this.code })
+    TextInput({ placeholder: '请输入验证码', text: this.code })
+      .enabled(!this.busy)
       .width('100%')
       .height(52)
       .margin({ top: 12 })
@@ -195,63 +201,48 @@ struct PreviewLoginPage {
       .textAlign(TextAlign.Center)
       .borderRadius(FIELD_RADIUS)
       .backgroundColor(this.canSubmit() ? LOGIN_BUTTON : '#1A1A1A59')
-      .onClick(() => this.submit())
+      .enabled(!this.busy)
+      .onClick(() => { void this.submit(); })
   }
 
   private buttonLabel(): string {
-    return this.codeSent ? 'Log in' : 'Get Verification Code';
+    return this.busy ? '请稍候…' : (this.codeSent ? '登录' : '获取验证码');
+  }
+
+  aboutToDisappear(): void {
+    this.closed = true;
+    HarmonyCoreAuth.cancelVerification();
   }
 
   private canSubmit(): boolean {
-    const phoneReady = this.phone.trim().length >= 6;
-    const codeReady = !this.codeSent || this.code.trim().length >= 4;
-    return phoneReady && codeReady;
+    return !this.busy && /^1\d{10}$/.test(this.phone.trim()) &&
+      (!this.codeSent || /^\d{6}$/.test(this.code.trim()));
   }
 
-  private submit(): void {
-    const trimmed = this.phone.trim();
-    if (trimmed.length < 6) {
-      AppToast.show('Please enter a valid phone number');
+  private async submit(): Promise<void> {
+    if (this.busy) return;
+    if (!this.canSubmit()) {
+      AppToast.show(this.codeSent ? '请输入 6 位验证码' : '请输入 11 位手机号');
       return;
     }
-    if (!this.codeSent) {
-      const useApi = PreviewLocalPreferences.useCorePort;
-      if (useApi) {
-        HarmonyCoreAuth.sendPhoneCode(trimmed).then(() => {
-          this.codeSent = true;
-          AppToast.show('Verification code sent');
-        }).catch(() => AppToast.show('发送验证码失败'));
+    const phone = this.phone.trim();
+    this.busy = true;
+    try {
+      if (!this.codeSent) {
+        await HarmonyCoreAuth.sendPhoneCode(phone);
+        if (this.closed || this.phone.trim() !== phone) return;
+        this.codeSent = true;
+        AppToast.show('验证码已发送');
         return;
       }
-      this.codeSent = true;
-      AppToast.show('Verification code sent');
-      return;
+      await HarmonyCoreAuth.verifyPhone(phone, this.code.trim());
+      if (this.closed) return;
+      AppToast.show('登录成功');
+      router.back();
+    } catch (_error) {
+      if (!this.closed) AppToast.show(this.codeSent ? '登录失败，请检查验证码或网络' : '发送验证码失败');
+    } finally {
+      this.busy = false;
     }
-    if (this.code.trim().length < 4) {
-      AppToast.show('Please enter the verification code');
-      return;
-    }
-    const useApi = PreviewLocalPreferences.useCorePort;
-    if (useApi) {
-      HarmonyCoreAuth.verifyPhone(trimmed, this.code.trim()).then((profile) => {
-        AppToast.show(`Logged in as ${profile.displayName}`);
-        router.back();
-      }).catch(() => AppToast.show('登录失败'));
-      return;
-    }
-    PreviewLocalPreferences.updateAuth({
-      displayName: this.maskPhone(trimmed),
-      phone: trimmed,
-    });
-    AppToast.show('Logged in');
-    router.back();
-  }
-
-  private maskPhone(phone: string): string {
-    const digits = phone.replace(/\D/g, '');
-    if (digits.length < 7) {
-      return phone;
-    }
-    return `${digits.substring(0, 3)}****${digits.substring(digits.length - 4)}`;
   }
 }

@@ -147,7 +147,10 @@ class CoreAgentSessionPort(
         engine.deleteSession(sessionId)
     }
 
+    private var draftGeneration = 0L
+
     private fun clearComposerAttachments() {
+        draftGeneration++
         composerAttachmentItems.clear()
         publishComposerAttachments()
     }
@@ -222,7 +225,7 @@ class CoreAgentSessionPort(
             _apiErrorToasts.tryEmit("最多上传 $MAX_FILE_ATTACHMENTS 个文件")
             return
         }
-        val selectionAtStart = engine.activeSnapshot.value?.sessionId
+        val generation = draftGeneration
         val localId = "pending-${System.currentTimeMillis()}-${composerAttachmentItems.size}"
         composerAttachmentItems.add(
             ComposerAttachmentItem(
@@ -242,7 +245,8 @@ class CoreAgentSessionPort(
                 publishComposerAttachments()
                 throw failure
             }
-        if (!selectionStillMatches(selectionAtStart)) {
+        if (generation != draftGeneration || composerAttachmentItems.none { it.id == localId }) {
+            engine.removeComposerAttachment(ready.fileId)
             composerAttachmentItems.removeAll { it.id == localId }
             publishComposerAttachments()
             error("会话已切换，附件未加入当前草稿")
@@ -317,10 +321,10 @@ class CoreAgentSessionPort(
             composerAttachmentItems
                 .map { it.id }
                 .filter { it.isNotBlank() && !it.startsWith("pending-") }
-        val selectionAtStart = engine.activeSnapshot.value?.sessionId
+        val generation = draftGeneration
         val submitted = engine.submitComposer(text, modelId, reasoningEffort, skills, attachmentIds)
         if (submitted.isSuccess) {
-            if (!selectionStillMatches(selectionAtStart)) return true
+            if (generation != draftGeneration) return true
             clearComposerAttachments()
             composerSkills.clear()
             _sessionState.value =
@@ -329,12 +333,6 @@ class CoreAgentSessionPort(
                 )
         }
         return submitted.isSuccess
-    }
-
-    /** 草稿属于“当前选中会话”。未选中时保存后选中也算同一草稿，切到已有会话则视为已切换。 */
-    private fun selectionStillMatches(selectionAtStart: String?): Boolean {
-        val current = engine.activeSnapshot.value?.sessionId
-        return selectionAtStart == null || current == selectionAtStart
     }
 
     override fun removeComposerAttachment(fileId: String) {

@@ -66,7 +66,10 @@ interface HarnessMobileEngine {
         fileName: String,
         bytes: ByteArray,
         mediaType: String,
+        localId: String = "",
     ): Result<FileRef>
+
+    suspend fun retryComposerAttachment(localId: String): Result<FileRef>
 
     fun removeComposerAttachment(fileId: String)
 

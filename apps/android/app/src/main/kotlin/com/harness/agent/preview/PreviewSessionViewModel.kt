@@ -109,7 +109,10 @@ class PreviewSessionViewModel(
         }
     }
 
+    private var uploadGeneration = 0L
+
     fun selectSession(id: String) {
+        uploadGeneration++
         viewModelScope.launch {
             if (isCorePort) {
                 port.selectSession(id)
@@ -138,6 +141,7 @@ class PreviewSessionViewModel(
         }
         if (isCorePort) {
             viewModelScope.launch {
+                uploadGeneration++
                 port.beginNewConversation()
             }
             _drawerOpen.value = false
@@ -195,6 +199,7 @@ class PreviewSessionViewModel(
     fun deleteSession(id: String) {
         viewModelScope.launch {
             if (isCorePort) {
+                if (sessionState.value.scenarioId == id) uploadGeneration++
                 port.deleteSession(id)
             } else {
                 _drawerSessions.update { list -> list.filterNot { it.id == id } }
@@ -221,19 +226,20 @@ class PreviewSessionViewModel(
         onError: (String) -> Unit = {},
     ) {
         if (!isCorePort || uris.isEmpty()) return
+        val generation = uploadGeneration
         viewModelScope.launch {
             for (uri in uris) {
-                val payload =
-                    withContext(Dispatchers.IO) {
-                        readAttachmentUri(contentResolver, uri)
+                if (generation != uploadGeneration) break
+                uploadSafely(onError) {
+                    val payload = withContext(Dispatchers.IO) { readAttachmentUri(contentResolver, uri) }
+                    if (generation != uploadGeneration) return@uploadSafely
+                    when {
+                        payload == null || (!payload.tooLarge && payload.bytes.isEmpty()) ->
+                            onError("无法读取附件或文件为空")
+                        payload.tooLarge -> onError("文件「${payload.name}」超过 20MB 限制，已跳过")
+                        else -> port.uploadComposerAttachment(payload.name, payload.bytes, payload.mime, uri.toString())
                     }
-                if (payload == null) continue
-                if (payload.tooLarge) {
-                    onError("文件「${payload.name}」超过 20MB 限制，已跳过")
-                    continue
                 }
-                if (payload.bytes.isEmpty()) continue
-                port.uploadComposerAttachment(payload.name, payload.bytes, payload.mime, uri.toString())
             }
         }
     }
@@ -250,7 +256,7 @@ class PreviewSessionViewModel(
             return
         }
         viewModelScope.launch {
-            port.uploadComposerAttachment(fileName, bytes, "text/plain", null)
+            uploadSafely(onError) { port.uploadComposerAttachment(fileName, bytes, "text/plain", null) }
         }
     }
 
@@ -283,12 +289,9 @@ class PreviewSessionViewModel(
         if (declaredSize > MAX_ATTACHMENT_BYTES) {
             return ReadAttachmentResult(name = name, mime = mime, bytes = ByteArray(0), tooLarge = true)
         }
-        val bytes =
-            contentResolver.openInputStream(uri)?.use { stream -> stream.readBytes() }
-                ?: return null
-        if (bytes.size > MAX_ATTACHMENT_BYTES) {
-            return ReadAttachmentResult(name = name, mime = mime, bytes = ByteArray(0), tooLarge = true)
-        }
+        val stream = contentResolver.openInputStream(uri) ?: return null
+        val bytes = stream.use { it.readAttachmentBytes(MAX_ATTACHMENT_BYTES.toInt()) }
+            ?: return ReadAttachmentResult(name = name, mime = mime, bytes = ByteArray(0), tooLarge = true)
         return ReadAttachmentResult(name = name, mime = mime, bytes = bytes)
     }
 
@@ -352,6 +355,7 @@ class PreviewSessionViewModel(
 
     fun resetForAuthChange() {
         if (previewPort != null) return
+        uploadGeneration++
         viewModelScope.launch { port.resetForAuthChange() }
     }
 

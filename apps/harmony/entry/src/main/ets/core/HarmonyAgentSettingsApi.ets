@@ -25,7 +25,7 @@ export class HarmonyAgentSettingsApi {
     if (base.length === 0) {
       return false;
     }
-    return PreviewLocalPreferences.useCorePort || PreviewLocalPreferences.isLoggedIn;
+    return PreviewLocalPreferences.isLoggedIn;
   }
 
   static async loadMemoryHub(): Promise<{ allowWrite: boolean; entries: PreviewMemoryEntry[] }> {

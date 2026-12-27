@@ -114,6 +114,7 @@ export class HarnessAgentHttp {
     if (cookie) {
       headers['Cookie'] = cookie;
     }
+    const generation = PreviewLocalPreferences.authGeneration;
     return new Promise((resolve, reject) => {
       client.request(`${base}${path}`, {
         method: http.RequestMethod.GET,
@@ -123,6 +124,10 @@ export class HarnessAgentHttp {
         connectTimeout: 15000,
       }, (err, data) => {
         client.destroy();
+        if (generation !== PreviewLocalPreferences.authGeneration) {
+          reject(new Error('登录状态已改变'));
+          return;
+        }
         if (err) {
           reject(err);
           return;
@@ -189,6 +194,7 @@ export class HarnessAgentHttp {
     if (cookie) {
       headers['Cookie'] = cookie;
     }
+    const generation = PreviewLocalPreferences.authGeneration;
     return new Promise((resolve, reject) => {
       client.request(`${base}/api/agent/sessions/${sessionId}/files`, {
         method: http.RequestMethod.POST,
@@ -199,6 +205,10 @@ export class HarnessAgentHttp {
         connectTimeout: 30000,
       }, (err, data) => {
         client.destroy();
+        if (generation !== PreviewLocalPreferences.authGeneration) {
+          reject(new Error('登录状态已改变'));
+          return;
+        }
         if (err) {
           reject(err);
           return;
@@ -379,6 +389,7 @@ export class HarnessAgentHttp {
     if (cookie) {
       headers['Cookie'] = cookie;
     }
+    const generation = PreviewLocalPreferences.authGeneration;
     return new Promise((resolve, reject) => {
       client.request(url, {
         method,
@@ -389,6 +400,10 @@ export class HarnessAgentHttp {
         connectTimeout: 15000,
       }, (err, data) => {
         client.destroy();
+        if (generation !== PreviewLocalPreferences.authGeneration && !url.endsWith('/api/auth/logout')) {
+          reject(new Error('登录状态已改变'));
+          return;
+        }
         if (err) {
           reject(err);
           return;

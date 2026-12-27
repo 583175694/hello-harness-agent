@@ -205,6 +205,7 @@ class HarnessEngineBridge(
     fun uploadComposerAttachmentBase64(
         fileName: String,
         base64Payload: String,
+        localId: String,
         mediaType: String,
         onComplete: (Boolean, String?, String?, String?) -> Unit,
     ) {
@@ -215,13 +216,24 @@ class HarnessEngineBridge(
                         onComplete(false, it.message, null, null)
                         return@launch
                     }
-            val result = engine.uploadComposerAttachment(fileName, bytes, mediaType)
+            val result = engine.uploadComposerAttachment(fileName, bytes, mediaType, localId)
             if (result.isSuccess) {
                 val ref = result.getOrThrow()
                 onComplete(true, null, ref.fileId, ref.fileName)
             } else {
                 onComplete(false, result.exceptionOrNull()?.message, null, null)
             }
+        }
+    }
+
+    fun retryComposerAttachment(
+        localId: String,
+        onComplete: (Boolean, String?, String?, String?) -> Unit,
+    ) {
+        scope.launch {
+            val result = engine.retryComposerAttachment(localId)
+            val ref = result.getOrNull()
+            onComplete(result.isSuccess, result.exceptionOrNull()?.message, ref?.fileId, ref?.fileName)
         }
     }
 

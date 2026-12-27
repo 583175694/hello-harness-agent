@@ -4,22 +4,7 @@ import Foundation
 import HarnessMobileCore
 import Observation
 
-private struct ComposerAttachmentLocal {
-    var fileId: String
-    var fileName: String
-    var mediaType: String
-    var previewUri: String?
-
-    var item: ComposerAttachmentItem {
-        ComposerAttachmentItem(
-            id: fileId,
-            fileName: fileName,
-            mediaType: mediaType,
-            previewUri: previewUri,
-            status: "ready"
-        )
-    }
-}
+private enum AttachmentError: Error { case uploadFailed }
 
 /// Production Core Port → KMP [HarnessEngineBridge]（`pnpm mobile-core:xcframework`）。
 @MainActor
@@ -27,7 +12,7 @@ private struct ComposerAttachmentLocal {
 final class CoreAgentSessionPort: AgentSessionPort {
     private let bridge: HarnessEngineBridge
     private var composerSkills: [String] = []
-    private var composerAttachments: [ComposerAttachmentLocal] = []
+    private var composerAttachments: [ComposerAttachmentItem] = []
     private static let maxImageAttachments = 9
     private static let maxFileAttachments = 4
     private(set) var composerModelOptions: [ComposerModelOption] = []
@@ -62,7 +47,7 @@ final class CoreAgentSessionPort: AgentSessionPort {
         if !composerSkills.isEmpty {
             ui = ui.withComposerSkills(composerSkills)
         }
-        ui = ui.withComposerAttachments(composerAttachments.map(\.item))
+        ui = ui.withComposerAttachments(composerAttachments)
         return ui
     }
 
@@ -116,7 +101,10 @@ final class CoreAgentSessionPort: AgentSessionPort {
         bridge.beginNewConversation()
     }
 
+    private var draftGeneration = 0
+
     private func clearComposerAttachments() {
+        draftGeneration += 1
         composerAttachments.removeAll()
         sessionState = mergeComposerState(sessionState)
         onSessionStateChange?(sessionState)
@@ -168,49 +156,48 @@ final class CoreAgentSessionPort: AgentSessionPort {
         let fileCount = composerAttachments.count - imageCount
         if isImage, imageCount >= Self.maxImageAttachments { return }
         if !isImage, fileCount >= Self.maxFileAttachments { return }
-        let uploadSessionId = sessionState.scenarioId
-        let base64 = data.base64EncodedString()
-        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+        let pendingId = UUID().uuidString
+        composerAttachments.append(ComposerAttachmentItem(
+            id: pendingId, fileName: fileName, mediaType: mediaType, status: "uploading"
+        ))
+        sessionState = mergeComposerState(sessionState)
+        onSessionStateChange?(sessionState)
+        let result = await withCheckedContinuation { (continuation: CheckedContinuation<(String?, String?), Never>) in
             bridge.uploadComposerAttachmentBase64(
                 fileName: fileName,
-                base64Payload: base64,
+                base64Payload: data.base64EncodedString(),
+                localId: pendingId,
                 mediaType: mediaType
-            ) { ok, message, fileId, uploadedName in
-                if ok.boolValue, let fileId, let uploadedName {
-                    Task { @MainActor in
-                        guard self.selectionStillMatches(uploadSessionId) else {
-                            cont.resume(throwing: NSError(
-                                domain: "HarnessCore",
-                                code: 2,
-                                userInfo: [NSLocalizedDescriptionKey: "会话已切换，附件未加入当前草稿"]
-                            ))
-                            return
-                        }
-                        self.composerAttachments.append(ComposerAttachmentLocal(
-                            fileId: fileId,
-                            fileName: uploadedName,
-                            mediaType: mediaType,
-                            previewUri: CoreServices.filePreviewURL(fileId: fileId, preferences: self.preferences)
-                        ))
-                        self.sessionState = self.mergeComposerState(self.sessionState)
-                        self.onSessionStateChange?(self.sessionState)
-                        cont.resume()
-                    }
-                } else {
-                    cont.resume(throwing: NSError(
-                        domain: "HarnessCore",
-                        code: 1,
-                        userInfo: [NSLocalizedDescriptionKey: message ?? "上传失败"]
-                    ))
-                }
+            ) { ok, _, fileId, uploadedName in
+                continuation.resume(returning: ok.boolValue ? (fileId, uploadedName) : (nil, nil))
             }
         }
+        // Removal and session changes both discard the local upload placeholder.
+        guard let index = composerAttachments.pendingUploadIndex(pendingId) else {
+            if let fileId = result.0 { bridge.removeComposerAttachment(fileId: fileId) }
+            return
+        }
+        defer {
+            sessionState = mergeComposerState(sessionState)
+            onSessionStateChange?(sessionState)
+        }
+        guard let fileId = result.0, let uploadedName = result.1 else {
+            composerAttachments.remove(at: index)
+            bridge.removeComposerAttachment(fileId: pendingId)
+            throw AttachmentError.uploadFailed
+        }
+        composerAttachments[index] = ComposerAttachmentItem(
+            id: fileId,
+            fileName: uploadedName,
+            mediaType: mediaType,
+            previewUri: CoreServices.filePreviewURL(fileId: fileId, preferences: preferences)
+        )
     }
 
     func removeComposerAttachment(fileId: String) {
         let trimmed = fileId.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        composerAttachments.removeAll { $0.fileId == trimmed }
+        composerAttachments.removeAll { $0.id == trimmed }
         bridge.removeComposerAttachment(fileId: trimmed)
         sessionState = mergeComposerState(sessionState)
         onSessionStateChange?(sessionState)
@@ -218,9 +205,9 @@ final class CoreAgentSessionPort: AgentSessionPort {
 
     @discardableResult
     func submitComposerText(_ text: String, modelId: String?, reasoningEffort: String?, skillNames: [String]) async -> Bool {
+        guard let attachmentIds = composerAttachments.readyAttachmentIds else { return false }
         let skills = skillNames.isEmpty ? composerSkills : skillNames
-        let attachmentIds = composerAttachments.map(\.fileId)
-        let submittedSessionId = sessionState.scenarioId
+        let submittedGeneration = draftGeneration
         let ok = await withCheckedContinuation { (cont: CheckedContinuation<Bool, Never>) in
             bridge.submitComposer(
                 text: text,
@@ -235,7 +222,7 @@ final class CoreAgentSessionPort: AgentSessionPort {
         }
         guard ok else { return false }
         // 上传/提交期间用户可能已切到别的会话：只清本次提交所属会话的草稿。
-        guard selectionStillMatches(submittedSessionId) else { return true }
+        guard draftGeneration == submittedGeneration else { return true }
         composerSkills.removeAll()
         composerAttachments.removeAll()
         sessionState = sessionState.withComposerSkills([]).withComposerAttachments([])
@@ -243,12 +230,8 @@ final class CoreAgentSessionPort: AgentSessionPort {
         return true
     }
 
-    /// 草稿属于“当前选中会话”。未选中时保存后选中也算同一草稿，切到已有会话则视为已切换。
-    private func selectionStillMatches(_ selectionAtStart: String) -> Bool {
-        selectionAtStart == "core-landing" || sessionState.scenarioId == selectionAtStart
-    }
-
     func resetForAuthChange() async {
+        draftGeneration += 1
         skillPickerNames = []
         composerSkills.removeAll()
         composerAttachments.removeAll()

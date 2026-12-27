@@ -1,3 +1,4 @@
+import { HarmonyCoreAuth } from '../core/HarmonyCoreAuth';
 import { router } from '@kit.ArkUI';
 import { AppScaffold } from '../coreui/AppScaffold';
 import { AppTopBar } from '../coreui/AppTopBar';
@@ -13,11 +14,13 @@ import { harnessPageTransition } from '../coreui/HarnessPageTransition';
 @Entry
 @Component
 struct PreviewSettingsPage {
+  @State signedIn: boolean = PreviewLocalPreferences.isLoggedIn;
   @State themeDark: boolean = PreviewLocalPreferences.themeDark;
   @State contentFontSize: number = PreviewLocalPreferences.contentFontSize;
 
   onPageShow(): void {
     this.themeDark = PreviewLocalPreferences.themeDark;
+    this.signedIn = PreviewLocalPreferences.isLoggedIn;
   }
 
   private apiSummary(): string {
@@ -105,7 +108,7 @@ struct PreviewSettingsPage {
               .height(48)
               .padding({ left: 16, right: 16 })
               SettingsSoftDivider({ useDark: this.themeDark })
-              if (PreviewLocalPreferences.isLoggedIn && PreviewLocalPreferences.authProfile !== null) {
+              if (this.signedIn && PreviewLocalPreferences.authProfile !== null) {
                 SettingsNavRow({
                   title: PreviewLocalPreferences.authProfile.displayName,
                   trailingValue: PreviewLocalPreferences.authProfile.phone,
@@ -130,13 +133,13 @@ struct PreviewSettingsPage {
                 title: '记忆',
                 useDark: this.themeDark,
                 showDivider: true,
-                onClick: () => router.pushUrl({ url: 'pages/PreviewMemoryPage' }),
+                onClick: () => router.pushUrl({ url: this.signedIn ? 'pages/PreviewMemoryPage' : 'pages/PreviewLoginPage' }),
               })
               SettingsNavRow({
                 title: 'MCP 服务器',
                 useDark: this.themeDark,
                 showDivider: true,
-                onClick: () => router.pushUrl({ url: 'pages/PreviewMcpPage' }),
+                onClick: () => router.pushUrl({ url: this.signedIn ? 'pages/PreviewMcpPage' : 'pages/PreviewLoginPage' }),
               })
               SettingsNavRow({
                 title: '演示场景',
@@ -154,14 +157,24 @@ struct PreviewSettingsPage {
           .scrollBar(BarState.Off)
 
           Column({ space: 10 }) {
-            if (PreviewLocalPreferences.isLoggedIn) {
+            if (this.signedIn) {
               SettingsPillButton({
                 label: '退出登录',
                 useDark: this.themeDark,
                 primary: false,
                 onClick: () => {
-                  PreviewLocalPreferences.updateAuth(null);
+                  const revoked = HarmonyCoreAuth.logout();
+                  this.signedIn = false;
+                  const generation = PreviewLocalPreferences.authGeneration;
+                  // Remove all account-bound pages and drafts from the back stack.
+                  router.clear();
+                  router.replaceUrl({ url: 'pages/PreviewChatPage' });
                   AppToast.show('已退出登录');
+                  void revoked.then((ok) => {
+                    if (!ok && generation === PreviewLocalPreferences.authGeneration) {
+                      AppToast.show('本机已退出，未能确认服务端注销');
+                    }
+                  });
                 },
               })
             }

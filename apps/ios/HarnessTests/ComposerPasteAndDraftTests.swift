@@ -2,6 +2,18 @@ import XCTest
 @testable import Harness
 
 final class ComposerPasteAndDraftTests: XCTestCase {
+    func testOnlyVisibleReadyAttachmentsCanBeSent() {
+        var items = [ComposerAttachmentItem(id: "pending", fileName: "a", status: "uploading")]
+        XCTAssertNil(items.readyAttachmentIds)
+        XCTAssertEqual(items.pendingUploadIndex("pending"), 0)
+        items.removeAll()
+        XCTAssertNil(items.pendingUploadIndex("pending"))
+        XCTAssertEqual(items.readyAttachmentIds, [])
+        items.append(ComposerAttachmentItem(id: "new", fileName: "b"))
+        XCTAssertNil(items.pendingUploadIndex("pending"))
+        XCTAssertEqual(items.readyAttachmentIds, ["new"])
+    }
+
     func testLandingMaterializationPreservesDraftAndClearsLandingSlot() {
         let initialDrafts: [String: String] = ["existing-session": "old draft"]
         let result = ComposerDraftSessionTransition.resolve(

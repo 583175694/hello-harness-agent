@@ -65,6 +65,7 @@ struct PreviewChatPage {
   private conversationScroller: ListScroller = new ListScroller();
   private replayController: PreviewReplayController = new PreviewReplayController();
   private corePort: CoreAgentSessionPort | null = null;
+  private authGeneration: number = -1;
   private lastSessionKey: string = '';
   private netConn: connection.NetConnection | null = null;
   private networkLost: boolean = false;
@@ -147,15 +148,7 @@ struct PreviewChatPage {
     if (!this.skillSheetOpen || this.corePort === null) {
       return;
     }
-    void this.corePort.refreshSkillPicker().then(() => {
-      if (this.corePort === null) {
-        return;
-      }
-      const names = this.corePort.getSkillPickerNames();
-      if (names.length > 0) {
-        this.coreSkillRows = names.map((n) => (n.startsWith('/') ? n : `/${n}`));
-      }
-    });
+    this.syncCoreComposerMenus();
   }
 
   @Watch('drawerOpen')
@@ -175,15 +168,20 @@ struct PreviewChatPage {
 
   aboutToAppear(): void {
     const params = router.getParams() as Record<string, string>;
-    if (`${params['core'] ?? ''}` === '1' || PreviewLocalPreferences.useCorePort) {
-      this.applyCorePort(`${params['title'] ?? 'Core 联调'}`);
+    if (params?.['fileName']) {
+      this.applyFixture(params['fileName'], params['title']);
       return;
     }
-    const fileName = (params['fileName'] as string)?.length > 0 ? `${params['fileName']}` : 'empty-landing.json';
-    this.applyFixture(fileName, params['title']);
+    this.applyCorePort();
   }
 
-  private applyCorePort(title: string): void {
+  private applyCorePort(): void {
+    this.authGeneration = PreviewLocalPreferences.authGeneration;
+    this.composerDraft = '';
+    this.composerExpanded = false;
+    this.coreSkillRows = [];
+    this.coreModelCatalog = [];
+    this.lastSessionKey = '';
     this.replayController.stop();
     this.corePort = new CoreAgentSessionPort();
     this.corePort.onSessionStateChange = (loaded) => {
@@ -211,13 +209,15 @@ struct PreviewChatPage {
       }
     };
     this.session = this.corePort.sessionState;
-    this.session.title = title;
     this.lines = this.session.lines.slice();
     this.drawerSessions = this.session.sessionDrawer.sessions.slice();
     this.drawerOpen = false;
     this.workbenchOpen = false;
-    void this.corePort.bootstrapIfConfigured().then(() => {
-      this.syncCoreComposerMenus();
+    const port = this.corePort;
+    void port.bootstrapIfConfigured().then(() => {
+      if (this.corePort === port) this.syncCoreComposerMenus();
+    }).catch(() => {
+      if (this.corePort === port) AppToast.show('服务连接失败，请检查网络后重试');
     });
     this.registerNetworkListener();
   }
@@ -239,8 +239,8 @@ struct PreviewChatPage {
           return;
         }
         this.networkLost = false;
-        void this.corePort?.refreshReadiness();
-        void this.corePort?.onAppForeground?.();
+        void this.corePort?.refreshReadiness().catch(() => AppToast.show('服务连接失败'));
+        void this.corePort?.onAppForeground().catch(() => AppToast.show('会话刷新失败'));
       });
       conn.register(() => {});
       this.netConn = conn;
@@ -265,6 +265,8 @@ struct PreviewChatPage {
       AppToast.show('附件数量已达上限');
       return;
     }
+    const port = this.corePort;
+    const sessionKey = this.lastSessionKey;
     void HarmonyAttachmentPicker.pickMany(remainingTotal).then(async (pickedList) => {
       if (pickedList.length === 0 || this.corePort === null) {
         return;
@@ -287,12 +289,13 @@ struct PreviewChatPage {
           }
           remFile -= 1;
         }
-        await this.corePort.uploadComposerAttachment(picked.fileName, picked.data, picked.mediaType);
+        if (this.corePort !== port || this.lastSessionKey !== sessionKey) return;
+        await port.uploadComposerAttachment(picked.fileName, picked.data, picked.mediaType);
       }
       if (skipped > 0) {
         AppToast.show('超出数量限制，部分附件未添加（图片最多 9 张，文件最多 4 个）');
       }
-    });
+    }).catch(() => AppToast.show('附件上传失败，请重试'));
   }
 
   private syncCoreComposerMenus(): void {
@@ -311,15 +314,17 @@ struct PreviewChatPage {
         this.reasoningEffort = this.coreModelCatalog[0].reasoningOptions[0] ?? 'high';
       }
     }
-    void this.corePort.refreshSkillPicker().then(() => {
-      if (this.corePort === null) {
+    if (!PreviewLocalPreferences.isLoggedIn) return;
+    const port = this.corePort;
+    void port.refreshSkillPicker().then(() => {
+      if (this.corePort !== port) {
         return;
       }
-      const names = this.corePort.getSkillPickerNames();
+      const names = port.getSkillPickerNames();
       if (names.length > 0) {
         this.coreSkillRows = names.map((n) => (n.startsWith('/') ? n : `/${n}`));
       }
-    });
+    }).catch(() => AppToast.show('技能列表加载失败'));
   }
 
   private applyFixture(fileName: string, titleOverride?: string): void {
@@ -425,7 +430,11 @@ struct PreviewChatPage {
     this.reduceMotion = PreviewLocalPreferences.reduceMotion;
     this.contentFontSize = PreviewLocalPreferences.contentFontSize;
     if (this.corePort !== null) {
-      void this.corePort.onAppForeground?.();
+      if (this.authGeneration !== PreviewLocalPreferences.authGeneration) {
+        this.applyCorePort();
+      } else {
+        void this.corePort.onAppForeground().catch(() => AppToast.show('会话刷新失败'));
+      }
     }
   }
 
@@ -437,6 +446,9 @@ struct PreviewChatPage {
           this.drawerSessions = this.session.sessionDrawer.sessions.slice();
         }
         this.drawerRefreshing = false;
+      }).catch(() => {
+        this.drawerRefreshing = false;
+        AppToast.show('会话列表加载失败');
       });
       return;
     }
@@ -809,7 +821,7 @@ struct PreviewChatPage {
       .height('100%')
       .backgroundColor(HarnessColors.canvas(this.themeDark))
 
-      if ((PreviewChromeFlags.showPlanOverlay || PreviewLocalPreferences.useCorePort) &&
+      if ((PreviewChromeFlags.showPlanOverlay || this.corePort !== null) &&
         !this.workbenchOpen && s.composer.showPlan &&
         s.composer.composerMode !== 'clarification' &&
         s.composer.composerMode !== 'hitl' && s.composer.planSteps.length > 0) {

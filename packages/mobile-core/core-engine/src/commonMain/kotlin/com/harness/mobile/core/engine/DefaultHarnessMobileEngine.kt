@@ -158,8 +158,12 @@ class DefaultHarnessMobileEngine(
         fileName: String,
         bytes: ByteArray,
         mediaType: String,
+        localId: String,
     ): Result<com.harness.mobile.core.api.FileRef> =
-        sessions.uploadComposerAttachment(fileName, bytes, mediaType).captureAuthAndProblem()
+        sessions.uploadComposerAttachment(fileName, bytes, mediaType, localId).captureAuthAndProblem()
+
+    override suspend fun retryComposerAttachment(localId: String) =
+        sessions.retryComposerAttachment(localId).captureAuthAndProblem()
 
     override fun removeComposerAttachment(fileId: String) {
         sessions.removeComposerAttachment(fileId)

@@ -56,7 +56,6 @@ struct PreviewConnectionPage {
                   Button('打开 Core 联调会话')
                     .width('100%')
                     .onClick(() => {
-                      PreviewLocalPreferences.useCorePort = true;
                       router.pushUrl({ url: 'pages/PreviewChatPage', params: { core: '1', title: 'Core 联调' } });
                     })
                 }

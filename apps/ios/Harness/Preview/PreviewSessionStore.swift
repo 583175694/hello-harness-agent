@@ -267,7 +267,11 @@ final class PreviewSessionStore {
         #if CORE_PORT
         guard coreEngineActive else { return }
         Task {
-            try? await port.uploadComposerAttachment(fileName: fileName, data: data, mediaType: mediaType)
+            do {
+                try await port.uploadComposerAttachment(fileName: fileName, data: data, mediaType: mediaType)
+            } catch {
+                composerSubmitError = "附件上传失败，请检查网络后重试"
+            }
         }
         #endif
     }

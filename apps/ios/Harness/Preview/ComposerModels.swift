@@ -24,6 +24,17 @@ struct ComposerAttachmentItem: Equatable, Identifiable {
     var status: String = "ready"
 }
 
+extension Array where Element == ComposerAttachmentItem {
+    // nil blocks sending. An empty selection is an explicit text-only message.
+    var readyAttachmentIds: [String]? {
+        allSatisfy { $0.status == "ready" } ? map(\.id) : nil
+    }
+
+    func pendingUploadIndex(_ localId: String) -> Int? {
+        firstIndex { $0.id == localId && $0.status == "uploading" }
+    }
+}
+
 struct FollowUpFixture: Equatable, Identifiable {
     var id: String
     var content: String

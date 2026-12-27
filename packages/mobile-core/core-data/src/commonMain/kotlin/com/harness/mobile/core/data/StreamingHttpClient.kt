@@ -11,7 +11,7 @@ internal object StreamingHttpClient {
             expectSuccess = false
             install(HttpTimeout) {
                 connectTimeoutMillis = 60_000
-                socketTimeoutMillis = Long.MAX_VALUE
+                socketTimeoutMillis = 90_000
                 requestTimeoutMillis = Long.MAX_VALUE
             }
             configureStreamingHttpClient()

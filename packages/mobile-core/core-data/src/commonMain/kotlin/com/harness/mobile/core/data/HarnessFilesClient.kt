@@ -9,6 +9,7 @@ import io.ktor.client.request.forms.formData
 import io.ktor.client.request.forms.submitFormWithBinaryData
 import io.ktor.client.request.get
 import io.ktor.client.request.header
+import io.ktor.client.request.post
 import io.ktor.client.statement.HttpResponse
 import io.ktor.http.Headers
 import io.ktor.http.HttpHeaders
@@ -53,6 +54,11 @@ class HarnessFilesClient internal constructor(
                 applyAuth()
             }
         return parseOk(response)
+    }
+
+    suspend fun retryFile(fileId: String): FileRef {
+        val base = HarnessAgentHttpClient.normalizeBaseUrl(config.apiBaseUrlProvider())
+        return parseOk(httpClient.post("$base/api/agent/files/$fileId/retry") { applyAuth() })
     }
 
     suspend fun deleteFile(fileId: String): DeleteFileResponse {

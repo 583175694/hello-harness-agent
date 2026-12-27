@@ -30,120 +30,45 @@ internal class RunObserverLoop(
         onConnected: suspend () -> Unit = {},
     ) {
         var live = initial
-        var lastFailure: Exception? = null
+        var lastFailure: Exception
         onState(live, true)
 
-        for ((index, delayMs) in OBSERVER_RETRY_DELAYS_MS.withIndex()) {
-            if (delayMs > 0) delay(delayMs)
+        val delays = OBSERVER_RETRY_DELAYS_MS + RunObserverSchedule.reconnectWaitPlan()
+        for ((index, waitMs) in delays.withIndex()) {
+            if (index > 0) onReconnecting()
+            if (waitMs > 0) delay(waitMs)
             if (!coroutineContext.isActive) return
-
-            if (!(skipInitialSnapshot && index == 0)) {
-                live =
-                    try {
-                        reducer.applySnapshot(live, runsClient.getRun(live.runId))
-                    } catch (error: Exception) {
-                        lastFailure = error
-                        if (error.isAuthFailure()) throw error
-                        if (index == OBSERVER_RETRY_DELAYS_MS.lastIndex) break
-                        continue
-                    }
-                onConnected()
-                onState(live, true)
-                if (isTerminal(live.deliveryStatus)) {
-                    onTerminal(live)
-                    return
-                }
-            }
-
             try {
-                var terminal = false
-                // Last-Event-ID: 0 → server tail_replay for events emitted before subscribe.
+                if (!(skipInitialSnapshot && index == 0)) {
+                    live = reducer.applySnapshot(live, runsClient.getRun(live.runId))
+                    if (!coroutineContext.isActive) return
+                    onState(live, true)
+                    onConnected()
+                    if (isTerminal(live.deliveryStatus)) break
+                }
                 sse.subscribeRun(live.runId, live.cursor) { event ->
                     val result = reducer.applyEvent(live, event)
-                    if (result.gap) {
-                        throw RunSseGapException(live.runId)
-                    }
+                    if (result.gap) throw RunSseGapException(live.runId)
                     if (!result.duplicate) {
                         live = result.state
                         onState(live, event.type.publishesRunUiImmediately())
+                        if (isTerminalEvent(event) || isTerminal(live.deliveryStatus)) throw TerminalReceived()
                     }
-                    if (isTerminalEvent(event) || isTerminal(live.deliveryStatus)) {
-                        terminal = true
-                    }
-                }
-                if (terminal) {
-                    onTerminal(live)
-                    return
                 }
                 lastFailure = RunSseGapException(live.runId)
+            } catch (_: TerminalReceived) {
+                break
             } catch (error: Exception) {
                 if (!coroutineContext.isActive) return
                 if (error.isAuthFailure()) throw error
                 lastFailure = error
             }
+            if (index == delays.lastIndex) throw lastFailure
         }
-
-        onReconnecting()
-        val finalState =
-            observeWithReconnectBudget(
-                live = live,
-                onState = onState,
-                onConnected = onConnected,
-            )
-        if (finalState != null) {
-            onTerminal(finalState)
-            return
-        }
-        throw lastFailure ?: RunSseGapException(live.runId)
+        if (coroutineContext.isActive) onTerminal(live)
     }
 
-    /** Returns a terminal state when the run finished while reconnecting, otherwise null. */
-    private suspend fun observeWithReconnectBudget(
-        live: LiveRunState,
-        onState: suspend (LiveRunState, Boolean) -> Unit,
-        onConnected: suspend () -> Unit,
-    ): LiveRunState? {
-        var current = live
-        for (waitMs in RunObserverSchedule.reconnectWaitPlan()) {
-            delay(waitMs)
-            if (!coroutineContext.isActive) return null
-
-            val snapshot =
-                try {
-                    runsClient.getRun(current.runId)
-                } catch (error: Exception) {
-                    if (!coroutineContext.isActive) return null
-                    if (error.isAuthFailure()) throw error
-                    continue
-                }
-            current = reducer.applySnapshot(current, snapshot)
-            onState(current, true)
-
-            try {
-                var terminal = false
-                onConnected()
-                sse.subscribeRun(current.runId, current.cursor) { event ->
-                    val result = reducer.applyEvent(current, event)
-                    if (result.gap) {
-                        throw RunSseGapException(current.runId)
-                    }
-                    if (!result.duplicate) {
-                        current = result.state
-                        onState(current, event.type.publishesRunUiImmediately())
-                    }
-                    if (isTerminalEvent(event) || isTerminal(current.deliveryStatus)) {
-                        terminal = true
-                    }
-                }
-                if (terminal) return current
-                if (isTerminal(current.deliveryStatus)) return current
-            } catch (error: Exception) {
-                if (!coroutineContext.isActive) return null
-                if (error.isAuthFailure()) throw error
-            }
-        }
-        return null
-    }
+    private class TerminalReceived : Exception()
 
     private fun isTerminalEvent(event: RunStreamEvent): Boolean = isTerminalRunStreamEvent(event)
 

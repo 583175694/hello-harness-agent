@@ -38,7 +38,7 @@ export const AGENT_UI_COPY = {
     deliverables: '文件',
   },
   openWorkbench: '打开工作台',
-  openWorkbenchLabel: '工作台',
+  openWorkbenchLabel: 'Workbench',
   openWorkbenchUnavailable: '当前会话尚无工作台内容',
   workbenchAlreadyOpen: '工作台已打开',
   /** docx / pdf / xlsx 文本预览与下载二进制版式不一致时的说明 */
@@ -49,11 +49,11 @@ export const AGENT_UI_COPY = {
     // 普通新任务的输入提示。
     newRun: '说说你想推进的任务，比如调研、整理文档，或输入 / 唤醒技能…',
     // 运行中允许 steer 时的输入提示。
-    steer: '补充方向，将从下一步骤应用……',
+    steer: '补充方向，将从下一步骤应用…',
     // 等待用户确认时的输入提示。
-    clarification: '回答确认问题以继续……',
+    clarification: '回答确认问题以继续…',
     // 运行取消期间不可提交时的输入提示。
-    disabled: '正在取消当前任务……',
+    disabled: '正在取消当前任务…',
   },
 } as const;
 

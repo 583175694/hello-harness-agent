@@ -13,12 +13,11 @@ import {
   type PanelAction,
   type WebSession,
 } from './features/agent/model/workbench-interaction';
-import { openPolicy } from './features/agent/model/workbench-open-policy';
 import { savePanel, restorePanel, clearPanels } from './features/agent/model/workbench-storage';
 import {
   Ellipsis,
-  LayoutPanelLeft,
   Menu,
+  PanelLeft,
   PanelRight,
   Pencil,
   Pin,
@@ -1301,21 +1300,18 @@ function SessionSidebarToggleButton({
 }) {
   return (
     <button
-      className={`icon-button toggle-session-sidebar shrink-0${open ? '' : ' toggle-session-sidebar--collapsed'}`}
+      className="icon-button toggle-session-sidebar shrink-0"
       type="button"
       aria-label={open ? '收起会话列表' : '展开会话列表'}
       title={open ? '收起会话列表' : '展开会话列表'}
       aria-expanded={open}
       onClick={onToggle}
     >
-      <LayoutPanelLeft size={18} strokeWidth={1.75} aria-hidden="true" />
+      <PanelLeft size={20} strokeWidth={2} aria-hidden="true">
+        <rect x="3" y="3" width="6" height="18" rx="2" fill="currentColor" stroke="none" />
+      </PanelLeft>
     </button>
   );
-}
-function workbenchHint(w: WorkbenchState) {
-  const view = openPolicy(w);
-  if (view === 'deliverables') return '查看文件';
-  if (view === 'tool_results') return '查看执行详情';
 }
 
 function WorkbenchOpenButton({
@@ -1498,7 +1494,7 @@ function PersistentAgentApp() {
       Object.values(runControllersRef.current).forEach((runController) => runController.abort());
       runControllersRef.current = {};
     };
-     
+
   }, []);
 
   useEffect(() => {
@@ -1508,7 +1504,7 @@ function PersistentAgentApp() {
       .then(applyPublicAgentConfig)
       .catch(() => undefined);
     return () => controller.abort();
-     
+
   }, [authUser]);
 
   function setSessionStates(
@@ -3203,7 +3199,7 @@ function PersistentAgentApp() {
                     !workbenchOpen &&
                     uiState.workbench &&
                     !uiState.autoOpenSuppressedRunIds?.includes(uiState.workbench.runId)
-                      ? workbenchHint(uiState.workbench)
+                      ? AGENT_UI_COPY.openWorkbenchLabel
                       : undefined
                   }
                   disabled={!workbenchPresent || workbenchOpen}

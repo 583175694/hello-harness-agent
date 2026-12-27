@@ -115,7 +115,21 @@ API 日志中的 `API 服务已启动` 表示进程已监听；`readyz` 失败�
 
 ## 5. 发布新版本
 
-以下是有短暂停机的维护窗口发布流程。在上传覆盖代码之前先执行第 5.2 节的备份命令；确认无重要运行中的任务后停止 API，再上传、安装、迁移和构建。构建失败时保持维护状态并排查，不启动未验证的产物。涉及不兼容 schema 的迁移需单独评估回滚方式。
+### 5.0 GitHub Actions 自动部署（默认方式）
+
+常规发布直接推送或合并 PR 到 `main` 分支即可触发 [`.github/workflows/deploy.yml`](../.github/workflows/deploy.yml)（名称 `Deploy to Production`），也可在 GitHub Actions 页面通过 `workflow_dispatch` 手动重跑。推送其他分支不会触发部署。
+
+- **并发控制**：同一时间只运行一个部署任务（`concurrency: deploy-production`，`cancel-in-progress: false`），后续合并会自动排队。
+- **执行步骤（不执行备份）**：
+  1. 通过 `rsync -az --delete` 上传代码到 `/www/hello-harness-agent/`，自动排除 `.git/`、`.github/`、`node_modules/`、`.env`、`/artifacts/`、`dist/`、`.DS_Store`、`/.cache/`、`/dev/opensandbox-local/`，并保持根目录权限为 `755`。
+  2. 远程使用 `/home/ubuntu/.local/node-v22/bin` 执行 `corepack pnpm install --frozen-lockfile` → `db:generate` → `db:deploy` → `corepack pnpm build` → `sudo systemctl restart hello-harness-agent`。
+  3. 轮询 `http://127.0.0.1:4317/readyz`（最长 30 秒），校验 `https://pipishrimp.cn/agent` 与 `http://127.0.0.1:4317/agent` 返回 `200`，并确认 `hello-harness-agent`、`opensandbox`、`nginx` 均为 `active`；失败时自动输出最近 40 行 API 日志。
+- **GitHub 仓库配置**：
+  - 必填 Secret：`DEPLOY_SSH_KEY`（对应 `ubuntu@175.178.23.83:~/.ssh/authorized_keys` 中的专用无密码部署私钥）。
+  - 可选 Variables：`DEPLOY_HOST`（默认 `175.178.23.83`）、`DEPLOY_USER`（默认 `ubuntu`）、`DEPLOY_PORT`（默认 `22`）。
+- **何时仍走下方手动流程**：修改 `.env`、更新 Nginx 配置、重建 OpenSandbox 镜像，或涉及高风险/不兼容数据库迁移需要提前做备份时，按第 5.1～5.3 节手动执行。
+
+以下第 5.1～5.2 节是有短暂停机和部署前备份的手动维护窗口发布流程。在上传覆盖代码之前先执行第 5.2 节的备份命令；确认无重要运行中的任务后停止 API，再上传、安装、迁移和构建。构建失败时保持维护状态并排查，不启动未验证的产物。涉及不兼容 schema 的迁移需单独评估回滚方式。
 
 ### 5.1 本地上传
 
@@ -492,6 +506,7 @@ ssh -N -L 6006:127.0.0.1:6006 -p 22 ubuntu@175.178.23.83
 
 ## 13. 相关文件
 
+- 自动部署：`.github/workflows/deploy.yml`
 - systemd：`deploy/hello-harness-agent.service`、`deploy/opensandbox.service`
 - Nginx：`deploy/hello-harness-agent.nginx.conf`、`deploy/pipishrimp.cn.nginx.conf`
 - Phoenix 轨迹：`dev/phoenix-local/docker-compose.yml`、`docs/50-otel-phoenix-trajectory.md`

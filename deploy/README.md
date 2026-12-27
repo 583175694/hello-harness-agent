@@ -12,4 +12,4 @@ curl -fsS http://127.0.0.1:4317/readyz
 sudo journalctl -u hello-harness-agent -n 100 --no-pager
 ```
 
-发布前先阅读运维手册的备份和维护窗口流程，保留生产 `.env`、artifacts 与服务器沙箱配置。不要执行全局 Docker 清理或修改其他项目。
+常规发布直接推送或合并到 `main` 分支即可触发 [`.github/workflows/deploy.yml`](../.github/workflows/deploy.yml) 自动部署到服务器（不执行备份）。涉及 `.env`、Nginx 配置修改或高风险变更需要提前备份时，先阅读运维手册的备份和维护窗口流程，保留生产 `.env`、artifacts 与服务器沙箱配置。不要执行全局 Docker 清理或修改其他项目。

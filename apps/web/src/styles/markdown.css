@@ -608,3 +608,10 @@
 .markdown-content [data-streamdown='table-body'] tr:last-child [data-streamdown='table-cell'] {
   border-bottom: 0;
 }
+@media (prefers-reduced-motion: no-preference) {
+  ::highlight(stream-fade-0) { color: color-mix(in srgb, currentColor 35%, transparent); }
+  ::highlight(stream-fade-1) { color: color-mix(in srgb, currentColor 55%, transparent); }
+  ::highlight(stream-fade-2) { color: color-mix(in srgb, currentColor 72%, transparent); }
+  ::highlight(stream-fade-3) { color: color-mix(in srgb, currentColor 85%, transparent); }
+  ::highlight(stream-fade-4) { color: color-mix(in srgb, currentColor 95%, transparent); }
+}

@@ -1,7 +1,5 @@
 import { ChevronDown, Dot, type LucideIcon } from 'lucide-react';
 import {
-  createContext,
-  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -10,16 +8,13 @@ import {
   type ReactNode,
 } from 'react';
 
+import { ChainContext, useChain } from './chain-context';
+
 const AUTO_COLLAPSE_DELAY_MS = 1000;
 
 function classes(...values: Array<string | undefined | false>): string {
   return values.filter(Boolean).join(' ');
 }
-
-type ChainContextValue = {
-  open: boolean;
-  setOpen: (open: boolean, userInitiated?: boolean) => void;
-};
 
 export type ChainOfThoughtProps = HTMLAttributes<HTMLDivElement> & {
   running?: boolean;
@@ -29,14 +24,6 @@ export type ChainOfThoughtProps = HTMLAttributes<HTMLDivElement> & {
   /** Signals that the final assistant reply is visible (streaming or complete). */
   finalOutputVisible?: boolean;
 };
-
-const ChainContext = createContext<ChainContextValue | null>(null);
-
-function useChain(): ChainContextValue {
-  const value = useContext(ChainContext);
-  if (!value) throw new Error('ChainOfThought components must be nested inside ChainOfThought.');
-  return value;
-}
 
 function resolveInitialOpen(
   defaultOpen: boolean | undefined,

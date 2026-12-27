@@ -12,6 +12,8 @@ import {
   type ReactNode,
 } from 'react';
 import { useInnerStickToBottom } from '../../lib/use-inner-stick-to-bottom';
+import { useSmoothStreamingText } from '../../lib/use-smooth-streaming-text';
+import { useChainOpen } from './chain-context';
 import { MarkdownContent } from '../markdown-content';
 
 type ReasoningContextValue = {
@@ -111,11 +113,15 @@ export const ReasoningContent = memo(function ReasoningContent({
   children,
   ...props
 }: ComponentProps<typeof Collapsible.Content> & { children: string }) {
-  const { isStreaming } = useReasoning();
+  const { isStreaming, isOpen } = useReasoning();
+  const chainOpen = useChainOpen();
+  const active = isStreaming && isOpen && chainOpen;
+  const visible = useSmoothStreamingText(children, active, 'reasoning');
   const scrollRef = useRef<HTMLDivElement>(null);
   const stickBind = useInnerStickToBottom(scrollRef, {
-    enabled: isStreaming,
-    contentKey: children,
+    enabled: active,
+    damped: true,
+    contentKey: visible,
   });
 
   return (
@@ -124,7 +130,7 @@ export const ReasoningContent = memo(function ReasoningContent({
       {...props}
     >
       <div className="ai-reasoning__content-scroll" ref={scrollRef} {...stickBind}>
-        <MarkdownContent>{children}</MarkdownContent>
+        <MarkdownContent isAnimating={active}>{visible}</MarkdownContent>
       </div>
     </Collapsible.Content>
   );

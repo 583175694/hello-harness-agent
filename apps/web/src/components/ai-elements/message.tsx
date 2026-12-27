@@ -1,5 +1,6 @@
 import { memo, type HTMLAttributes } from 'react';
 
+import { useSmoothStreamingText } from '../../lib/use-smooth-streaming-text';
 import { MarkdownContent } from '../markdown-content';
 
 function classes(...values: Array<string | undefined | false>): string {
@@ -38,13 +39,14 @@ export const MessageResponse = memo(function MessageResponse({
   isAnimating?: boolean;
   variant?: 'chat' | 'report' | 'user';
 }) {
+  const visible = useSmoothStreamingText(children, isAnimating, 'answer');
   return (
     <MarkdownContent
       className={classes('ai-message-response', className)}
       isAnimating={isAnimating}
       variant={variant}
     >
-      {children}
+      {visible}
     </MarkdownContent>
   );
 });

@@ -176,10 +176,15 @@ export function AgentChainOfThought({
       <ChainOfThoughtContent>
         {process.map((item) => {
           if (item.kind === 'reasoning') {
-            const streaming = !item.block.completedAt;
+            const streaming = running && item === process.at(-1) && !item.block.completedAt;
             const label = reasoningLabel(streaming, item.block.durationMs);
             return (
-              <Reasoning className='ai-reasoning' key={item.block.id} isStreaming={streaming}>
+              <Reasoning
+                className="ai-reasoning"
+                key={item.block.id}
+                defaultOpen={!item.block.completedAt}
+                isStreaming={streaming}
+              >
                 <ReasoningTrigger>{label}</ReasoningTrigger>
                 <ReasoningContent>{item.block.content}</ReasoningContent>
               </Reasoning>

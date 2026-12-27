@@ -53,7 +53,8 @@ function createSolidPng(width: number, height: number): Buffer {
   ]);
 }
 
-describe('prepareImagesForPptx', () => {
+// Allow for Chromium startup under parallel CI load.
+describe('prepareImagesForPptx', { timeout: 15_000 }, () => {
   const tempDirs: string[] = [];
 
   afterEach(async () => {

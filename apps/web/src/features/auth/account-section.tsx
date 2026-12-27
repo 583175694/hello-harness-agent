@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react';
 
 import { ApiProblem, bindPhone, logout, sendPhoneCode } from '../../api/client';
 import type { AuthUserView } from '@harness/agent-protocol';
-import { LOGOUT_CONFIRM, useConfirm } from '../../components/ui/confirm-provider';
+import { LOGOUT_CONFIRM, useConfirm } from '../../components/ui/confirm';
 import { ACCOUNT_BINDING_INTRO, formatAuthApiError } from './auth-messages';
 
 type AccountSectionProps = {

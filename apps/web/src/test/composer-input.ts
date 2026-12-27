@@ -1,8 +1,8 @@
 import { act, screen, waitFor } from '@testing-library/react';
 import { expect } from 'vitest';
 
-export function fillComposerInput(element: HTMLElement, text: string): void {
-  act(() => {
+export async function fillComposerInput(element: HTMLElement, text: string): Promise<void> {
+  await act(async () => {
     element.focus();
     const clipboardData = {
       files: [] as File[],
@@ -19,7 +19,7 @@ export function fillComposerInput(element: HTMLElement, text: string): void {
 }
 
 export async function fillComposerAndWait(text: string): Promise<void> {
-  fillComposerInput(screen.getByRole('textbox', { name: '任务输入' }), text);
+  await fillComposerInput(screen.getByRole('textbox', { name: '任务输入' }), text);
   await waitFor(() =>
     expect(screen.getByRole('button', { name: '发送任务' })).not.toHaveAttribute('disabled'),
   );

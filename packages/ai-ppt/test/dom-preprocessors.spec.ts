@@ -10,7 +10,8 @@ import { chromiumExecutablePath } from '../src/preflight/browser.js';
 
 const hasBrowser = Boolean(chromiumExecutablePath());
 
-describe.skipIf(!hasBrowser)('DOM export preprocessors', () => {
+// Allow for Chromium startup under parallel CI load.
+describe.skipIf(!hasBrowser)('DOM export preprocessors', { timeout: 15_000 }, () => {
   async function writeTempHtml(html: string): Promise<string> {
     const dir = await mkdtemp(join(tmpdir(), 'ai-ppt-dom-pre-'));
     const path = join(dir, 'deck.html');

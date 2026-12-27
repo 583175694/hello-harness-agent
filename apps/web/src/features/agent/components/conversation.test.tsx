@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ComponentProps } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -324,32 +324,38 @@ describe('Composer image paste', () => {
     expect(onAttachmentSelected).not.toHaveBeenCalled();
   });
 
-  it('keeps a short plain text paste as the browser default', () => {
+  it('keeps a short plain text paste as the browser default', async () => {
     const onAttachmentSelected = vi.fn();
     const onPromptChange = vi.fn();
     const onSubmit = vi.fn();
-    render(
-      <Composer
-        prompt="请分析这份材料"
-        submitting={false}
-        serviceState="ready"
-        mode="new-run"
-        onPromptChange={onPromptChange}
-        onSubmit={onSubmit}
-        onAttachmentSelected={onAttachmentSelected}
-      />,
-    );
+    // Let Lexical publish the initial prompt before observing paste events.
+    await act(async () => {
+      render(
+        <Composer
+          prompt="请分析这份材料"
+          submitting={false}
+          serviceState="ready"
+          mode="new-run"
+          onPromptChange={onPromptChange}
+          onSubmit={onSubmit}
+          onAttachmentSelected={onAttachmentSelected}
+        />,
+      );
+    });
+    onPromptChange.mockClear();
     const event = new ClipboardEvent('paste', { bubbles: true, cancelable: true });
     Object.defineProperty(event, 'clipboardData', {
       value: { files: [], getData: () => '普通文本' },
     });
-    fireEvent(screen.getByRole('textbox', { name: '任务输入' }), event);
+    await act(async () => {
+      fireEvent(screen.getByRole('textbox', { name: '任务输入' }), event);
+    });
     expect(onAttachmentSelected).not.toHaveBeenCalled();
     expect(onPromptChange).not.toHaveBeenCalled();
     expect(onSubmit).not.toHaveBeenCalled();
   });
 
-  it('keeps exactly 4000 Unicode code points as a normal paste', () => {
+  it('keeps exactly 4000 Unicode code points as a normal paste', async () => {
     const onAttachmentSelected = vi.fn();
     const text = '😀'.repeat(4_000);
     const event = new ClipboardEvent('paste', { bubbles: true, cancelable: true });
@@ -367,7 +373,9 @@ describe('Composer image paste', () => {
         onAttachmentSelected={onAttachmentSelected}
       />,
     );
-    fireEvent(screen.getByRole('textbox', { name: '任务输入' }), event);
+    await act(async () => {
+      fireEvent(screen.getByRole('textbox', { name: '任务输入' }), event);
+    });
     expect(onAttachmentSelected).not.toHaveBeenCalled();
   });
 
@@ -390,7 +398,9 @@ describe('Composer image paste', () => {
         onAttachmentSelected={onAttachmentSelected}
       />,
     );
-    fireEvent(screen.getByRole('textbox', { name: '任务输入' }), event);
+    await act(async () => {
+      fireEvent(screen.getByRole('textbox', { name: '任务输入' }), event);
+    });
     expect(event.defaultPrevented).toBe(true);
     expect(onAttachmentSelected).toHaveBeenCalledTimes(1);
     const file = (onAttachmentSelected.mock.calls[0]![0] as File[])[0]!;
@@ -2023,7 +2033,7 @@ describe('Conversation stick-to-bottom during streaming', () => {
       }
     };
     return {
-      flushAll,
+      flushAll: () => act(flushAll),
       restore: () => {
         rafSpy.mockRestore();
         cancelSpy.mockRestore();

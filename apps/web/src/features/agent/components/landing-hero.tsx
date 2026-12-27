@@ -1,26 +1,10 @@
+import { formatEditorialGreetingMeta } from './landing-greeting';
 import { memo, useMemo, type RefObject } from 'react';
 import { AGENT_UI_COPY } from '../config/ui.constants';
 import { resolveUpcomingHolidayLabel } from '../model/landing-festival';
 import { useLandingLandscapePreference } from '../model/landing-landscape-preference';
 import { useLandscapeClock } from '../model/use-landscape-clock';
 import { LandingLandscapeArt } from './landing-landscape-art';
-
-const WEEKDAY_LABELS = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'] as const;
-
-/** 将当前时间格式化为人文日期、星期与时段问候语。 */
-export function formatEditorialGreetingMeta(now: Date): string {
-  const month = now.getMonth() + 1;
-  const day = now.getDate();
-  const weekday = WEEKDAY_LABELS[now.getDay()] ?? '星期一';
-  const hour = now.getHours();
-
-  let greeting = '晚上好';
-  if (hour >= 5 && hour < 11) greeting = '上午好';
-  else if (hour >= 11 && hour < 14) greeting = '中午好';
-  else if (hour >= 14 && hour < 18) greeting = '下午好';
-
-  return `${month}月${day}日 · ${weekday} · ${greeting}`;
-}
 
 export interface LandingHeroProps {
   /** 后台存在活跃任务或待确认状态时联动点亮灯塔暖光。 */

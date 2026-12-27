@@ -1,3 +1,4 @@
+import { TOOL_STATUS_COPY } from './tool-status-copy';
 import { useLandingLandscapePreference } from '../model/landing-landscape-preference';
 import { fileToolResult } from './file-tool-result';
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -22,16 +23,6 @@ import { downloadArtifact } from '../../../api/client';
 import { active, assignment, residents, statusText } from './town/projection';
 
 const LazyMarketPoint = lazy(() => import('../slots/market/market-point'));
-
-export const TOOL_STATUS_COPY: Record<ToolCallView['status'], string> = {
-  pending: '等待中',
-  running: '执行中',
-  waiting: '等待确认',
-  cancelling: '取消中',
-  completed: '已完成',
-  failed: '失败',
-  cancelled: '已取消',
-};
 
 export function ResidentFace({ id }: { id: number }) {
   return (

@@ -68,8 +68,8 @@ import {
 import {
   ComposerSkillPickerEmpty,
   ComposerSkillPickerRow,
-  type SkillCatalogStatus,
 } from '../composer/composer-skill-picker';
+import type { SkillCatalogStatus } from '../composer/skill-catalog';
 import {
   attachmentFilesFromDataTransfer,
   normalizeAttachmentFiles,
@@ -128,13 +128,10 @@ import {
   type ConversationSearchMatch,
 } from '../model/conversation-search';
 import { applyDomSearchHighlights, clearDomSearchHighlights } from '../model/dom-text-highlight';
-import {
-  DeliverableMarkdownPanel,
-  HtmlPreviewPanel,
-  isHtmlFilePreview,
-  isNormalizedDocumentPreview,
-} from './deliverable-document-preview';
-import { collectMessageWidgets, RichMessageResponse } from '../slots/rich-message-response';
+import { DeliverableMarkdownPanel, HtmlPreviewPanel } from './deliverable-document-preview';
+import { isHtmlFilePreview, isNormalizedDocumentPreview } from './document-preview-utils';
+import { collectMessageWidgets } from '../slots/message-widgets';
+import { RichMessageResponse } from '../slots/rich-message-response';
 import { presentAssistantBlocks } from '../elements/assistant-message-adapter';
 import { AgentChainOfThought } from '../elements/agent-chain-of-thought';
 import {
@@ -1945,11 +1942,11 @@ function ConversationBody({
       const nextShow = distance > AGENT_UI_BEHAVIOR.scrollToBottomButtonThresholdPx;
       setShowScrollToBottom((current) => (current === nextShow ? current : nextShow));
     }
-  }, [cancelScheduledAutoScroll, liveOutput, scrollConversationToBottom]);
+  }, [cancelScheduledAutoScroll, scrollConversationToBottom]);
 
   useEffect(() => {
     followOrUpdateBottomVisibility();
-  }, [followOrUpdateBottomVisibility, state.conversation, submitting, shouldVirtualize]);
+  }, [followOrUpdateBottomVisibility, liveOutput, state.conversation, submitting, shouldVirtualize]);
 
   const hasConversationRows = renderedConversation.length > 0;
   useEffect(() => {
@@ -1960,7 +1957,7 @@ function ConversationBody({
     });
     observer.observe(list);
     return () => observer.disconnect();
-  }, [followOrUpdateBottomVisibility, hasConversationRows, scopeKey, sessionLoading]);
+  }, [followOrUpdateBottomVisibility, liveOutput, hasConversationRows, scopeKey, sessionLoading]);
 
   useEffect(() => {
     return () => {

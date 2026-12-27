@@ -6,8 +6,8 @@ import {
   ResizableHandle,
   ResizablePanel,
   ResizablePanelGroup,
-  useGroupRef,
 } from '../../../components/ui/resizable';
+import { useGroupRef } from 'react-resizable-panels';
 import { panelBounds, useAgentSplitLayout } from '../hooks/use-agent-split-layout';
 
 /** Vitest/jsdom 下 react-resizable-panels 无法稳定挂载，回退旧 grid 布局。 */

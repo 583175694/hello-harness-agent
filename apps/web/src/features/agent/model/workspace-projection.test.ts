@@ -9,7 +9,7 @@ import {
   resolveToolDetailDisplay,
   sourcesForTool,
 } from './workspace-projection';
-import { extractStructuredData } from '../components/structured-data-view';
+import { extractStructuredData } from '../components/structured-data';
 
 function baseState(overrides: Partial<WorkbenchState> = {}): WorkbenchState {
   return {

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -7,13 +7,14 @@ import {
   AppShell,
   PreviewSwitcher,
   applyToolEvent,
-  mergeWorkbenchDeliverables,
-  resolveWorkbenchOpenOnToolEvent,
-  workbenchViewFromTarget,
-  groupSessionSummaries,
-  optimisticRevisionAttachments,
   workbenchFromPersistedMessage,
 } from './app';
+import {
+  mergeWorkbenchDeliverables,
+  resolveWorkbenchOpenOnToolEvent,
+  optimisticRevisionAttachments,
+} from './workbench-updates';
+import { workbenchViewFromTarget, groupSessionSummaries } from '@harness/agent-run-state';
 import type {
   FileRef,
   PersistedMessage,
@@ -341,21 +342,25 @@ describe('R1 workbench shell', () => {
     fireEvent.click(stop);
     expect(onCancel).toHaveBeenCalledTimes(1);
 
-    rerender(
-      <Composer
-        prompt="补充科技板块"
-        submitting
-        serviceState="ready"
-        mode="steer"
-        onPromptChange={vi.fn()}
-        onSubmit={onSubmit}
-        onCancel={onCancel}
-      />,
-    );
-    fillComposerInput(screen.getByRole('textbox', { name: '任务输入' }), '补充科技板块');
+    await act(async () => {
+      rerender(
+        <Composer
+          prompt="补充科技板块"
+          submitting
+          serviceState="ready"
+          mode="steer"
+          onPromptChange={vi.fn()}
+          onSubmit={onSubmit}
+          onCancel={onCancel}
+        />,
+      );
+    });
+    await fillComposerInput(screen.getByRole('textbox', { name: '任务输入' }), '补充科技板块');
     const followUp = await waitFor(() => screen.getByRole('button', { name: '提交后续消息' }));
     expect(followUp).toHaveClass('is-ready');
-    fireEvent.click(followUp);
+    await act(async () => {
+      fireEvent.click(followUp);
+    });
     expect(onSubmit).toHaveBeenCalledTimes(1);
     expect(onCancel).toHaveBeenCalledTimes(1);
   });
@@ -1274,7 +1279,9 @@ describe('R1 workbench shell', () => {
     window.history.replaceState({}, '', '/agent/preview?state=tool-running-open');
     renderWithProviders(<App />);
     await fillComposerAndWait('优先补充制造业案例');
-    fireEvent.click(screen.getByRole('button', { name: '发送任务' }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '发送任务' }));
+    });
     expect(screen.getByText('这是开发预览中的本地回复。')).toBeInTheDocument();
     expect(document.querySelector('.run-card')).not.toBeInTheDocument();
   });
@@ -2821,7 +2828,7 @@ describe('R1 workbench shell', () => {
     );
     await waitFor(() => expect(screen.getByText('正在处理')).toBeInTheDocument());
 
-    fillComposerInput(
+    await fillComposerInput(
       screen.getByRole('textbox', { name: '任务输入' }),
       '顺便补充一下单元测试',
     );
@@ -3005,7 +3012,7 @@ describe('R1 workbench shell', () => {
     );
     await waitFor(() => expect(screen.getByText('快结束了')).toBeInTheDocument());
 
-    fillComposerInput(screen.getByRole('textbox', { name: '任务输入' }), '紧接着下一轮');
+    await fillComposerInput(screen.getByRole('textbox', { name: '任务输入' }), '紧接着下一轮');
     fireEvent.click(await waitFor(() => screen.getByRole('button', { name: '提交后续消息' })));
 
     await waitFor(() => expect(createdRuns).toHaveLength(2));
@@ -3115,7 +3122,7 @@ describe('R1 workbench shell', () => {
     fireEvent.click(screen.getByRole('button', { name: '发送任务' }));
     await waitFor(() => expect(streamController).toBeDefined());
 
-    fillComposerInput(screen.getByRole('textbox', { name: '任务输入' }), '会话 A 的待发消息');
+    await fillComposerInput(screen.getByRole('textbox', { name: '任务输入' }), '会话 A 的待发消息');
     fireEvent.click(await waitFor(() => screen.getByRole('button', { name: '提交后续消息' })));
     await waitFor(() => expect(screen.getByText('会话 A 的待发消息')).toBeInTheDocument());
 
@@ -3124,18 +3131,19 @@ describe('R1 workbench shell', () => {
     await waitFor(() => expect(screen.queryByText('会话 A 的待发消息')).not.toBeInTheDocument());
 
     // Background SSE event on session A must not leak into session B.
-    streamController?.enqueue(
-      encoder.encode(
-        runFrame(
-          'user_input.updated',
-          { type: 'user_input.updated', pendingUserInputs: [pendingA] },
-          1,
-          'run-a',
-          'session-a',
+    await act(async () => {
+      streamController?.enqueue(
+        encoder.encode(
+          runFrame(
+            'user_input.updated',
+            { type: 'user_input.updated', pendingUserInputs: [pendingA] },
+            1,
+            'run-a',
+            'session-a',
+          ),
         ),
-      ),
-    );
-    await new Promise((resolve) => setTimeout(resolve, 20));
+      );
+    });
     expect(screen.queryByText('会话 A 的待发消息')).not.toBeInTheDocument();
 
     // Switch back to session A: queue is still preserved without re-fetching detail.
@@ -3345,7 +3353,7 @@ describe('R1 workbench shell', () => {
     await waitFor(() => expect(screen.getByText('自动接力的第二轮')).toBeInTheDocument());
 
     // Even after handleSubmit's finally finishes, Run 2 must still be active (submitting = true).
-    fillComposerInput(
+    await fillComposerInput(
       screen.getByRole('textbox', { name: '任务输入' }),
       'Run 2 运行中的补充',
     );

@@ -1,3 +1,8 @@
+import {
+  mergeWorkbenchDeliverables,
+  resolveWorkbenchOpenOnToolEvent,
+  optimisticRevisionAttachments,
+} from './workbench-updates';
 import { WorkspaceCall, focusedCall } from './features/agent/model/workspace-focus';
 import {
   changePanel,
@@ -26,6 +31,7 @@ import {
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
   useMemo,
   useRef,
   useState,
@@ -41,7 +47,6 @@ import {
   applyRunSnapshotToSession,
   groupSessionSummaries,
   sortSessionSummaries,
-  workbenchViewFromTarget,
   type RunReducerDeps,
   type SessionTimeGroup,
 } from '@harness/agent-run-state';
@@ -100,7 +105,6 @@ import type {
   ToolApprovalDecision,
   AssistantArtifactBlock,
   ArtifactRef,
-  ArtifactSeriesRef,
   BashPublicToolResult,
   BashTerminalView,
   AuthUserView,
@@ -156,7 +160,7 @@ import { SidebarUserMenu } from './features/agent/components/sidebar-user-menu';
 import { SettingsDialog } from './features/agent/components/settings-dialog';
 import { SearchDialog } from './features/agent/components/search-dialog';
 import { LoginDialog } from './features/auth/login-dialog';
-import { LOGOUT_CONFIRM, useConfirm } from './components/ui/confirm-provider';
+import { LOGOUT_CONFIRM, useConfirm } from './components/ui/confirm';
 import { toast } from './components/ui/toast';
 import { PREVIEW_STATES, makeFixture } from './features/agent/fixtures/preview';
 import {
@@ -654,49 +658,6 @@ function artifactRefsFromAssistantBlocks(
   return artifacts;
 }
 
-/** 合并会话级交付物，避免 Run 快照/工具流覆盖后「文件」Tab 消失。 */
-export function mergeWorkbenchDeliverables(
-  workbench: WorkbenchState,
-  previous?: WorkbenchState,
-  options?: { artifactSeries?: ArtifactSeriesRef[] },
-): WorkbenchState {
-  const seriesSnapshot = options?.artifactSeries?.length
-    ? options.artifactSeries
-    : workbench.artifactSeries?.length
-      ? workbench.artifactSeries
-      : previous?.artifactSeries;
-  // A tool can deliver a new current version before the session refresh arrives.
-  // Only advance a known series, never regress it on an older snapshot.
-  const candidates = [...(previous?.artifacts ?? []), ...(workbench.artifacts ?? [])];
-  const artifactSeries = seriesSnapshot?.map((series) => {
-    let latest: ArtifactRef | undefined;
-    const known = Math.max(0, ...series.versions.map((v) => v.versionNumber ?? 0));
-    for (const file of candidates) {
-      if (file.seriesId !== series.seriesId || !file.isCurrent || file.status !== 'ready') continue;
-      if ((file.versionNumber ?? 0) > (latest?.versionNumber ?? known)) latest = file;
-    }
-    if (!latest) return series;
-    return {
-      ...series,
-      currentArtifactId: latest.artifactId,
-      versions: [...series.versions.map((v) => ({ ...v, isCurrent: false })), latest],
-    };
-  });
-  const byId = new Map<string, ArtifactRef>();
-  for (const artifact of [
-    ...candidates,
-    ...(artifactSeries?.flatMap((series) => series.versions) ?? []),
-  ]) {
-    byId.set(artifact.artifactId, artifact);
-  }
-  const artifacts = [...byId.values()];
-  return {
-    ...workbench,
-    ...(artifactSeries?.length ? { artifactSeries } : {}),
-    ...(artifacts.length ? { artifacts } : {}),
-  };
-}
-
 function isBashBackgroundToolResult(
   result: BashPublicToolResult,
 ): result is Extract<BashPublicToolResult, { kind: 'background' }> {
@@ -755,19 +716,6 @@ function liveToolOutputPreview(
   return text.length <= max
     ? { preview: text, truncated: false }
     : { preview: text.slice(0, max), truncated: true };
-}
-
-/** 工具流事件是否应展开 Workbench（用户对本 run 点过收起则不再自动展开）。 */
-export function resolveWorkbenchOpenOnToolEvent(
-  existingOpen: boolean | undefined,
-  event: ToolStreamEvent,
-  options: { suppressed: boolean; hasNewResource: boolean },
-): boolean {
-  if (options.suppressed) return existingOpen === true;
-  if (existingOpen === true) return true;
-  if (event.type === 'tool.started' || event.type === 'tool.failed') return true;
-  if (options.hasNewResource) return true;
-  return false;
 }
 
 // 将实时工具生命周期事件增量投影到当前 Workbench 状态。
@@ -1331,38 +1279,6 @@ function makeProvisionalTitle(content: string): string {
   return content.replace(/\s+/g, ' ').trim().slice(0, AGENT_PROTOCOL_LIMITS.sessionTitleMaxLength);
 }
 
-// 基于历史版本修改时，服务端会自动把基础 Artifact 追加到用户消息。
-// 乐观消息同步派生同一文件卡片，避免等待 Run 快照刷新后才出现。
-export function optimisticRevisionAttachments(
-  explicitAttachments: FileRef[],
-  revisionContext: AgentUiState['revisionContext'],
-  workbench?: WorkbenchState,
-): FileRef[] {
-  if (!revisionContext) return explicitAttachments;
-  const baseArtifact = workbench?.artifactSeries
-    ?.flatMap((series) => series.versions)
-    .find((artifact) => artifact.artifactId === revisionContext.baseArtifactId);
-  if (!baseArtifact || explicitAttachments.some((item) => item.fileId === baseArtifact.fileId))
-    return explicitAttachments;
-  return [
-    ...explicitAttachments,
-    {
-      fileId: baseArtifact.fileId,
-      fileName: baseArtifact.fileName,
-      mediaType: baseArtifact.mediaType,
-      size: baseArtifact.size,
-      status: 'ready',
-      fileKind: baseArtifact.fileKind,
-      origin: 'agent_generated',
-      artifactId: baseArtifact.artifactId,
-      ...(baseArtifact.lineCount === undefined ? {} : { lineCount: baseArtifact.lineCount }),
-      ...(baseArtifact.characterCount === undefined
-        ? {}
-        : { characterCount: baseArtifact.characterCount }),
-    },
-  ];
-}
-
 // 将当前会话选择同步到可刷新恢复的查询参数。
 function updateSessionUrl(sessionId: string | null, replace = false): void {
   const url = sessionId ? `/agent?session=${encodeURIComponent(sessionId)}` : '/agent';
@@ -1370,7 +1286,6 @@ function updateSessionUrl(sessionId: string | null, replace = false): void {
 }
 
 export type { SessionTimeGroup };
-export { groupSessionSummaries, workbenchViewFromTarget };
 
 function canAutoOpen(selected: boolean) {
   const width = document.querySelector('.main-shell')?.clientWidth || window.innerWidth;
@@ -1814,6 +1729,8 @@ function PersistentAgentApp() {
     return () => controller.abort();
   }, [authChecking, authUser]);
 
+  const restoreSession = useEffectEvent((id: string) => loadSessionDetail(id));
+
   // 首次登录后检查服务、加载列表；仅在 URL 显式携带 ?session= 时恢复会话，否则默认停留首页。
   useEffect(() => {
     if (!authUser) return;
@@ -1830,12 +1747,12 @@ function PersistentAgentApp() {
           setSelectedSession(ownedTarget.id);
           setPromptState(readSessionDraft(draftScopeKey(ownedTarget.id)));
           updateSessionUrl(ownedTarget.id, true);
-          void loadSessionDetail(ownedTarget.id);
+          void restoreSession(ownedTarget.id);
         } else if (requestedId) {
           setSelectedSession(requestedId);
           setPromptState(readSessionDraft(draftScopeKey(requestedId)));
           updateSessionUrl(requestedId, true);
-          void loadSessionDetail(requestedId);
+          void restoreSession(requestedId);
         } else {
           setSelectedSession(null);
           setPromptState(readSessionDraft(draftScopeKey(null)));
@@ -3058,48 +2975,50 @@ function PersistentAgentApp() {
     return map;
   }, [pendingSessions, sessionStates, sessions]);
 
-  useEffect(() => {
-    const handleGlobalShortcuts = (event: KeyboardEvent) => {
-      if (settingsOpen || loginOpen || searchDialogOpen || deleteTarget !== null) return;
-      const mod = event.metaKey || event.ctrlKey;
-      if (!mod || event.altKey) return;
-      const key = event.key.toLowerCase();
+  const handleGlobalShortcuts = useEffectEvent((event: KeyboardEvent) => {
+    if (settingsOpen || loginOpen || searchDialogOpen || deleteTarget !== null) return;
+    const mod = event.metaKey || event.ctrlKey;
+    if (!mod || event.altKey) return;
+    const key = event.key.toLowerCase();
 
-      if (key === 'k' && !event.shiftKey) {
-        if (!authUser) return;
-        event.preventDefault();
-        setSearchDialogInitialQuery('');
-        setSearchDialogOpen(true);
-        return;
-      }
-      if (key === 'o' && event.shiftKey) {
-        event.preventDefault();
-        startDraft();
-        return;
-      }
-      if (event.key === '.' && !event.shiftKey) {
-        const currentId = selectedSessionIdRef.current;
-        if (!currentId) return;
-        const current = sessionStatesRef.current[currentId];
-        if (!current || !visibleWorkbench(current)) return;
-        event.preventDefault();
-        dispatchPanel({ type: visibleWorkbench(current)?.open ? 'close' : 'open' }, currentId);
-        return;
-      }
-      if (key === 'f' && !event.shiftKey) {
-        const currentConversation = selectedSessionIdRef.current
-          ? sessionStatesRef.current[selectedSessionIdRef.current]?.conversation
-          : undefined;
-        if (!currentConversation?.length) return;
-        // 第一次按 Ctrl/⌘+F 唤起页内查找条；已打开时再次按下则放行浏览器原生查找。
-        if (findOpen) return;
-        event.preventDefault();
-        setFindOpen(true);
-      }
-    };
-    document.addEventListener('keydown', handleGlobalShortcuts);
-    return () => document.removeEventListener('keydown', handleGlobalShortcuts);
-  }, [authUser, deleteTarget, findOpen, loginOpen, searchDialogOpen, settingsOpen]);
+    if (key === 'k' && !event.shiftKey) {
+      if (!authUser) return;
+      event.preventDefault();
+      setSearchDialogInitialQuery('');
+      setSearchDialogOpen(true);
+      return;
+    }
+    if (key === 'o' && event.shiftKey) {
+      event.preventDefault();
+      startDraft();
+      return;
+    }
+    if (event.key === '.' && !event.shiftKey) {
+      const currentId = selectedSessionIdRef.current;
+      if (!currentId) return;
+      const current = sessionStatesRef.current[currentId];
+      if (!current || !visibleWorkbench(current)) return;
+      event.preventDefault();
+      dispatchPanel({ type: visibleWorkbench(current)?.open ? 'close' : 'open' }, currentId);
+      return;
+    }
+    if (key === 'f' && !event.shiftKey) {
+      const currentConversation = selectedSessionIdRef.current
+        ? sessionStatesRef.current[selectedSessionIdRef.current]?.conversation
+        : undefined;
+      if (!currentConversation?.length) return;
+      // 第一次按 Ctrl/⌘+F 唤起页内查找条；已打开时再次按下则放行浏览器原生查找。
+      if (findOpen) return;
+      event.preventDefault();
+      setFindOpen(true);
+    }
+  });
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => handleGlobalShortcuts(event);
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   function resetSessionCache() {
     authGeneration.current += 1;

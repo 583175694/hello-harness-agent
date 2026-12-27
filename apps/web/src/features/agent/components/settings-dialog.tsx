@@ -44,15 +44,16 @@ import {
 } from '../../../theme';
 import { Dialog, DialogContent } from '../../../components/ui/dialog';
 import { toast } from '../../../components/ui/toast';
-import { McpServerForm, serverViewToForm } from './mcp-server-form';
+import { McpServerForm } from './mcp-server-form';
+import { serverViewToForm } from './mcp-form-values';
 import {
   McpCardChevron,
   McpServerAvatar,
   McpServerToggleRow,
   McpStatusBadge,
   McpToolCountPill,
-  mcpDegradedActionHint,
 } from './mcp-settings-shared';
+import { mcpDegradedActionHint } from './mcp-status';
 import { McpToolFilter } from './mcp-tool-filter';
 import { MemorySettingsSection } from './memory-settings-section';
 import { UsageSettingsSection } from './usage-settings-section';

@@ -1,3 +1,4 @@
+import { workbenchAsideAriaLabel, workbenchTablistAriaLabel } from './workbench-labels';
 import { useLandingLandscapePreference } from '../model/landing-landscape-preference';
 import { fileToolResult } from './file-tool-result';
 import type { SpaceScope, SpaceState } from '../model/workbench-interaction';
@@ -19,10 +20,10 @@ import {
   GlobalDeskView,
   ImageSearchResults,
   ResidentDeskView,
-  TOOL_STATUS_COPY,
   WebFetchFailureList,
   WebFetchSourceCard,
 } from './workspace-desk';
+import { TOOL_STATUS_COPY } from './tool-status-copy';
 import { WorkspaceLogView, type LogFilter } from './workspace-log-view';
 import {
   ArrowUpRight,
@@ -49,6 +50,7 @@ import {
   Suspense,
   useCallback,
   useEffect,
+  useEffectEvent,
   useId,
   useLayoutEffect,
   useMemo,
@@ -60,12 +62,14 @@ import {
   DeliverableMarkdownPanel,
   DeliverablePreviewSkeleton,
   HtmlPreviewPanel,
+} from './deliverable-document-preview';
+import {
   isArtifactImagePreview,
   isHtmlFilePreview,
   isNormalizedDocumentPreview,
   NORMALIZED_DOCUMENT_FILE_KINDS,
-} from './deliverable-document-preview';
-import { useConfirm } from '../../../components/ui/confirm-provider';
+} from './document-preview-utils';
+import { useConfirm } from '../../../components/ui/confirm';
 
 const LazyMarketPoint = lazy(() => import('../slots/market/market-point'));
 import {
@@ -106,24 +110,6 @@ const WORKBENCH_TAB_PANEL_ID: Record<WorkspaceView, string> = {
   tool_results: 'workbench-panel-tool-results',
   deliverables: 'workbench-panel-deliverables',
 };
-
-const WORKBENCH_VIEW_ARIA_LABEL: Record<WorkspaceView, string> = {
-  tool_results: AGENT_UI_COPY.workbenchTabLabels.toolResults,
-  deliverables: AGENT_UI_COPY.workbenchTabLabels.deliverables,
-};
-
-export function workbenchAsideAriaLabel(
-  state: Pick<WorkbenchState, 'activeView' | 'title'>,
-): string {
-  const viewLabel = WORKBENCH_VIEW_ARIA_LABEL[state.activeView];
-  return state.title ? `${viewLabel} · ${state.title}` : viewLabel;
-}
-
-export function workbenchTablistAriaLabel(
-  tabs: Array<{ id: WorkspaceView; label: string }>,
-): string {
-  return tabs.map((tab) => tab.label).join('、');
-}
 
 type DeskSubview =
   | null
@@ -259,12 +245,17 @@ export const WorkbenchShell = memo(function WorkbenchShell({
     setSubview({ kind: 'detail', toolCallId: externalToolFocusId });
   }, [externalToolFocusId, state.focusTarget, state.followMode]);
 
-  useEffect(() => {
+  // Only a run change should reset the local desk selection.
+  const resetRunSubview = useEffectEvent(() => {
     setSubview(
-      state.followMode === 'pinned' && !state.scope && state.focusTarget?.kind === 'tool_call'
-        ? { kind: 'detail', toolCallId: state.focusTarget.toolCallId }
+      externalToolFocusId !== undefined
+        ? { kind: 'detail', toolCallId: externalToolFocusId }
         : null,
     );
+  });
+
+  useEffect(() => {
+    resetRunSubview();
   }, [state.runId]);
 
   const readingId =

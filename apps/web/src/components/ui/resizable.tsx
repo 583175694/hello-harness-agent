@@ -4,9 +4,6 @@ import type { ComponentProps } from 'react';
 export {
   Group as ResizablePanelGroup,
   Panel as ResizablePanel,
-  useDefaultLayout as useResizableDefaultLayout,
-  useGroupRef,
-  usePanelRef,
 } from 'react-resizable-panels';
 
 type ResizableHandleProps = ComponentProps<typeof Separator> & {

@@ -6,7 +6,8 @@ import {
   resetLandingLandscapePreference,
   setLandingLandscapePreference,
 } from '../model/landing-landscape-preference';
-import { LandingHero, formatEditorialGreetingMeta } from './landing-hero';
+import { LandingHero } from './landing-hero';
+import { formatEditorialGreetingMeta } from './landing-greeting';
 import { LandingLandscapeArt } from './landing-landscape-art';
 
 describe('LandingHero', () => {

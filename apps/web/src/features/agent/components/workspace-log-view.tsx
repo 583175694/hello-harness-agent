@@ -4,7 +4,8 @@ import { ChevronLeft, ChevronRight, Wrench } from 'lucide-react';
 import type { ToolCallView } from '../model/types';
 import type { WorkspaceDeskProjection } from '../model/workspace-projection';
 import { assignment, residents } from './town/projection';
-import { ResidentFace, TOOL_STATUS_COPY } from './workspace-desk';
+import { ResidentFace } from './workspace-desk';
+import { TOOL_STATUS_COPY } from './tool-status-copy';
 
 export type LogFilter = 'all' | number;
 

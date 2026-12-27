@@ -1,7 +1,8 @@
+import { collectMessageWidgets } from './message-widgets';
 import { Suspense, useMemo } from 'react';
 import type { MessageWidget } from '@harness/agent-protocol';
 import { parseAnswerSlots } from '@harness/agent-conversation';
-import { legacyMarketSlicesToWidgets } from '@harness/market/contracts';
+
 import { MessageResponse } from '../../../components/ai-elements/message';
 import type { ToolCallView, WorkbenchFocusTarget } from '../model/types';
 import { createSlotActions } from './slot-actions';
@@ -10,19 +11,6 @@ import { resolveSlotRenderer } from './slot-registry';
 import { ensureDefaultSlotsRegistered } from './register-default-slots';
 
 ensureDefaultSlotsRegistered();
-
-export function collectMessageWidgets(executions: ReadonlyArray<ToolCallView>): MessageWidget[] {
-  const completed = executions.filter((t) => t.status === 'completed');
-  const widgets: MessageWidget[] = [];
-  for (const tool of completed) {
-    if (tool.widgets?.length) {
-      widgets.push(...tool.widgets);
-    } else if (tool.market) {
-      widgets.push(...legacyMarketSlicesToWidgets([{ market: tool.market, toolCallId: tool.toolCallId }]));
-    }
-  }
-  return widgets;
-}
 
 function SlotOutlet({
   widget,

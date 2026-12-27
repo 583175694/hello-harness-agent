@@ -1,5 +1,5 @@
-import { render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { act, render, screen } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
 
 import { MarkdownContent } from './markdown-content';
 
@@ -40,16 +40,17 @@ describe('MarkdownContent', () => {
     expect(container.firstChild?.textContent).toBe('第一行\n第二行');
   });
 
-  it('supports report density and unlabelled fenced code blocks', () => {
+  it('supports report density and unlabelled fenced code blocks', async () => {
     const { container } = render(
       <MarkdownContent variant="report">{'```\nconst result = true;\n```'}</MarkdownContent>,
     );
 
     expect(container.firstChild).toHaveClass('markdown-content--report');
+    await act(() => vi.dynamicImportSettled());
     expect(container.querySelector('pre > code')).toHaveTextContent('const result = true;');
   });
 
-  it('renders the supported Markdown elements with semantic HTML', () => {
+  it('renders the supported Markdown elements with semantic HTML', async () => {
     const markdown = `# 一级标题
 
 ## 二级标题
@@ -93,6 +94,7 @@ const ok = true;
     expect(container.querySelector('hr')).toBeInTheDocument();
     expect(screen.getByRole('table')).toBeInTheDocument();
     expect(screen.getByRole('img', { name: '示例图片' })).toHaveAttribute('title', '示例标题');
+    await act(() => vi.dynamicImportSettled());
     expect(container.querySelector('pre > code')).toHaveTextContent('const ok = true;');
   });
 });

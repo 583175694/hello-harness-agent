@@ -1,11 +1,5 @@
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useRef,
-  useState,
-  type ReactNode,
-} from 'react';
+import { type ConfirmOptions, type ConfirmContextValue, ConfirmContext } from './confirm';
+import { useCallback, useRef, useState, type ReactNode } from 'react';
 
 import {
   AlertDialog,
@@ -17,18 +11,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from './alert-dialog';
-
-export type ConfirmOptions = {
-  title: string;
-  description?: string;
-  confirmLabel?: string;
-  cancelLabel?: string;
-  destructive?: boolean;
-};
-
-type ConfirmContextValue = (options: ConfirmOptions) => Promise<boolean>;
-
-const ConfirmContext = createContext<ConfirmContextValue | null>(null);
 
 type PendingConfirm = ConfirmOptions & {
   resolve: (value: boolean) => void;
@@ -86,20 +68,3 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
     </ConfirmContext.Provider>
   );
 }
-
-export function useConfirm(): ConfirmContextValue {
-  const value = useContext(ConfirmContext);
-  if (!value) {
-    throw new Error('useConfirm 必须在 ConfirmProvider 内使用');
-  }
-  return value;
-}
-
-/** 退出登录等场景复用的确认文案 */
-export const LOGOUT_CONFIRM: ConfirmOptions = {
-  title: '退出登录',
-  description: '确定退出登录？你的会话仍保存在该账号下，再次登录后可继续查看。',
-  confirmLabel: '退出登录',
-  cancelLabel: '取消',
-  destructive: true,
-};

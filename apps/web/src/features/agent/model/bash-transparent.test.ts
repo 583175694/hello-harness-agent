@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   formatBashTerminalCopyText,
   formatBashTerminalRendered,
-} from '../elements/bash-terminal-panel';
+} from '../elements/bash-terminal-text';
 import { bashCoTLabel, mergeBashTerminalView } from './bash-transparent';
 
 describe('bash transparent copy', () => {

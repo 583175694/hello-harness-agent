@@ -1,28 +1,11 @@
 import { useState } from 'react';
-import type { McpCreateServerRequest, McpServerView } from '@harness/agent-protocol';
+import type { McpCreateServerRequest } from '@harness/agent-protocol';
 import {
   DialogAction,
   DialogCancel,
   DialogFooter,
 } from '../../../components/ui/dialog';
 import { McpServerToggleRow } from './mcp-settings-shared';
-
-export function serverViewToForm(server: McpServerView): McpCreateServerRequest {
-  return {
-    serverName: server.serverName,
-    enabled: server.enabled,
-    url: server.url,
-    headersPlain: server.headersPlain ?? {},
-    startupTimeoutMs: server.startupTimeoutMs,
-    toolCallTimeoutMs: server.toolCallTimeoutMs,
-    required: server.required,
-    failOnStartupError: server.failOnStartupError,
-    defaultApproval: server.defaultApproval,
-    maxInstructionBytes: server.maxInstructionBytes,
-    reconnectEnabled: server.reconnectEnabled,
-    reconnectMaxAttempts: server.reconnectMaxAttempts,
-  };
-}
 
 function headersToText(headers: Record<string, string>): string {
   const entries = Object.entries(headers);

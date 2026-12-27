@@ -5,7 +5,8 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { FONT_FAMILY, runVisualLayoutAudit } from '../src/index.js';
 
-describe('runVisualLayoutAudit', () => {
+// Allow for Chromium startup under parallel CI load.
+describe('runVisualLayoutAudit', { timeout: 15_000 }, () => {
   it('passes on a clean 1280x720 slide deck and writes a non-empty contact sheet PNG', async () => {
     const tempDir = await mkdtemp(join(tmpdir(), 'ppt-audit-'));
     const sheetPath = join(tempDir, 'contact-sheet.png');

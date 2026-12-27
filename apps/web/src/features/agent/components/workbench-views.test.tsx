@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -8,8 +8,10 @@ import type * as ClientModule from '../../../api/client';
 
 import { ConfirmProvider } from '../../../components/ui/confirm-provider';
 import { AGENT_UI_COPY } from '../config/ui.constants';
-import { DeliverableMarkdownPanel, extractMarkdownHeadings } from './deliverable-document-preview';
-import { WorkbenchShell, workbenchAsideAriaLabel } from './workbench-views';
+import { DeliverableMarkdownPanel } from './deliverable-document-preview';
+import { extractMarkdownHeadings } from './document-preview-utils';
+import { WorkbenchShell } from './workbench-views';
+import { workbenchAsideAriaLabel } from './workbench-labels';
 
 vi.mock('../../../api/client', async (importOriginal) => {
   const actual = await importOriginal<typeof ClientModule>();
@@ -1027,7 +1029,7 @@ describe('Workbench views', () => {
     expect(deliverablesTab).toHaveFocus();
   });
 
-  it('extracts markdown headings (ignoring code fences) and renders floating TOC when >= 3 headings', () => {
+  it('extracts markdown headings (ignoring code fences) and renders floating TOC when >= 3 headings', async () => {
     const markdown = [
       '# 概览',
       '```markdown',
@@ -1044,6 +1046,7 @@ describe('Workbench views', () => {
     ]);
 
     render(<DeliverableMarkdownPanel content={markdown} showFormatNotice={false} />);
+    await act(() => vi.dynamicImportSettled());
     const tocTrigger = screen.getByRole('button', { name: '文档目录，共 3 节' });
     expect(tocTrigger).toBeInTheDocument();
     fireEvent.click(tocTrigger);

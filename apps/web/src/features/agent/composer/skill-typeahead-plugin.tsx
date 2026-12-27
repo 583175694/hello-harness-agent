@@ -13,8 +13,8 @@ import {
   ComposerSkillPickerEmpty,
   ComposerSkillPickerRow,
   ComposerSkillPickerShell,
-  type SkillCatalogStatus,
 } from './composer-skill-picker';
+import type { SkillCatalogStatus } from './skill-catalog';
 import { $createSkillMentionNode } from './skill-mention-node';
 import { $insertSkillMentionFromTypeahead } from './skill-editor-utils';
 

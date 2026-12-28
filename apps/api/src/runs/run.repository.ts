@@ -1,3 +1,4 @@
+import {ConflictException} from '@nestjs/common';
 import { Inject, Injectable, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import {
@@ -304,6 +305,10 @@ export class RunRepository implements OnModuleInit, OnModuleDestroy {
         where: { id: input.sessionId, userId: input.userId },
       });
       if (!session) return { kind: 'not_found' as const };
+      if(session.moveId||session.removingAt)throw new ConflictException('会话正在迁移或删除。');
+      await tx.$queryRaw`SELECT workspace_lock_session(${session.id})::text`;
+      const locked=await tx.session.findFirst({where:{id:session.id,userId:input.userId}});
+      if(!locked||locked.projectId!==session.projectId)throw new ConflictException('会话归属已变化，请刷新。');
       const existing = await tx.agentRun.findUnique({
         where: {
           sessionId_idempotencyKey: {
@@ -414,6 +419,11 @@ export class RunRepository implements OnModuleInit, OnModuleDestroy {
             : undefined,
         },
       });
+      if (session.projectId)
+        await tx.project.update({
+          where: { id: session.projectId, userId: input.userId, deletingAt: null },
+          data: { lastActivityAt: new Date() },
+        });
       await tx.session.update({ where: { id: input.sessionId }, data: { updatedAt: new Date() } });
       return { kind: 'created' as const, run };
     });

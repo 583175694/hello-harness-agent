@@ -1,3 +1,5 @@
+import {removeMount} from './project-mount';
+import {isSandboxNotFoundError} from './sandbox-error';
 import { Inject, Injectable, OnModuleInit, Optional } from '@nestjs/common';
 import { Logger } from 'nestjs-pino';
 import { SandboxInstanceRepository } from './sandbox-instance.repository';
@@ -32,10 +34,10 @@ export class SandboxOrphanScannerService implements OnModuleInit {
     for (const row of rows) {
       try {
         await this.provider.connect!({ providerSandboxId: row.providerSandboxId });
-      } catch {
-        await this.manager?.invalidate(row.sessionId);
-        await this.instances.markStale(row.sessionId);
-        await this.instances.deleteBySessionId(row.sessionId);
+      } catch (error) {
+        if(!isSandboxNotFoundError(error))continue;
+        await removeMount(row.mountId);
+        await this.instances.forget(row.sessionId,row.providerSandboxId);
         this.logger?.log(
           `Sandbox orphan 回收（Provider 不可达）| session=${row.sessionId}`,
           SandboxOrphanScannerService.name,

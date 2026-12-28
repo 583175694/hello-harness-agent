@@ -64,6 +64,7 @@ export type MemoryContextInput = {
 };
 
 export type ContextCompileInput = {
+  project?: import('../projects/projects.repository').ProjectSnapshot;
   userId?: string;
   sessionId: string;
   runId?: string;

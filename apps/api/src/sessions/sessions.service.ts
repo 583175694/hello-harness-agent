@@ -107,14 +107,15 @@ export class SessionsService implements OnModuleInit {
   // 置顶会话全量返回；普通会话按 updatedAt/id 游标分页。
   async list(
     userId: string,
-    options: { limit?: number; before?: string } = {},
+    options: { limit?: number; before?: string; unassigned?: boolean } = {},
   ): Promise<{
     sessions: SessionSummary[];
     pagination?: { limit: number; hasMore: boolean; nextBefore?: string };
   }> {
+    const filter = options.unassigned ? { userId, projectId: null } : { userId };
     if (options.limit === undefined) {
       const all = await this.prisma.session.findMany({
-        where: { userId },
+        where: filter,
         orderBy: [{ isPinned: 'desc' }, { updatedAt: 'desc' }, { id: 'desc' }],
       });
       return {
@@ -122,13 +123,13 @@ export class SessionsService implements OnModuleInit {
       };
     }
     const pinned = await this.prisma.session.findMany({
-      where: { userId, isPinned: true },
+      where: { ...filter, isPinned: true },
       orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
     });
     const cursor = options.before ? await this.resolveSessionCursor(userId, options.before) : undefined;
     if (options.before && !cursor) this.throwNotFound();
     const normalWhere = {
-      userId,
+      ...filter,
       isPinned: false,
       ...(cursor
         ? {
@@ -173,6 +174,7 @@ export class SessionsService implements OnModuleInit {
       const rows = await this.prisma.message.findMany({
         where: {
           sessionId: options.sessionId!,
+          userId,
           content: { contains: query, mode: 'insensitive' },
         },
         orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
@@ -284,9 +286,9 @@ export class SessionsService implements OnModuleInit {
 
   // 返回会话及按创建顺序排列的全部普通消息。
   // 查询会话消息及附件元数据，生成可供 Web 恢复的会话详情。
-  // 任意已登录用户凭 sessionId 可读（链接分享）；写操作仍走 requireOwned。
+  // 按所有者读取会话，公开产物分享另走分享令牌校验。
   async detail(
-    _userId: string,
+    userId: string,
     sessionId: string,
     options: { limit?: number; before?: string } = {},
   ): Promise<SessionDetailResponse> {
@@ -310,7 +312,7 @@ export class SessionsService implements OnModuleInit {
     };
     const messageTake = options.limit === undefined ? undefined : options.limit + 1;
     const session = await this.prisma.session.findFirst({
-      where: { id: sessionId },
+      where: { id: sessionId, userId },
       include: {
         messages: {
           orderBy:
@@ -436,6 +438,15 @@ export class SessionsService implements OnModuleInit {
         detail: '该会话正在生成回复，请等待完成后再删除。',
       });
     }
+    const removingAt = new Date();
+    await this.prisma.$transaction(async tx=>{
+      await tx.$queryRaw`SELECT workspace_lock_session(${sessionId})::text`;
+      if(await tx.file.count({where:{OR:[{sourceSessionId:sessionId,status:'processing'},{sessionId,removingAt:{not:null}}]}}) ||
+        await tx.agentRun.count({where:{sessionId,status:{in:['queued','running','cancel_requested']}}}))
+        throw new ConflictException('会话正在运行或复制文件。');
+      await tx.session.update({where:{id:sessionId,userId},data:{removingAt}});
+    });
+    try {
     const files = await this.prisma.file.findMany({
       where: { sessionId, userId },
       select: { id: true, sessionId: true },
@@ -443,16 +454,19 @@ export class SessionsService implements OnModuleInit {
     await this.prisma.fileCleanupTask.createMany({
       data: files.map((file) => ({
         id: crypto.randomUUID(),
-        sessionId: file.sessionId,
+        scopeId: sessionId,
         fileId: file.id,
       })),
       skipDuplicates: true,
     });
-    await this.sandboxManager?.destroySessionForSessionDelete(sessionId).catch(() => undefined);
+    await this.sandboxManager?.destroySessionForSessionDelete(sessionId);
     await this.cleanupRunObjectPrefixes(sessionId);
     await this.prisma.session.delete({ where: { id: sessionId } });
     await this.retryFileCleanupTasks(sessionId);
     return { deletedSessionId: sessionId };
+    } finally {
+      await this.prisma.session.updateMany({where:{id:sessionId,removingAt},data:{removingAt:null}});
+    }
   }
 
   private async cleanupRunObjectPrefixes(sessionId: string): Promise<void> {
@@ -485,7 +499,8 @@ export class SessionsService implements OnModuleInit {
     const tasks = await this.prisma.fileCleanupTask.findMany({
       where: {
         status: { in: ['pending', 'failed'] },
-        ...(sessionId ? { sessionId } : {}),
+        scopeKind: 'session',
+        ...(sessionId ? { scopeId: sessionId } : {}),
       },
       orderBy: { updatedAt: 'asc' },
       take: 100,
@@ -493,9 +508,9 @@ export class SessionsService implements OnModuleInit {
     await Promise.all(
       tasks.map(async (task) => {
         try {
-          await this.fileStorage.deleteFile({ sessionId: task.sessionId, fileId: task.fileId });
+          await this.fileStorage.deleteFile({ sessionId: task.scopeId, fileId: task.fileId });
           const file = await this.prisma.file.findFirst({
-            where: { id: task.fileId, sessionId: task.sessionId },
+            where: { id: task.fileId, sessionId: task.scopeId },
             select: { id: true, attachments: { select: { id: true }, take: 1 } },
           });
           // Session 级联删除可能已移除 File，找不到时视为已完成。
@@ -572,6 +587,7 @@ export class SessionsService implements OnModuleInit {
   private toSummary(session: Session): SessionSummary {
     return {
       id: session.id,
+      projectId: session.projectId ?? null,
       title: session.title,
       status: 'active',
       isPinned: session.isPinned,

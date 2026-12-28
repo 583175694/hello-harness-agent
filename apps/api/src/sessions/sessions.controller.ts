@@ -44,11 +44,19 @@ export class SessionsController {
     @CurrentUser() user: RequestUser,
     @Query('limit') limit?: string,
     @Query('before') before?: string,
+    @Query('scope') scope?: string,
   ) {
     const parsedLimit = limit === undefined ? undefined : Number(limit);
-    if (parsedLimit !== undefined && (!Number.isInteger(parsedLimit) || parsedLimit < 1 || parsedLimit > 200))
+    if (
+      parsedLimit !== undefined &&
+      (!Number.isInteger(parsedLimit) || parsedLimit < 1 || parsedLimit > 200)
+    )
       this.invalid('limit 必须是 1 到 200 之间的整数。');
-    return this.sessions.list(user.id, { limit: parsedLimit, before });
+    return this.sessions.list(user.id, {
+      limit: parsedLimit,
+      before,
+      unassigned: scope === 'unassigned',
+    });
   }
 
   // 搜索当前用户的会话标题与消息正文；必须声明在 :sessionId 之前避免路由被吞。
@@ -96,7 +104,10 @@ export class SessionsController {
     @Query('before') before?: string,
   ) {
     const parsedLimit = limit === undefined ? undefined : Number(limit);
-    if (parsedLimit !== undefined && (!Number.isInteger(parsedLimit) || parsedLimit < 1 || parsedLimit > 200))
+    if (
+      parsedLimit !== undefined &&
+      (!Number.isInteger(parsedLimit) || parsedLimit < 1 || parsedLimit > 200)
+    )
       this.invalid('limit 必须是 1 到 200 之间的整数。');
     return this.sessions.detail(user.id, sessionId, {
       limit: parsedLimit,

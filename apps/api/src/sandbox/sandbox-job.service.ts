@@ -26,6 +26,12 @@ export class SandboxJobService {
 
   constructor(private readonly manager: SandboxManagerService) {}
 
+  forgetWorkspace(sessionId:string){
+    this.runningBySession.delete(sessionId);
+    this.sessionsToWatch.delete(sessionId);
+    for(const key of this.outputCursors.keys())if(key.startsWith(sessionId+':'))this.outputCursors.delete(key);
+  }
+
   hasPendingWatch(sessionId: string): boolean {
     return this.sessionsToWatch.has(sessionId);
   }

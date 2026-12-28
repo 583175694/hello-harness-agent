@@ -1,3 +1,4 @@
+import { ProjectsModule } from '../projects/projects.module';
 import { Module } from '@nestjs/common';
 
 import { ModelModule } from '../model/model.module';
@@ -9,7 +10,15 @@ import { SkillsModule } from '../skills/skills.module';
 import { AgentRuntimeService } from './agent-runtime.service';
 
 @Module({
-  imports: [ModelModule, ToolsModule, ContextEngineeringModule, SandboxModule, MemoryModule, SkillsModule],
+  imports: [
+    ProjectsModule,
+    ModelModule,
+    ToolsModule,
+    ContextEngineeringModule,
+    SandboxModule,
+    MemoryModule,
+    SkillsModule,
+  ],
   providers: [AgentRuntimeService],
   exports: [AgentRuntimeService],
 })

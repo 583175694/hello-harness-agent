@@ -9,6 +9,7 @@ export const envSchema = z
     API_PORT: z.coerce.number().int().min(1024).max(65535).default(ENV_DEFAULTS.apiPort),
     WEB_ORIGIN: z.string().url().default(ENV_DEFAULTS.webOrigin),
     LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
+    PROJECT_CONTEXT_TOKEN_BUDGET: z.coerce.number().int().positive().optional(),
     DATABASE_URL: z.string().min(1),
     ARTIFACT_ROOT: z.string().min(1).default(ENV_DEFAULTS.artifactRoot),
     OPENAI_API_KEY: z.preprocess(
@@ -51,11 +52,26 @@ export const envSchema = z
     COS_SECRET_KEY: z.string().min(1).optional(),
     COS_BUCKET: z.string().min(1).optional(),
     COS_REGION: z.string().min(1).optional(),
-    SANDBOX_ENABLED: z.preprocess((value) => (value === '' ? undefined : value), z.string().optional()),
-    SANDBOX_DOMAIN: z.preprocess((value) => (value === '' ? undefined : value), z.string().optional()),
-    SANDBOX_API_KEY: z.preprocess((value) => (value === '' ? undefined : value), z.string().optional()),
-    SANDBOX_IMAGE: z.preprocess((value) => (value === '' ? undefined : value), z.string().optional()),
-    SANDBOX_TTL_MS: z.preprocess((value) => (value === '' ? undefined : value), z.string().optional()),
+    SANDBOX_ENABLED: z.preprocess(
+      (value) => (value === '' ? undefined : value),
+      z.string().optional(),
+    ),
+    SANDBOX_DOMAIN: z.preprocess(
+      (value) => (value === '' ? undefined : value),
+      z.string().optional(),
+    ),
+    SANDBOX_API_KEY: z.preprocess(
+      (value) => (value === '' ? undefined : value),
+      z.string().optional(),
+    ),
+    SANDBOX_IMAGE: z.preprocess(
+      (value) => (value === '' ? undefined : value),
+      z.string().optional(),
+    ),
+    SANDBOX_TTL_MS: z.preprocess(
+      (value) => (value === '' ? undefined : value),
+      z.string().optional(),
+    ),
     HARNESS_SECRETS_MASTER_KEY: z.preprocess(
       (value) => (value === '' ? undefined : value),
       z.string().min(1).optional(),

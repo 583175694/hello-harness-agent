@@ -1,3 +1,4 @@
+import {removingSource} from '../projects/source-removal';
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
@@ -355,16 +356,31 @@ export class ArtifactsService {
     }
   }
 
-  async getReport(_userId: string, reportId: string) {
-    const report = await this.prisma.report.findFirst({ where: { id: reportId }, include: { artifact: { include: { file: true, series: true } } } });
-    if (!report) throw new NotFoundException({ code: AGENT_ERROR_CODES.reportNotFound, detail: '报告不存在。' });
-    if (report.status === 'deleted') throw new BadRequestException({ code: AGENT_ERROR_CODES.reportDeleted, detail: '报告已删除。' });
-    return { report: this.reportRef(report), artifact: this.toRef(report.artifact), file: this.files.toPublicRef(report.artifact.file, false, { artifactId: report.artifact.id }) };
+  async getReport(userId: string, reportId: string) {
+    const report = await this.prisma.report.findFirst({
+      where: { id: reportId, userId },
+      include: { artifact: { include: { file: true, series: true } } },
+    });
+    if (!report)
+      throw new NotFoundException({
+        code: AGENT_ERROR_CODES.reportNotFound,
+        detail: '报告不存在。',
+      });
+    if (report.status === 'deleted')
+      throw new BadRequestException({
+        code: AGENT_ERROR_CODES.reportDeleted,
+        detail: '报告已删除。',
+      });
+    return {
+      report: this.reportRef(report),
+      artifact: this.toRef(report.artifact),
+      file: this.files.toPublicRef(report.artifact.file, false, { artifactId: report.artifact.id }),
+    };
   }
 
-  async getReportForArtifact(_userId: string, artifactId: string) {
+  async getReportForArtifact(userId: string, artifactId: string) {
     const report = await this.prisma.report.findFirst({
-      where: { artifactId },
+      where: { artifactId, userId },
       include: { artifact: { include: { file: true, series: true } } },
     });
     if (!report) throw new NotFoundException({ code: AGENT_ERROR_CODES.reportNotFound, detail: '报告不存在。' });
@@ -381,15 +397,15 @@ export class ArtifactsService {
     return { deletedReportId: report.id, deletedArtifactId: report.artifactId };
   }
 
-  async get(_userId: string, artifactId: string) {
-    const artifact = await this.findSharedReadable(artifactId);
+  async get(userId: string, artifactId: string) {
+    const artifact = await this.findOwned(userId, artifactId);
     if (artifact.status === 'deleted') throw this.deleted();
     return this.toRef(artifact);
   }
 
-  async getSeries(_userId: string, seriesId: string): Promise<ArtifactSeriesRef> {
+  async getSeries(userId: string, seriesId: string): Promise<ArtifactSeriesRef> {
     const series = await this.prisma.artifactSeries.findFirst({
-      where: { id: seriesId },
+      where: { id: seriesId, userId },
       include: {
         artifacts: {
           where: { status: 'ready' },
@@ -502,7 +518,7 @@ export class ArtifactsService {
   }
 
   async preview(userId: string, artifactId: string) {
-    const artifact = await this.findSharedReadable(artifactId);
+    const artifact = await this.findOwned(userId, artifactId);
     if (artifact.status === 'deleted') throw this.deleted();
     if (artifact.status !== 'ready') throw new BadRequestException({ code: AGENT_ERROR_CODES.fileNotReady, detail: '产物尚未准备好。' });
     const result = await this.files.preview(userId, artifact.fileId);
@@ -537,7 +553,7 @@ export class ArtifactsService {
   }
 
   async download(userId: string, artifactId: string) {
-    const artifact = await this.findSharedReadable(artifactId);
+    const artifact = await this.findOwned(userId, artifactId);
     if (artifact.status === 'deleted') throw this.deleted();
     if (artifact.status !== 'ready' || !artifact.file.originalKey)
       throw new BadRequestException({ code: AGENT_ERROR_CODES.fileNotReady, detail: '产物尚未准备好。' });
@@ -712,8 +728,8 @@ export class ArtifactsService {
    * 把会话内已交付的演示 HTML 直接转换为 PPTX 并返回字节。
    * 不重建 deck plan，避免用户已确认的版式发生漂移。
    */
-  async exportPptxFromHtml(artifactId: string) {
-    const artifact = await this.findSharedReadable(artifactId);
+  async exportPptxFromHtml(artifactId: string, userId: string) {
+    const artifact = await this.findOwned(userId, artifactId);
     if (artifact.status === 'deleted') throw this.deleted();
     if (artifact.status !== 'ready' || !artifact.file.originalKey)
       throw new BadRequestException({ code: AGENT_ERROR_CODES.fileNotReady, detail: '产物尚未准备好。' });
@@ -765,13 +781,31 @@ export class ArtifactsService {
     const versionCount = await this.prisma.artifact.count({ where: { seriesId: artifact.seriesId, status: 'ready' } });
     if (versionCount > 1)
       throw new ConflictException({ code: AGENT_ERROR_CODES.artifactDeleteConflict, detail: '版本历史中的单个版本不能删除。' });
+    return removingSource(this.prisma,artifact.sessionId,artifact.fileId,async()=>{
     try {
       await this.storage.deleteFile({ sessionId: artifact.sessionId, fileId: artifact.fileId });
     } catch (error) {
       await this.prisma.fileCleanupTask.upsert({
-        where: { sessionId_fileId: { sessionId: artifact.sessionId, fileId: artifact.fileId } },
-        create: { id: crypto.randomUUID(), sessionId: artifact.sessionId, fileId: artifact.fileId, status: 'failed', attempts: 1, lastError: describeLogError(error).slice(0, 500) },
-        update: { status: 'failed', attempts: { increment: 1 }, lastError: describeLogError(error).slice(0, 500) },
+        where: {
+          scopeKind_scopeId_fileId: {
+            scopeKind: 'session',
+            scopeId: artifact.sessionId,
+            fileId: artifact.fileId,
+          },
+        },
+        create: {
+          id: crypto.randomUUID(),
+          scopeId: artifact.sessionId,
+          fileId: artifact.fileId,
+          status: 'failed',
+          attempts: 1,
+          lastError: describeLogError(error).slice(0, 500),
+        },
+        update: {
+          status: 'failed',
+          attempts: { increment: 1 },
+          lastError: describeLogError(error).slice(0, 500),
+        },
       });
       throw new BadRequestException({ code: AGENT_ERROR_CODES.artifactStorageFailed, detail: '产物删除失败，系统将自动重试清理。' });
     }
@@ -823,6 +857,7 @@ export class ArtifactsService {
       }
     });
     return { deletedArtifactId: artifact.id, deletedFileId: artifact.fileId };
+    });
   }
 
   async findReadyByFileId(
@@ -901,15 +936,6 @@ export class ArtifactsService {
   private async findOwned(userId: string, id: string) {
     const artifact = await this.prisma.artifact.findFirst({
       where: { id, userId },
-      include: { file: true, series: true },
-    });
-    if (!artifact) throw new NotFoundException({ code: AGENT_ERROR_CODES.artifactNotFound, detail: '产物不存在。' });
-    return artifact;
-  }
-
-  private async findSharedReadable(id: string) {
-    const artifact = await this.prisma.artifact.findFirst({
-      where: { id },
       include: { file: true, series: true },
     });
     if (!artifact) throw new NotFoundException({ code: AGENT_ERROR_CODES.artifactNotFound, detail: '产物不存在。' });
@@ -1013,6 +1039,7 @@ export class ArtifactsService {
     const share = await this.prisma.artifactShare.findFirst({
       where: {
         token,
+        artifact:{session:{OR:[{projectId:null},{project:{deletingAt:null}}]}},
         revokedAt: null,
         OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
       },

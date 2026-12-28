@@ -107,8 +107,10 @@ export function SkillTypeaheadPlugin({ enabled }: { enabled: boolean }) {
       if (!anchorElementRef.current) return null;
       const { selectedIndex, selectOptionAndCleanUp, options: menuOptions } = itemProps;
       const showEmpty = menuOptions.length === 0;
+      const placement =
+        anchorElementRef.current.getBoundingClientRect().top < 280 ? 'bottom' : 'top';
       return createPortal(
-        <ComposerSkillPickerShell title="技能">
+        <ComposerSkillPickerShell title="技能" placement={placement}>
           {showEmpty ? (
             <ComposerSkillPickerEmpty status={status} query={query ?? undefined} />
           ) : (

@@ -1,3 +1,12 @@
+import {Folder, FolderInput} from 'lucide-react';
+import { projects } from './api/projects';
+import {
+  ProjectNav, MoveDialog, DeletionNotice,
+  ProjectHeading,
+  ProjectAssets,
+  ProjectCrumb,
+} from './features/agent/components/project-workspace';
+import type { ProjectView } from '@harness/agent-protocol';
 import {
   mergeWorkbenchDeliverables,
   resolveWorkbenchOpenOnToolEvent,
@@ -44,7 +53,6 @@ import { observeRunConnection, presentAssistantBlocks } from '@harness/agent-con
 import {
   applyRunEventToSession,
   applyRunSnapshotToSession,
-  groupSessionSummaries,
   sortSessionSummaries,
   type RunReducerDeps,
   type SessionTimeGroup,
@@ -1351,6 +1359,67 @@ function PersistentAgentApp() {
   const [serviceState, setServiceState] = useState<ServiceState>('checking');
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
+  const [homeId, setHomeId] = useState<string | null>(null);
+  const [homeMode, setHomeMode] = useState<'home' | 'chat'>('home');
+  const [projectView, setProjectView] = useState<ProjectView>();
+  const [revision, refreshProjects] = useState(0);
+  const projectId = selectedSessionId
+    ? sessions.find((s) => s.id === selectedSessionId)?.projectId
+    : homeId;
+  const project = projectView?.id === projectId ? projectView : undefined;
+  const draftKey = homeId ? 'project:' + homeId : draftScopeKey(null);
+  useEffect(() => {
+    let live = true;
+    if (projectId && authUser)
+      projects
+        .get(projectId)
+        .then((p) => {
+          if (live) setProjectView(p);
+        })
+        .catch(() => {
+          if (live) setError('无法打开该项目。');
+        });
+    return () => {
+      live = false;
+    };
+  }, [projectId, authUser]);
+  function openProject(p: ProjectView) {
+    startDraft();
+    setHomeId(p.id);
+    setHomeMode('home');
+    setProjectView(p);
+    refreshProjects((v) => v + 1);
+    setPromptState(readSessionDraft('project:' + p.id));
+    window.history.replaceState({}, '', '/agent?project=' + encodeURIComponent(p.id));
+  }
+  function startProjectChat(p: ProjectView) {
+    startDraft();
+    setHomeId(p.id);
+    setHomeMode('chat');
+    setProjectView(p);
+    refreshProjects((v) => v + 1);
+    setPromptState(readSessionDraft('project:' + p.id));
+    updateSessionUrl(null, true);
+  }
+  function rememberProjectSession(session: SessionSummary) {
+    const { id, title, projectId, status, isPinned, createdAt, updatedAt } = session;
+    setSessions((current) => [
+      { id, title, projectId, status, isPinned, createdAt, updatedAt },
+      ...current.filter((s) => s.id !== session.id),
+    ]);
+  }
+  const draftAttachments = useRef(new Map<string, FileRef[]>());
+  function switchDraftAttachments(target: string | null) {
+    const previous = selectedSessionIdRef.current;
+    if (previous && previous === target) return;
+    if (previous)
+      draftAttachments.current.set(
+        previous,
+        attachments.filter((a) => !a.fileId.startsWith('pending-')),
+      );
+    Object.values(attachmentControllersRef.current).forEach((c) => c.abort());
+    setAttachments(target ? (draftAttachments.current.get(target) ?? []) : []);
+  }
   const authGeneration = useRef(0);
   const [panelOffsets] = useState(() => new Map<string, number>());
   const [sessionStates, setSessionStatesState] = useState<Record<string, WebSession>>({});
@@ -1364,14 +1433,14 @@ function PersistentAgentApp() {
   const [prompt, setPromptState] = useState(() => readSessionDraft(draftScopeKey(null)));
   const setPromptForScope = useCallback(
     (next: string | ((current: string) => string), scope?: string) => {
-      const targetScope = scope ?? draftScopeKey(selectedSessionIdRef.current);
+      const targetScope = scope ?? (selectedSessionIdRef.current || draftKey);
       setPromptState((current) => {
         const resolved = typeof next === 'function' ? next(current) : next;
         writeSessionDraft(targetScope, resolved);
         return resolved;
       });
     },
-    [],
+    [draftKey],
   );
   // 当前待发送消息已上传或正在上传的附件。
   const [attachments, setAttachments] = useState<FileRef[]>([]);
@@ -1525,6 +1594,8 @@ function PersistentAgentApp() {
   // React state 决定渲染，Ref 为同一事件循环内的提交/SSE 回调提供即时值；必须同步写入，
   // 否则旧 render 的 Effect 可能在“新建后立即提交”时把请求错误路由到上一会话。
   function setSelectedSession(sessionId: string | null): void {
+    setHomeId(null);
+    setHomeMode('home');
     selectedSessionIdRef.current = sessionId;
     setSelectedSessionId(sessionId);
   }
@@ -1538,9 +1609,7 @@ function PersistentAgentApp() {
 
   function setSessionPendingInputs(
     sessionId: string,
-    update:
-      | PendingUserInputView[]
-      | ((current: PendingUserInputView[]) => PendingUserInputView[]),
+    update: PendingUserInputView[] | ((current: PendingUserInputView[]) => PendingUserInputView[]),
   ): void {
     const currentList = pendingInputsBySessionRef.current[sessionId] ?? EMPTY_PENDING_INPUTS;
     const nextList = typeof update === 'function' ? update(currentList) : update;
@@ -1731,11 +1800,22 @@ function PersistentAgentApp() {
   useEffect(() => {
     if (!authUser) return;
     const controller = new AbortController();
-    void Promise.all([getReadiness(controller.signal), listSessions(controller.signal)])
+    void Promise.all([
+      getReadiness(controller.signal),
+      listSessions(controller.signal, 'unassigned'),
+    ])
       .then(([, loadedSessions]) => {
         setServiceState('ready');
         setSessions(loadedSessions);
-        const requestedId = new URLSearchParams(window.location.search).get('session');
+        const params = new URLSearchParams(window.location.search);
+        const requestedId = params.get('session') ?? params.get('sessionId');
+        const requestedProject = params.get('project');
+        if (requestedProject && !requestedId && /^[a-zA-Z0-9_-]+$/.test(requestedProject)) {
+          setSelectedSession(null);
+          setHomeId(requestedProject);
+          setPromptState(readSessionDraft('project:' + requestedProject));
+          return;
+        }
         const ownedTarget = requestedId
           ? loadedSessions.find((session) => session.id === requestedId)
           : undefined;
@@ -1880,6 +1960,7 @@ function PersistentAgentApp() {
       )
         return;
       const session = firstPage.session;
+      if (session.projectId) rememberProjectSession(session);
       sessionPaginationRef.current[sessionId] = session.pagination?.nextBefore;
       setSessionNextBefore((current) => ({
         ...current,
@@ -2090,13 +2171,15 @@ function PersistentAgentApp() {
 
   // 重新读取侧栏顺序，同时保留各会话独立内容缓存。
   async function refreshSessions(): Promise<SessionSummary[]> {
-    const loaded = await listSessions();
-    setSessions(loaded);
+    const loaded = await listSessions(undefined, 'unassigned');
+    setSessions((current) => [...loaded, ...current.filter((s) => s.projectId)]);
+    refreshProjects((n) => n + 1);
     return loaded;
   }
 
   // 切换会话只改变当前视图：先展示目标缓存，再异步刷新详情；不会 abort 任何 Run Observer。
   function selectSession(sessionId: string, options?: { preserveFind?: boolean }): void {
+    switchDraftAttachments(sessionId);
     draftSubmissionTokenRef.current += 1;
     setDraftPending(false);
     setPptMode(false);
@@ -2120,6 +2203,7 @@ function PersistentAgentApp() {
 
   // 新建按钮只进入本地空白草稿，不提前写数据库。
   function startDraft(): void {
+    switchDraftAttachments(null);
     draftSubmissionTokenRef.current += 1;
     setDraftPending(false);
     setPptMode(false);
@@ -2209,6 +2293,7 @@ function PersistentAgentApp() {
         return next;
       });
       clearSessionPendingInputs(sessionId);
+      setSessions((current) => current.filter((item) => item.id !== sessionId));
       const remaining = await refreshSessions();
       if (selectedSessionIdRef.current !== sessionId) return;
       const next = remaining[0];
@@ -2238,6 +2323,7 @@ function PersistentAgentApp() {
             : current,
         );
       }
+      refreshProjects((n) => n + 1);
       setError(null);
     } catch (requestError) {
       setError(getErrorMessage(requestError));
@@ -2297,7 +2383,12 @@ function PersistentAgentApp() {
     try {
       let sessionId = selectedSessionIdRef.current;
       if (!sessionId) {
-        const created = await createSession('文件任务');
+        const token = draftSubmissionTokenRef.current;
+        const created = await (homeId
+          ? projects.createSession(homeId, '文件任务')
+          : createSession('文件任务'));
+        if (token !== draftSubmissionTokenRef.current || controller.signal.aborted)
+          throw new DOMException('已切换会话', 'AbortError');
         sessionId = created.id;
         setSessions((current) => [created, ...current]);
         // 先写入空会话缓存，避免 loadSessionDetail 期间出现整页 skeleton 导致输入框闪动。
@@ -2309,7 +2400,7 @@ function PersistentAgentApp() {
             conversation: [],
           },
         }));
-        moveSessionDraft(draftScopeKey(null), draftScopeKey(sessionId));
+        moveSessionDraft(draftKey, draftScopeKey(sessionId));
         setSelectedSession(sessionId);
         updateSessionUrl(sessionId, true);
         await loadSessionDetail(sessionId);
@@ -2361,10 +2452,12 @@ function PersistentAgentApp() {
     if (!files.length) return;
     activeAttachmentUploadsRef.current += 1;
     setAttachmentUploading(true);
+    const batchToken = draftSubmissionTokenRef.current;
     attachmentUploadQueueRef.current = attachmentUploadQueueRef.current
       .then(async () => {
         let batchHadError = false;
         for (const file of files) {
+          if (batchToken !== draftSubmissionTokenRef.current) break;
           const ok = await handleAttachment(file, { clearErrorOnSuccess: !batchHadError });
           if (!ok) batchHadError = true;
         }
@@ -2455,7 +2548,7 @@ function PersistentAgentApp() {
         )
       : false;
     if (currentId && runtimeActive) {
-      clearSessionDraft(draftScopeKey(currentId));
+      clearSessionDraft(currentId || draftKey);
       setPromptState('');
       setError(null);
       try {
@@ -2483,7 +2576,7 @@ function PersistentAgentApp() {
     } else if (currentId ? runtimeActive : draftPending) {
       return;
     }
-    clearSessionDraft(draftScopeKey(currentId));
+    clearSessionDraft(currentId || draftKey);
     setPromptState('');
     setError(null);
     const submittedSkills =
@@ -2531,9 +2624,12 @@ function PersistentAgentApp() {
 
     try {
       if (!sessionId) {
-        const created = await createSession(makeProvisionalTitle(task));
+        const created = await (homeId
+          ? projects.createSession(homeId, makeProvisionalTitle(task))
+          : createSession(makeProvisionalTitle(task)));
         sessionId = created.id;
         setSessions((current) => [created, ...current.filter((item) => item.id !== created.id)]);
+        if (homeId) refreshProjects((n) => n + 1);
         // 用户可能已经切换到其他会话；旧草稿请求仍继续观察自己的 Run，
         // 但不得改变当前选中的会话或地址栏。
         if (draftSubmissionToken === draftSubmissionTokenRef.current) {
@@ -2571,7 +2667,8 @@ function PersistentAgentApp() {
           : undefined,
         submittedSkills,
       );
-      setAttachments([]);
+      draftAttachments.current.delete(targetId);
+      if (selectedSessionIdRef.current === targetId) setAttachments([]);
       setSelectedSkills([]);
       if (pptMode) {
         setPptMode(false);
@@ -2642,7 +2739,7 @@ function PersistentAgentApp() {
         });
         void refreshSessions();
       } else {
-        setPromptForScope(task, draftScopeKey(null));
+        setPromptForScope(task, draftKey);
         setDraftState(makeFixture('empty'));
       }
       setError(getErrorMessage(requestError));
@@ -3017,6 +3114,9 @@ function PersistentAgentApp() {
   }, []);
 
   function resetSessionCache() {
+    setProjectView(undefined);
+    draftAttachments.current.clear();
+    setAttachments([]);
     authGeneration.current += 1;
     Object.values(runControllersRef.current).forEach((controller) => controller.abort());
     runControllersRef.current = {};
@@ -3052,14 +3152,45 @@ function PersistentAgentApp() {
     <div
       className={`app-shell h-screen min-h-screen min-w-0 overflow-hidden bg-canvas text-text-primary${sessionSidebarOpen ? '' : ' app-shell--sidebar-collapsed'}`}
     >
+      {authUser&&<DeletionNotice userId={authUser.id}/>}
       <Sidebar
         serviceState={serviceState}
         serviceLabel=""
         sidebarOpen={sessionSidebarOpen}
         mobileNavOpen={mobileNavOpen}
         onClose={() => setMobileNavOpen(false)}
-        sessions={sessions}
-        selectedSessionId={selectedSessionId}
+        projectNav={
+          authUser ? (
+            <ProjectNav
+              key={authUser.id}
+              activeProjectId={projectId ?? undefined}
+              homeProjectId={homeMode === 'home' ? homeId : null}
+              selectedSessionId={selectedSessionId}
+              userId={authUser.id}
+              revision={revision}
+              pendingSessions={pendingSessions}
+              sessionStatuses={sessionStatuses}
+              open={openProject}
+              onNewSession={startProjectChat}
+              onSelectSession={(s) => {
+                rememberProjectSession(s);
+                selectSession(s.id);
+              }}
+              onRenameSession={(sessionId, title) => modifySession(sessionId, { title })}
+              onDeleteSession={(session) => setDeleteTarget(session)}
+              onProjectUpdated={(updated) => {
+                if (projectView?.id === updated.id) setProjectView(updated);
+                refreshProjects((n) => n + 1);
+              }}
+              onProjectArchived={(archived) => {
+                if (projectView?.id === archived.id) setProjectView(archived);
+                refreshProjects((n) => n + 1);
+              }}
+            />
+          ) : null
+        }
+        sessions={sessions.filter((s) => !s.projectId)}
+        selectedSessionId={selectedSessionId ?? homeId}
         pendingSessions={pendingSessions}
         sessionStatuses={sessionStatuses}
         onNew={startDraft}
@@ -3134,6 +3265,8 @@ function PersistentAgentApp() {
           setSettingsOpen(false);
           setLoginOpen(true);
         }}
+        onProjectsChanged={() => refreshProjects((n) => n + 1)}
+        onOpenProject={openProject}
       />
       <SearchDialog
         open={searchDialogOpen}
@@ -3190,6 +3323,23 @@ function PersistentAgentApp() {
                     open={sessionSidebarOpen}
                     onToggle={toggleSessionSidebar}
                   />
+                  {project && selectedSessionId ? (
+                    <ProjectCrumb
+                      key={selectedSessionId}
+                      project={project}
+                      sessionId={selectedSessionId}
+                      open={openProject}
+                    />
+                  ) : project && !selectedSessionId && homeMode === 'chat' ? (
+                    <button
+                      type="button"
+                      className="pw-action min-w-0"
+                      onClick={() => openProject(project)}
+                    >
+                      <Folder />
+                      <span className="truncate">{project.name}</span>
+                    </button>
+                  ) : null}
                   <span className="task-title__label min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-content font-medium">
                     {uiState.label}
                   </span>
@@ -3215,7 +3365,23 @@ function PersistentAgentApp() {
               </header>
               <WorkspaceCall.Provider value={focusedCall(panelState)}>
               <Conversation
-                scopeKey={selectedSessionId ?? 'draft'}
+                projectHeading={
+                  homeId && project && homeMode === 'home' ? (
+                    <ProjectHeading userId={authUser?.id??""}
+                      project={project}
+                      save={(p) => {
+                        setProjectView(p);
+                        refreshProjects((n) => n + 1);
+                      }}
+                    />
+                  ) : undefined
+                }
+                projectAssets={
+                  homeId && project && homeMode === 'home' ? (
+                    <ProjectAssets key={homeId} id={homeId} />
+                  ) : undefined
+                }
+                scopeKey={selectedSessionId ?? draftKey}
                 sessionId={selectedSessionId}
                 sessionLoading={sessionContentLoading}
                 state={
@@ -3261,7 +3427,7 @@ function PersistentAgentApp() {
                 prompt={prompt}
                 submitting={submitting}
                 serviceState={serviceState}
-                hideComposer={isSharedSessionView}
+                  hideComposer={isSharedSessionView || Boolean(homeId && !project)}
                 composerMode={submitting && !uiState.activeInterrupt ? 'steer' : 'new-run'}
                 pendingInputs={pendingInputs}
                 onPromotePending={
@@ -3832,6 +3998,7 @@ export function AppShell({ previewState }: { previewState?: AgentUiState }) {
 
 // 渲染会话导航和当前本地工作区身份。
 function Sidebar({
+  projectNav,
   serviceState,
   serviceLabel,
   sidebarOpen,
@@ -3857,6 +4024,7 @@ function Sidebar({
   sidebarOpen: boolean;
   mobileNavOpen: boolean;
   onClose: () => void;
+  projectNav?: React.ReactNode;
   sessions?: SessionSummary[];
   selectedSessionId?: string | null;
   pendingSessions?: Record<string, boolean>;
@@ -3877,10 +4045,17 @@ function Sidebar({
   const [menuSessionId, setMenuSessionId] = useState<string | null>(null);
   const [menuAnchor, setMenuAnchor] = useState<{ top: number; left: number } | null>(null);
   // 重命名状态独立于操作菜单，关闭菜单后仍可完成对话框提交。
+  const [moving,setMoving]=useState<SessionSummary>();
   const [editingSession, setEditingSession] = useState<SessionSummary | null>(null);
   const [editTitle, setEditTitle] = useState('');
   const [savingTitle, setSavingTitle] = useState(false);
-  const sessionGroups = sessions ? groupSessionSummaries(sessions) : [];
+  const sortedSessions = sessions ? sortSessionSummaries(sessions) : [];
+  const pinnedSessions = sortedSessions.filter((session) => session.isPinned);
+  const recentSessions = sortedSessions.filter((session) => !session.isPinned);
+  const sessionGroups: Array<{ id: string; label: string; sessions: SessionSummary[] }> = [
+    ...(pinnedSessions.length ? [{ id: 'pinned', label: '置顶', sessions: pinnedSessions }] : []),
+    ...(recentSessions.length ? [{ id: 'recent', label: '最近', sessions: recentSessions }] : []),
+  ];
 
   // 在菜单外点击或按 Escape 时关闭临时操作界面。
   useEffect(() => {
@@ -4019,6 +4194,7 @@ function Sidebar({
           onMouseEnter={(event) => event.currentTarget.classList.add('is-scroll-active')}
           onMouseLeave={(event) => event.currentTarget.classList.remove('is-scroll-active')}
         >
+            {projectNav}
           {sessions && selectedSessionId === null ? (
             <div className="session-row">
               <button className="session-item is-active mb-0.5 flex min-h-9 w-full items-center gap-2 rounded-control border border-transparent bg-surface-hover px-2.5 py-2 pr-12 text-left text-text-primary transition-colors hover:bg-surface-hover">
@@ -4109,7 +4285,7 @@ function Sidebar({
                 </span>
               </button>
               <div className="sidebar-section mt-6 flex items-center justify-between px-2 pb-2 pr-[22px] text-ui-xs font-medium uppercase tracking-[0.05em] text-text-muted">
-                <span>最近使用</span>
+                <span>最近</span>
               </div>
               <div className="sessions-empty">
                 <span>暂无其他会话</span>
@@ -4168,6 +4344,7 @@ function Sidebar({
                       {session.isPinned ? <PinOff size={15} /> : <Pin size={15} />}
                       <span>{session.isPinned ? '取消置顶' : '置顶'}</span>
                     </button>
+                    <button type="button" role="menuitem" onClick={()=>{setMenuSessionId(null);setMenuAnchor(null);setMoving(session)}}><FolderInput size={15}/>移入项目</button>
                     <div className="session-menu__separator" />
                     <button
                       className="session-menu__danger"
@@ -4188,6 +4365,7 @@ function Sidebar({
               : null;
           })()
         : null}
+      {moving&&<MoveDialog sid={moving.id} title={moving.title} close={()=>setMoving(undefined)}/>}
       {editingSession
         ? createPortal(
             <div

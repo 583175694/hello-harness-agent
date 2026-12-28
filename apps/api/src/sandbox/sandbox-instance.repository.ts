@@ -1,7 +1,8 @@
-import { Injectable, Optional } from '@nestjs/common';
+import { Injectable, Optional, Inject } from '@nestjs/common';
 import { PrismaService } from '../database/prisma.service';
 
 export type SandboxInstanceRecord = {
+  mountId?:string|null;
   sessionId: string;
   providerSandboxId: string;
   status: 'active' | 'stale' | 'destroying';
@@ -12,22 +13,32 @@ export type SandboxInstanceRecord = {
 
 @Injectable()
 export class SandboxInstanceRepository {
-  constructor(@Optional() private readonly prisma?: PrismaService) {}
+  constructor(@Optional() @Inject(PrismaService) private readonly prisma?: PrismaService) {}
 
   enabled(): boolean {
     return Boolean(this.prisma);
   }
 
+  async guard(sessionId:string){
+    if(!this.prisma)return;
+    const s=await this.prisma.session.findUnique({where:{id:sessionId},select:{moveId:true,removingAt:true,project:{select:{deletingAt:true}},sandboxInstance:true}});
+    if(!s||s.moveId||s.removingAt||s.project?.deletingAt||s.sandboxInstance?.status==='destroying')throw new Error('工作区正在清理，暂不可用。');
+    return s.sandboxInstance;
+  }
+  async forget(sessionId:string,providerSandboxId:string){
+    await this.prisma?.sandboxInstance.deleteMany({where:{sessionId,providerSandboxId}});
+  }
   async findBySessionId(sessionId: string): Promise<SandboxInstanceRecord | undefined> {
     if (!this.prisma) return undefined;
     const row = await this.prisma.sandboxInstance.findUnique({
       where: { sessionId },
     });
-    if (!row || row.status === 'stale') return undefined;
+    if (!row) return undefined;
     return row;
   }
 
   async upsertActive(input: {
+    mountId?:string;
     sessionId: string;
     providerSandboxId: string;
     lastActiveAt: Date;
@@ -35,24 +46,8 @@ export class SandboxInstanceRepository {
     hardExpiresAt: Date;
   }): Promise<void> {
     if (!this.prisma) return;
-    await this.prisma.sandboxInstance.upsert({
-      where: { sessionId: input.sessionId },
-      create: {
-        sessionId: input.sessionId,
-        providerSandboxId: input.providerSandboxId,
-        status: 'active',
-        lastActiveAt: input.lastActiveAt,
-        expiresAt: input.expiresAt,
-        hardExpiresAt: input.hardExpiresAt,
-      },
-      update: {
-        providerSandboxId: input.providerSandboxId,
-        status: 'active',
-        lastActiveAt: input.lastActiveAt,
-        expiresAt: input.expiresAt,
-        hardExpiresAt: input.hardExpiresAt,
-      },
-    });
+    // 并发创建时保留先占者，失败方的环境由 manager 销毁。
+    await this.prisma.sandboxInstance.create({data:{...input,status:'active'}});
   }
 
   async touchActivity(input: {
@@ -78,9 +73,9 @@ export class SandboxInstanceRepository {
     });
   }
 
-  async deleteBySessionId(sessionId: string): Promise<void> {
+  async deleteBySessionId(sessionId: string,providerSandboxId?:string): Promise<void> {
     if (!this.prisma) return;
-    await this.prisma.sandboxInstance.deleteMany({ where: { sessionId } });
+    await this.prisma.sandboxInstance.deleteMany({ where: { sessionId,providerSandboxId } });
   }
 
   async listActive(): Promise<SandboxInstanceRecord[]> {

@@ -1331,6 +1331,8 @@ function ConversationSessionSkeleton() {
 }
 
 type ConversationProps = {
+  projectHeading?: React.ReactNode;
+  projectAssets?: React.ReactNode;
   state: AgentUiState;
   error: string | null;
   onDismissError: () => void;
@@ -1402,6 +1404,8 @@ function conversationPropsAreEqual(prev: ConversationProps, next: ConversationPr
   if (prev.findTargetMessageId !== next.findTargetMessageId) return false;
   if (prev.loadingOlder !== next.loadingOlder) return false;
   if (prev.onLoadOlder !== next.onLoadOlder) return false;
+  if (prev.projectHeading !== next.projectHeading || prev.projectAssets !== next.projectAssets)
+    return false;
   if (prev.hideComposer !== next.hideComposer) return false;
   if (prev.selectedModel !== next.selectedModel) return false;
   if (prev.reasoningEffort !== next.reasoningEffort) return false;
@@ -1428,6 +1432,8 @@ function conversationPropsAreEqual(prev: ConversationProps, next: ConversationPr
 
 // 渲染消息时间线、内联工具活动、错误提示和 Composer。
 function ConversationBody({
+  projectHeading,
+  projectAssets,
   state,
   error,
   onDismissError,
@@ -2658,7 +2664,8 @@ function ConversationBody({
                 : 'composer-anchor relative mt-auto flex w-full shrink-0 justify-center px-5'
             }
           >
-            {isLandingSession ? (
+            {isLandingSession
+              ? projectHeading ?? (
               <LandingHero
                 heroRef={heroRef}
                 active={submitting || Boolean(state.activeInterrupt)}
@@ -2671,7 +2678,7 @@ function ConversationBody({
               <div key="ppt-panel" className="landing-mode-panel landing-mode-panel--ppt">
                 <PptTemplateGallery selectedStyleId={pptStyleId} onSelect={onSelectPptStyle} />
               </div>
-            ) : isLandingSession && !submitting && !hideComposer ? (
+            ) : isLandingSession && !submitting && !hideComposer ? projectAssets ?? (
               <div key="starters-panel" className="landing-below-composer">
                 <div className="starter-prompts" role="group" aria-label="推荐任务">
                   {STARTER_PROMPTS.map((starter, index) => {
@@ -2815,6 +2822,9 @@ export function Composer({
   const panelRef = useRef<HTMLDivElement>(null);
   const [composerPanel, setComposerPanel] = useState<'all' | 'skills' | null>(null);
   const [composerPanelClosing, setComposerPanelClosing] = useState(false);
+  const [panelLayout, setPanelLayout] = useState<{ placement: 'top' | 'bottom'; maxHeight?: number }>({
+    placement: 'top',
+  });
   const panelCloseTimerRef = useRef<number | null>(null);
   const [attachmentPreview, setAttachmentPreview] = useState<AttachmentPreviewState | null>(null);
   const currentInterruptState =
@@ -2886,6 +2896,55 @@ export function Composer({
     !attachmentUploading &&
     serviceState === 'ready' &&
     controlState !== 'waiting_for_user';
+  useLayoutEffect(() => {
+    if (!composerPanel) return undefined;
+    const findClipContainer = (node: HTMLElement | null): HTMLElement | null => {
+      let current = node?.parentElement ?? null;
+      while (current) {
+        const overflowY = window.getComputedStyle(current).overflowY;
+        if (
+          overflowY === 'auto' ||
+          overflowY === 'scroll' ||
+          overflowY === 'hidden' ||
+          overflowY === 'clip'
+        ) {
+          return current;
+        }
+        current = current.parentElement;
+      }
+      return null;
+    };
+    const clipContainer = findClipContainer(composerFormRef.current);
+    const updatePanelLayout = () => {
+      const rect = composerFormRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const clipRect = clipContainer
+        ? clipContainer.getBoundingClientRect()
+        : { top: 0, bottom: window.innerHeight };
+      const clipTop = Math.max(0, clipRect.top);
+      const clipBottom = Math.min(window.innerHeight, clipRect.bottom);
+      const spaceAbove = rect.top - clipTop - 16;
+      const spaceBelow = clipBottom - rect.bottom - 16;
+      if (spaceAbove < 280 && spaceBelow > spaceAbove) {
+        setPanelLayout({
+          placement: 'bottom',
+          maxHeight: Math.min(380, Math.max(160, Math.floor(spaceBelow))),
+        });
+      } else {
+        setPanelLayout({
+          placement: 'top',
+          maxHeight: Math.min(380, Math.max(160, Math.floor(spaceAbove))),
+        });
+      }
+    };
+    updatePanelLayout();
+    window.addEventListener('resize', updatePanelLayout);
+    clipContainer?.addEventListener('scroll', updatePanelLayout, { passive: true });
+    return () => {
+      window.removeEventListener('resize', updatePanelLayout);
+      clipContainer?.removeEventListener('scroll', updatePanelLayout);
+    };
+  }, [composerPanel]);
   useEffect(() => {
     if (!composerPanel) return undefined;
     const handleOutsidePointerDown = (event: PointerEvent) => {
@@ -3000,6 +3059,8 @@ export function Composer({
         <div
           className={`composer-quick-panel composer-skill-picker-shell${composerPanelClosing ? ' is-closing' : ''}`}
           ref={panelRef}
+          data-placement={panelLayout.placement}
+          style={panelLayout.maxHeight ? { maxHeight: `${panelLayout.maxHeight}px` } : undefined}
           role="dialog"
           aria-label={composerPanel === 'skills' ? '技能' : '添加'}
         >

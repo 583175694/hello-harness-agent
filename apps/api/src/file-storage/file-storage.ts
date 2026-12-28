@@ -2,6 +2,14 @@ import { Inject, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import COS from 'cos-nodejs-sdk-v5';
 
+export type FileScope =
+  { sessionId: string; projectId?: never } | { projectId: string; sessionId?: never };
+function prefix(input: FileScope & { fileId: string }) {
+  return input.projectId != null
+    ? `projects/${input.projectId}/${input.fileId}`
+    : `sessions/${input.sessionId}/files/${input.fileId}`;
+}
+
 export type FileVariant = 'original' | 'preview' | 'normalized';
 type ReadUrlVariant = Exclude<FileVariant, 'normalized'>;
 
@@ -13,40 +21,45 @@ export abstract class FileStorage {
     return false;
   }
   // 写入不可变的原始图片对象。
-  abstract putOriginal(input: {
-    sessionId: string;
-    fileId: string;
-    content: Buffer;
-    contentType: string;
-  }): Promise<{ objectKey: string; etag?: string }>;
+  abstract putOriginal(
+    input: FileScope & {
+      fileId: string;
+      content: Buffer;
+      contentType: string;
+    },
+  ): Promise<{ objectKey: string; etag?: string }>;
   // 写入供预览使用的缩略图对象。
-  abstract putPreview(input: {
-    sessionId: string;
-    fileId: string;
-    content: Buffer;
-    contentType: string;
-  }): Promise<{ objectKey: string }>;
+  abstract putPreview(
+    input: FileScope & {
+      fileId: string;
+      content: Buffer;
+      contentType: string;
+    },
+  ): Promise<{ objectKey: string }>;
   // 将解析后的规范化正文保存为受控内部对象。
-  abstract putNormalized(input: {
-    sessionId: string;
-    fileId: string;
-    content: Buffer;
-    contentType: string;
-  }): Promise<{ objectKey: string }>;
+  abstract putNormalized(
+    input: FileScope & {
+      fileId: string;
+      content: Buffer;
+      contentType: string;
+    },
+  ): Promise<{ objectKey: string }>;
   // 在真正预览或发送前生成短期读取地址。
-  abstract createReadUrl(input: {
-    sessionId: string;
-    fileId: string;
-    variant: ReadUrlVariant;
-  }): Promise<string>;
+  abstract createReadUrl(
+    input: FileScope & {
+      fileId: string;
+      variant: ReadUrlVariant;
+    },
+  ): Promise<string>;
   // 删除文件对应的原图、预览图和规范化正文对象。
-  abstract deleteFile(input: { sessionId: string; fileId: string }): Promise<void>;
+  abstract deleteFile(input: FileScope & { fileId: string }): Promise<void>;
   // 重试解析时读取原始对象，由本地存储和 COS 提供统一实现。
-  abstract readObject(input: {
-    sessionId: string;
-    fileId: string;
-    variant: FileVariant;
-  }): Promise<{ content: Buffer; contentType?: string }>;
+  abstract readObject(
+    input: FileScope & {
+      fileId: string;
+      variant: FileVariant;
+    },
+  ): Promise<{ content: Buffer; contentType?: string }>;
 }
 
 @Injectable()
@@ -59,62 +72,67 @@ export class LocalFileStorage extends FileStorage {
   }
 
   // 将原图写入内存对象表，供本地开发和测试使用。
-  async putOriginal(input: {
-    sessionId: string;
-    fileId: string;
-    content: Buffer;
-    contentType: string;
-  }) {
-    const objectKey = `sessions/${input.sessionId}/files/${input.fileId}/original`;
+  async putOriginal(
+    input: FileScope & {
+      fileId: string;
+      content: Buffer;
+      contentType: string;
+    },
+  ) {
+    const objectKey = `${prefix(input)}/original`;
     this.objects.set(objectKey, input.content);
     return { objectKey };
   }
 
   // 将预览图写入内存对象表，供本地开发和测试使用。
-  async putPreview(input: {
-    sessionId: string;
-    fileId: string;
-    content: Buffer;
-    contentType: string;
-  }) {
-    const objectKey = `sessions/${input.sessionId}/files/${input.fileId}/preview`;
+  async putPreview(
+    input: FileScope & {
+      fileId: string;
+      content: Buffer;
+      contentType: string;
+    },
+  ) {
+    const objectKey = `${prefix(input)}/preview`;
     this.objects.set(objectKey, input.content);
     return { objectKey };
   }
 
   // 将规范化正文写入内存对象表，供文件工具读取。
-  async putNormalized(input: {
-    sessionId: string;
-    fileId: string;
-    content: Buffer;
-    contentType: string;
-  }) {
-    const objectKey = `sessions/${input.sessionId}/files/${input.fileId}/normalized`;
+  async putNormalized(
+    input: FileScope & {
+      fileId: string;
+      content: Buffer;
+      contentType: string;
+    },
+  ) {
+    const objectKey = `${prefix(input)}/normalized`;
     this.objects.set(objectKey, input.content);
     return { objectKey };
   }
 
   // 返回本地内容路由，不伪造外部可访问的 COS 地址。
-  async createReadUrl(input: { sessionId: string; fileId: string; variant: ReadUrlVariant }) {
+  async createReadUrl(input: FileScope & { fileId: string; variant: ReadUrlVariant }) {
     // 本地实现只作为开发和测试替身；使用相对地址以跟随 API 实际监听地址。
+    if (input.projectId)
+      return `/api/agent/projects/${input.projectId}/files/${input.fileId}/content/${input.variant}`;
     return `/api/agent/files/${input.fileId}/content/${input.variant}`;
   }
 
   // 从内存对象表读取本地对象内容。
-  async readObject(input: { sessionId: string; fileId: string; variant: FileVariant }) {
+  async readObject(input: FileScope & { fileId: string; variant: FileVariant }) {
     // 本地实现从内存对象表恢复原始字节。
     // 内存读取路径只服务本地预览和测试；生产 Adapter 使用 COS 签名 URL，
     // 不需要通过 Nest 读取文件字节。
-    const key = `sessions/${input.sessionId}/files/${input.fileId}/${input.variant}`;
+    const key = `${prefix(input)}/${input.variant}`;
     const content = this.objects.get(key);
     if (!content) throw new Error('LocalFileNotFound');
     return { content, contentType: input.variant === 'preview' ? 'image/webp' : undefined };
   }
 
   // 删除本地对象表中的原图、预览图和规范化正文。
-  async deleteFile(input: { sessionId: string; fileId: string }) {
+  async deleteFile(input: FileScope & { fileId: string }) {
     for (const variant of ['original', 'preview', 'normalized'] as const)
-      this.objects.delete(`sessions/${input.sessionId}/files/${input.fileId}/${variant}`);
+      this.objects.delete(`${prefix(input)}/${variant}`);
   }
 }
 
@@ -139,13 +157,14 @@ export class CosFileStorage extends FileStorage {
   }
 
   // 使用腾讯云 COS 写入原始图片。
-  async putOriginal(input: {
-    sessionId: string;
-    fileId: string;
-    content: Buffer;
-    contentType: string;
-  }): Promise<{ objectKey: string; etag?: string }> {
-    const objectKey = this.key(input.sessionId, input.fileId, 'original');
+  async putOriginal(
+    input: FileScope & {
+      fileId: string;
+      content: Buffer;
+      contentType: string;
+    },
+  ): Promise<{ objectKey: string; etag?: string }> {
+    const objectKey = this.key(input, 'original');
     const result = await this.client.putObject({
       Bucket: this.bucket,
       Region: this.region,
@@ -157,13 +176,14 @@ export class CosFileStorage extends FileStorage {
   }
 
   // 使用腾讯云 COS 写入预览缩略图。
-  async putPreview(input: {
-    sessionId: string;
-    fileId: string;
-    content: Buffer;
-    contentType: string;
-  }): Promise<{ objectKey: string }> {
-    const objectKey = this.key(input.sessionId, input.fileId, 'preview');
+  async putPreview(
+    input: FileScope & {
+      fileId: string;
+      content: Buffer;
+      contentType: string;
+    },
+  ): Promise<{ objectKey: string }> {
+    const objectKey = this.key(input, 'preview');
     await this.client.putObject({
       Bucket: this.bucket,
       Region: this.region,
@@ -175,13 +195,14 @@ export class CosFileStorage extends FileStorage {
   }
 
   // 使用腾讯云 COS 保存解析后的规范化正文。
-  async putNormalized(input: {
-    sessionId: string;
-    fileId: string;
-    content: Buffer;
-    contentType: string;
-  }): Promise<{ objectKey: string }> {
-    const objectKey = this.key(input.sessionId, input.fileId, 'normalized');
+  async putNormalized(
+    input: FileScope & {
+      fileId: string;
+      content: Buffer;
+      contentType: string;
+    },
+  ): Promise<{ objectKey: string }> {
+    const objectKey = this.key(input, 'normalized');
     await this.client.putObject({
       Bucket: this.bucket,
       Region: this.region,
@@ -193,43 +214,40 @@ export class CosFileStorage extends FileStorage {
   }
 
   // 为 COS 私有对象生成五分钟有效的签名读取地址。
-  async createReadUrl(input: {
-    sessionId: string;
-    fileId: string;
-    variant: ReadUrlVariant;
-  }): Promise<string> {
+  async createReadUrl(
+    input: FileScope & {
+      fileId: string;
+      variant: ReadUrlVariant;
+    },
+  ): Promise<string> {
     return this.client.getObjectUrl({
       Bucket: this.bucket,
       Region: this.region,
-      Key: this.key(
-        input.sessionId,
-        input.fileId,
-        input.variant === 'original' ? 'original' : 'preview',
-      ),
+      Key: this.key(input, input.variant === 'original' ? 'original' : 'preview'),
       Sign: true,
       Expires: 300,
     });
   }
 
   // 删除 COS 中同一文件的原图、预览图和规范化正文。
-  async deleteFile(input: { sessionId: string; fileId: string }): Promise<void> {
+  async deleteFile(input: FileScope & { fileId: string }): Promise<void> {
     await Promise.all(
       (['original', 'preview', 'normalized'] as const).map((variant) =>
         this.client.deleteObject({
           Bucket: this.bucket,
           Region: this.region,
-          Key: this.key(input.sessionId, input.fileId, variant),
+          Key: this.key(input, variant),
         }),
       ),
     );
   }
 
-  async readObject(input: { sessionId: string; fileId: string; variant: FileVariant }) {
+  async readObject(input: FileScope & { fileId: string; variant: FileVariant }) {
     // COS 读取只返回字节，不向业务层暴露对象地址。
     const result = await this.client.getObject({
       Bucket: this.bucket,
       Region: this.region,
-      Key: this.key(input.sessionId, input.fileId, input.variant),
+      Key: this.key(input, input.variant),
     });
     const body = result.Body;
     if (!body) throw new Error('CosFileNotFound');
@@ -240,7 +258,7 @@ export class CosFileStorage extends FileStorage {
   }
 
   // 按 Session、文件和版本生成服务端控制的对象 key。
-  private key(sessionId: string, fileId: string, variant: FileVariant): string {
-    return `sessions/${sessionId}/files/${fileId}/${variant}`;
+  private key(input: FileScope & { fileId: string }, variant: FileVariant): string {
+    return `${prefix(input)}/${variant}`;
   }
 }

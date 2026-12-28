@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
+  Archive,
   BarChart3,
   Check,
   ChevronDown,
@@ -23,6 +24,7 @@ import type {
   McpPatchServerRequest,
   McpServerView,
   McpUpdateServerRequest,
+  ProjectView,
 } from '@harness/agent-protocol';
 import { AccountSection } from '../../auth/account-section';
 import { copyTextToClipboard } from '../../../lib/clipboard';
@@ -55,6 +57,7 @@ import {
 } from './mcp-settings-shared';
 import { mcpDegradedActionHint } from './mcp-status';
 import { McpToolFilter } from './mcp-tool-filter';
+import { ArchivedProjectsSection } from './archived-projects-section';
 import { MemorySettingsSection } from './memory-settings-section';
 import { UsageSettingsSection } from './usage-settings-section';
 import {
@@ -64,7 +67,7 @@ import {
 } from '../model/landing-landscape-preference';
 import { LandingLandscapeArt } from './landing-landscape-art';
 
-type SettingsSection = 'general' | 'mcp' | 'memory' | 'usage';
+type SettingsSection = 'general' | 'mcp' | 'memory' | 'usage' | 'archived-projects';
 
 type SettingsDialogProps = {
   open: boolean;
@@ -73,6 +76,8 @@ type SettingsDialogProps = {
   onAuthUserChange?: (user: AuthUserView) => void;
   onLogout?: () => void;
   onRequestLogin?: () => void;
+  onProjectsChanged?: () => void;
+  onOpenProject?: (project: ProjectView) => void;
 };
 
 const emptyForm: McpCreateServerRequest = {
@@ -246,6 +251,8 @@ export function SettingsDialog({
   onAuthUserChange,
   onLogout,
   onRequestLogin,
+  onProjectsChanged,
+  onOpenProject,
 }: SettingsDialogProps) {
   const { preference: theme, setTheme: onThemeChange } = useThemeControls();
   const { fontSize: contentFontSize, setFontSize: onContentFontSizeChange } =
@@ -491,6 +498,19 @@ export function SettingsDialog({
                 <BarChart3 size={16} aria-hidden="true" />
                 <span>用量</span>
               </button>
+              <button
+                type="button"
+                className={`settings-dialog__nav-cell${section === 'archived-projects' ? ' is-active' : ''}`}
+                aria-current={section === 'archived-projects' ? 'true' : undefined}
+                onClick={() => {
+                  setSection('archived-projects');
+                  setMcpFormMode(null);
+                  setError(null);
+                }}
+              >
+                <Archive size={16} aria-hidden="true" />
+                <span>归档项目</span>
+              </button>
             </div>
           </nav>
 
@@ -694,6 +714,17 @@ export function SettingsDialog({
               {section === 'memory' ? <MemorySettingsSection authUser={authUser} /> : null}
 
               {section === 'usage' ? <UsageSettingsSection authUser={authUser} /> : null}
+
+              {section === 'archived-projects' ? (
+                <ArchivedProjectsSection
+                  authUser={authUser}
+                  onProjectsChanged={onProjectsChanged}
+                  onOpenProject={(project) => {
+                    onOpenChange(false);
+                    onOpenProject?.(project);
+                  }}
+                />
+              ) : null}
 
               {section === 'mcp' ? (
                 <div className="settings-dialog__mcp-page">

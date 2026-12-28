@@ -66,12 +66,54 @@ describe('auth isolation (AUTH_MODE=required)', () => {
 
   it('prevents cross-user session access', async () => {
     const agentA = await loginAgent('user-a@test.local', '111111');
-    const created = await agentA.post('/api/agent/sessions').send({ title: '__test__隔离A' }).expect(201);
+    const created = await agentA
+      .post('/api/agent/sessions')
+      .send({ title: '__test__隔离A' })
+      .expect(201);
     const sessionId = created.body.session.id as string;
 
     const agentB = await loginAgent('user-b@test.local', '222222');
     await agentB.get(`/api/agent/sessions/${sessionId}`).expect(404);
 
     await agentA.delete(`/api/agent/sessions/${sessionId}`).expect(200);
+  });
+
+  it('keeps project sessions and all file endpoints private to the owner', async () => {
+    const a = await loginAgent('user-a@test.local', '111111');
+    const b = await loginAgent('user-b@test.local', '222222');
+    const { body: p } = await a
+      .post('/api/agent/projects')
+      .send({ name: '__test__ private' })
+      .expect(201);
+    const root = '/api/agent/projects/' + p.id;
+    const {
+      body: { session },
+    } = await a
+      .post(root + '/sessions')
+      .send({ title: '__test__ private' })
+      .expect(201);
+    const { body: f } = await a
+      .post(root + '/files')
+      .attach('file', Buffer.from('private'), 'note.txt')
+      .expect(201);
+    await b.get(root).expect(404);
+    await b.get(root + '/sessions').expect(404);
+    await b.get('/api/agent/sessions/' + session.id).expect(404);
+    await b.get(root + '/files/' + f.id + '/content/original').expect(404);
+    await b.get(root + '/files/' + f.id + '/content/preview').expect(404);
+    await b.delete(root + '/files/' + f.id).expect(404);
+    await b.post(root + '/files/' + f.id + '/retry').expect(404);
+    await b.patch(root).send({ name: 'overwrite' }).expect(404);
+    await b.get(root+'/artifacts').expect(404);
+    await b.get(root+'/sessions/'+session.id+'/sources').expect(404);
+    await b.post('/api/agent/sessions/'+session.id+'/project').send({projectId:null}).expect(404);
+    await b.post(root+'/files/from-session').send({sessionId:session.id,fileId:f.id,idempotencyKey:'private'}).expect(404);
+    await b.delete(root).expect(404);
+    await a.delete(root + '/files/' + f.id).expect(202);
+    const {body:task}=await a.delete(root).expect(202);
+    await b.get('/api/agent/project-deletions/'+task.deletionId).expect(404);
+    await b.post('/api/agent/project-deletions/'+task.deletionId+'/retry').expect(404);
+    await a.get('/api/agent/project-deletions/'+task.deletionId).expect(200);
+    await prisma.fileCleanupTask.deleteMany({ where: { scopeKind: 'project', scopeId: p.id } });
   });
 });

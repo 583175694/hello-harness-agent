@@ -3745,6 +3745,7 @@ summary:focus-visible,
   width: auto;
   max-height: min(380px, 52vh);
   overflow: auto;
+  overscroll-behavior: contain;
   padding: 9px 10px;
   border: 1px solid var(--theme-border-subtle);
   border-radius: 16px;
@@ -3752,6 +3753,10 @@ summary:focus-visible,
   box-shadow: var(--h-elevation-panel);
   opacity: 1;
   transition: opacity 150ms ease-out;
+}
+.composer-quick-panel[data-placement='bottom'] {
+  top: calc(100% + 8px);
+  bottom: auto;
 }
 .composer-quick-panel.is-closing {
   opacity: 0;
@@ -3785,10 +3790,17 @@ summary:focus-visible,
     transform: translateY(5px) scale(.985);
     transition: opacity 140ms ease-in, transform 140ms ease-in;
   }
+  .composer-quick-panel[data-placement='bottom'].is-closing {
+    transform: translateY(-5px) scale(.985);
+  }
   @starting-style {
     .composer-quick-panel {
       opacity: 0;
       transform: translateY(6px) scale(.985);
+    }
+    .composer-quick-panel[data-placement='bottom'] {
+      opacity: 0;
+      transform: translateY(-6px) scale(.985);
     }
   }
 }

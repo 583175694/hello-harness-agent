@@ -1,3 +1,6 @@
+import {mkdir} from 'node:fs/promises';
+import {mountDirectory,projectPath,removeMount,writeMount} from './project-mount';
+import {sandboxStageFailed} from './sandbox-error';
 import { Sandbox, type NetworkRule } from '@alibaba-group/opensandbox';
 import { buildEgressBoostRules, sandboxLimits } from './sandbox-config';
 import {
@@ -54,8 +57,13 @@ function buildShellCommand(input: SandboxCommandInput): string {
 export class OpenSandboxSession implements SandboxSession {
   constructor(
     readonly id: string,
-    private readonly handle: OpenSandboxHandle,
+    private readonly handle: OpenSandboxHandle, readonly mountId?:string,
   ) {}
+
+  async stageProject(fileId:string,name:string,data:Buffer){
+    if(!this.mountId)throw sandboxStageFailed('未启用受保护的只读挂载，无法加载项目资料。');
+    await writeMount(this.mountId,fileId,name,data);
+  }
 
   async execute(input: SandboxCommandInput): Promise<SandboxCommandResult> {
     const started = Date.now();
@@ -209,7 +217,7 @@ export class OpenSandboxProvider implements SandboxProvider {
     return sandboxUnavailable(detail);
   }
 
-  async connect(input: { providerSandboxId: string }): Promise<SandboxSession> {
+  async connect(input: { mountId?:string|null; providerSandboxId: string }): Promise<SandboxSession> {
     try {
       const handle = await Sandbox.connect({
         sandboxId: input.providerSandboxId,
@@ -220,15 +228,19 @@ export class OpenSandboxProvider implements SandboxProvider {
           useServerProxy: true,
         },
       });
-      return new OpenSandboxSession(handle.id, handle);
+      return new OpenSandboxSession(handle.id, handle,input.mountId??undefined);
     } catch (error) {
       throw this.unavailable(error);
     }
   }
 
   async create(input: CreateSandboxInput): Promise<SandboxSession> {
+    const mountId=process.env.SANDBOX_PROJECT_MOUNT_ROOT?crypto.randomUUID():undefined;
+    const path=mountId?await mountDirectory(mountId):undefined;
+    if(path)await mkdir(path,{mode:0o755});
     try {
       const handle = await Sandbox.create({
+        ...(path?{volumes:[{name:'project',host:{path},mountPath:projectPath,readOnly:true}]}:{}),
         connectionConfig: {
           domain: this.config.domain,
           apiKey: this.config.apiKey,
@@ -245,8 +257,18 @@ export class OpenSandboxProvider implements SandboxProvider {
         metadata: input.metadata,
       });
       await handle.files.createDirectories([{ path: '/workspace' }]).catch(() => undefined);
-      return new OpenSandboxSession(handle.id, handle);
+      const session=new OpenSandboxSession(handle.id,handle,mountId);
+      if(mountId){
+        // 在运行任何用户脚本前验证内核挂载标志。不能仅依赖 chmod。
+        const check=await session.execute({cwd:'/workspace',timeoutMs:5000,command:`awk '$5=="/workspace/project" && $6 ~ /^ro(,|$)/ {found=1} END {exit !found}' /proc/self/mountinfo`}).catch(()=>null);
+        if(check?.exitCode!==0){
+          await removeMount(mountId);
+          return new OpenSandboxSession(handle.id,handle);
+        }
+      }
+      return session;
     } catch (error) {
+      await removeMount(mountId);
       throw this.unavailable(error);
     }
   }

@@ -56,6 +56,7 @@ export const persistedMessageSchema = z.object({
 
 // 定义侧栏展示所需的稳定会话摘要。
 export const sessionSummarySchema = z.object({
+  projectId: z.string().nullable().optional(),
   id: z.string().min(1),
   title: z.string().min(1).max(AGENT_PROTOCOL_LIMITS.sessionTitleMaxLength),
   status: z.literal('active'),

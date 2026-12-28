@@ -39,6 +39,8 @@ export type SandboxFileStat = {
 
 export interface SandboxSession {
   readonly id: string;
+  readonly mountId?:string;
+  stageProject?(fileId:string,name:string,data:Buffer):Promise<void>;
   execute(input: SandboxCommandInput): Promise<SandboxCommandResult>;
   upload(input: { path: string; data: Uint8Array; mode?: number }): Promise<void>;
   stat(input: { path: string }): Promise<SandboxFileStat>;
@@ -48,7 +50,7 @@ export interface SandboxSession {
 
 export interface SandboxProvider {
   create(input: CreateSandboxInput): Promise<SandboxSession>;
-  connect?(input: { providerSandboxId: string }): Promise<SandboxSession>;
+  connect?(input: { mountId?:string|null; providerSandboxId: string }): Promise<SandboxSession>;
 }
 
 export const SANDBOX_PROVIDER = Symbol('SANDBOX_PROVIDER');

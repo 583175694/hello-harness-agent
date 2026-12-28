@@ -88,17 +88,20 @@ export function ComposerSkillPickerShell({
   listRef,
   children,
   footer,
+  placement,
   className = '',
 }: {
   title?: string;
   listRef?: RefObject<HTMLDivElement | null>;
   children: React.ReactNode;
   footer?: React.ReactNode;
+  placement?: 'top' | 'bottom';
   className?: string;
 }) {
   return (
     <div
       className={`composer-quick-panel composer-typeahead-panel composer-skill-picker${className ? ` ${className}` : ''}`}
+      data-placement={placement}
       role="listbox"
       aria-label={title}
     >

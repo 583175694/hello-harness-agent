@@ -387,7 +387,11 @@ describe('SessionsService search', () => {
     expect(prisma.session.findMany).not.toHaveBeenCalled();
     expect(prisma.message.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { sessionId: 's-1', content: { contains: 'redis', mode: 'insensitive' } },
+        where: {
+          sessionId: 's-1',
+          userId: 'user-1',
+          content: { contains: 'redis', mode: 'insensitive' },
+        },
         orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       }),
     );

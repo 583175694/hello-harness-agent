@@ -1,3 +1,4 @@
+import { ProjectsRepository } from '../projects/projects.repository';
 import {
   BadGatewayException,
   Inject,
@@ -130,11 +131,7 @@ function abortRunError(): Error {
 const TOOL_CANCELLATION_GRACE_MS = 5_000;
 
 export type EvidenceScope =
-  | 'empty'
-  | 'snippets_only'
-  | 'unavailable'
-  | 'partial_excerpts'
-  | 'matched_passages';
+  'empty' | 'snippets_only' | 'unavailable' | 'partial_excerpts' | 'matched_passages';
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -207,12 +204,15 @@ export class AgentRuntimeService {
     @Optional()
     @Inject(AGENT_EXTENSION_REGISTRY)
     private readonly extensions?: ExtensionRegistry,
+    @Optional() @Inject(ProjectsRepository) private readonly projects?: ProjectsRepository,
   ) {}
 
   private readonly planHandler = new PlanHandler();
 
   // 执行受通用调用上限约束的模型-工具循环，并输出供应商无关的 Runtime 事件。
   async *run(input: AgentRuntimeInput): AsyncGenerator<AgentRuntimeEvent> {
+    const project = await this.projects?.snapshot(input.userId, input.sessionId, input.runId);
+    input = { ...input, project };
     const configuredModel = getConfiguredModel(input.model);
     const omitActivatedFromDefinitions = Boolean(
       configuredModel?.api === 'responses' && configuredModel.supportsNativeToolSearch,
@@ -296,9 +296,12 @@ export class AgentRuntimeService {
     let frozenMemoryQuery: string | undefined;
     let frozenMemories: MemoryContextInput[] | undefined;
     const memoryQueryEmbedCache = new Map<string, number[]>();
-    const userMemoryEnabled = this.memoryRetriever?.isUserMemoryEnabled
-      ? await this.memoryRetriever.isUserMemoryEnabled(input.userId)
-      : true;
+    let userMemoryEnabled =
+      project && !project.useUserMemory
+        ? false
+        : this.memoryRetriever?.isUserMemoryEnabled
+          ? await this.memoryRetriever.isUserMemoryEnabled(input.userId)
+          : true;
     // 同 Run 只读工具幂等去重缓存（含同批 in-flight 复用；仅保留成功结果）。
     const runReadOnlyDedupCache = new Map<string, Promise<ToolExecutionResult<unknown>>>();
     // Runtime 仅保留最新计划，用于事件发布和下一轮只读上下文。
@@ -401,7 +404,11 @@ export class AgentRuntimeService {
               ...(this.toolExposure.shouldInjectToolSearch({ deferredCount, toolPhase })
                 ? [this.toolExposure.toolSearchDefinition()]
                 : []),
-            ].filter((tool) => userMemoryEnabled || tool.name !== AGENT_TOOL_NAMES.memoryWrite),
+            ].filter(
+              (tool) =>
+                ((tool.name !== AGENT_TOOL_NAMES.listProjectFiles && tool.name !== AGENT_TOOL_NAMES.stageProjectFiles) || !!project) &&
+                ((!project && userMemoryEnabled) || tool.name !== AGENT_TOOL_NAMES.memoryWrite),
+            ),
             toolPhase,
           );
       // 每次模型尝试都重新收集文本、工具调用和结束原因，污染重试不得混入上一轮内容。
@@ -410,7 +417,22 @@ export class AgentRuntimeService {
       try {
         lastMemoryTrace = undefined;
         roundMemories = undefined;
-        if (userMemoryEnabled && this.memoryRetriever && this.memoryConfig?.readEnabled && input.runId) {
+        if (
+          project &&
+          userMemoryEnabled &&
+          (!(await this.projects?.memoryAllowed(input.userId, project.projectId)) ||
+            !(await this.memoryRetriever?.isUserMemoryEnabled(input.userId)))
+        ) {
+          userMemoryEnabled = false;
+          frozenMemoryQuery = undefined;
+          frozenMemories = undefined;
+        }
+        if (
+          userMemoryEnabled &&
+          this.memoryRetriever &&
+          this.memoryConfig?.readEnabled &&
+          input.runId
+        ) {
           const retriever = this.memoryRetriever;
           const { last, prev } = this.extractRecentUserTexts(messages);
           const query = composeMemoryRetrievalQuery(last, prev);
@@ -471,6 +493,7 @@ export class AgentRuntimeService {
                 ? { mcpInstructions: input.mcpSnapshot.serverInstructions }
                 : {}),
               skills: selectedSkills,
+              project,
               ...(roundMemories?.length ? { memories: roundMemories } : {}),
             })
           : { messages, estimatedInputTokens: 0, promptBudget: null, compactionTriggered: false };
@@ -495,7 +518,8 @@ export class AgentRuntimeService {
         }
         if (
           error instanceof Error &&
-          (error.message === 'CONTEXT_BUDGET_EXCEEDED' ||
+          (error.message === 'PROJECT_BUDGET_EXCEEDED' ||
+            error.message === 'CONTEXT_BUDGET_EXCEEDED' ||
             error.message === 'FILE_CONTEXT_TOO_LARGE')
         ) {
           const code =
@@ -510,7 +534,9 @@ export class AgentRuntimeService {
             {
               code,
               detail:
-                error.message === 'FILE_CONTEXT_TOO_LARGE'
+                error.message === 'PROJECT_BUDGET_EXCEEDED'
+                  ? '项目指令超出预算，请缩短指令或切换模型。'
+                  : error.message === 'FILE_CONTEXT_TOO_LARGE'
                   ? '文件内容与当前历史合计超过模型上下文预算。单个文件过大时请压缩或拆分后重试；若是历史累积导致，请新建会话继续。'
                   : '当前上下文超过模型预算，无法在保留必要内容后继续执行。',
             },
@@ -528,6 +554,19 @@ export class AgentRuntimeService {
         this.context.applyCollapsedToolPointers(messages, compiled.messages);
       }
       const roundMessages = compiled.messages;
+      // 项目指令及资料正文不复制到每轮调试快照或追踪系统。
+      const debugMessages = project
+        ? roundMessages.map((m) => {
+            if (
+              m.role === 'system' &&
+              typeof m.content === 'string' &&
+              m.content.startsWith('<project_context>')
+            ) {
+              return { ...m, content: `[project_context v${project.contextVersion}]` };
+            }
+            return m.role === 'tool' ? { ...m, content: '[项目工具结果已省略]' } : m;
+          })
+        : roundMessages;
       let textDeltas: string[] = [];
       let reasoningDeltas: string[] = [];
       let calls: ModelToolCall[] = [];
@@ -589,7 +628,7 @@ export class AgentRuntimeService {
           'harness.final_response_only': finalResponseOnly,
           'harness.tool_count': definitions?.length ?? 0,
           'harness.exposed_tool_names': definitions?.map((d) => d.name).join(',') || undefined,
-          ...(this.tracing.shouldCaptureContent()
+          ...(!input.project && this.tracing.shouldCaptureContent()
             ? {
                 ...flattenOpenInferenceMessages(
                   'llm.input_messages',
@@ -784,7 +823,7 @@ export class AgentRuntimeService {
           'harness.compaction_triggered': compiled.compactionTriggered,
           'harness.reasoning_chars': reasoningDeltas.join('').length,
           'harness.tool_call_count': calls.length,
-          ...(this.tracing.shouldCaptureContent()
+          ...(!input.project && this.tracing.shouldCaptureContent()
             ? {
                 'output.value': this.tracing.sanitize(roundContent || roundResponse),
                 ...flattenOpenInferenceMessages(
@@ -816,7 +855,7 @@ export class AgentRuntimeService {
             promptBudget: compiled.promptBudget,
             compactionTriggered: compiled.compactionTriggered,
             finalResponseOnly,
-            messages: structuredClone(roundMessages),
+            messages: structuredClone(debugMessages),
             response: structuredClone(roundResponse),
             tools: structuredClone(definitions ?? []),
             ...(input.mcpSnapshot
@@ -2209,6 +2248,10 @@ export class AgentRuntimeService {
       const resolvedName = this.tools.resolveName(call.name);
       const approvalPolicy = this.approvalPolicy(call.name, toolRegistryContext);
       const dedupKey =
+        !(
+          input.project &&
+          (this.isFileTool(resolvedName) || resolvedName === AGENT_TOOL_NAMES.listProjectFiles || resolvedName === AGENT_TOOL_NAMES.stageProjectFiles)
+        ) &&
         runReadOnlyDedupCache &&
         isRunDedupEligibleTool(resolvedName, approvalPolicy, {
           mcpReadOnlyHint: mcpEntry?.readOnlyHint,
@@ -2231,6 +2274,7 @@ export class AgentRuntimeService {
             runId: input.runId,
             messageId: input.messageId,
             toolCallId: call.id,
+            projectId: input.project?.projectId,
             ...(latestUserMessage ? { latestUserMessage } : {}),
             ...(bashEgressBoost ? { bashEgressBoost: true } : {}),
           },
@@ -2242,6 +2286,19 @@ export class AgentRuntimeService {
         }
         try {
           result = await execPromise;
+          if (
+            result.status === 'succeeded' &&
+            input.project &&
+            input.runId &&
+            this.isFileTool(resolvedName)
+          ) {
+            const id = (toolInput as { fileId?: string }).fileId;
+            if (id && input.project.files.some((f) => f.fileId === id))
+              await this.projects?.db.agentRun.update({
+                where: { id: input.runId },
+                data: { readProjectFileIds: { push: id } },
+              });
+          }
           // Coalesce in-flight calls, but do not retain full results when policy requires inflight-only.
           if (dedupKey && runReadOnlyDedupCache && (inflightOnlyCache || result.status !== 'succeeded')) {
             runReadOnlyDedupCache.delete(dedupKey);
@@ -2395,7 +2452,7 @@ export class AgentRuntimeService {
       'harness.tool_status': result.status,
       'harness.dedup_hit': dedupHit,
       ...(result.status !== 'succeeded' ? { 'harness.error_code': result.error.code } : {}),
-      ...(this.tracing.shouldCaptureContent() && captureToolOutputTrace
+      ...(!input.project && this.tracing.shouldCaptureContent() && captureToolOutputTrace
         ? { 'output.value': this.tracing.sanitize(candidateContent) }
         : {}),
     });
@@ -2431,7 +2488,7 @@ export class AgentRuntimeService {
           'tool.name': call.name,
           'harness.tool_call_id': call.id,
           'harness.round': modelRounds,
-          ...(this.tracing.shouldCaptureContent()
+          ...(!input.project && this.tracing.shouldCaptureContent()
             ? { 'input.value': this.tracing.sanitize(toolInput) }
             : {}),
         },

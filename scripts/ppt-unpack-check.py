@@ -19,6 +19,8 @@ import json
 import re
 import sys
 import zipfile
+import xml.etree.ElementTree as ET
+import posixpath
 from collections import Counter
 from html.parser import HTMLParser
 from pathlib import Path
@@ -102,6 +104,7 @@ class _SlideCjkParser(HTMLParser):
         self._slide_depth = 0
         self._hidden_depth = 0
         self._skip_depth = 0
+        self.pages: list[list[str]] = []
         self.expected: Counter = Counter()
         self.outside_count = 0
 
@@ -119,6 +122,8 @@ class _SlideCjkParser(HTMLParser):
         )
         d_skip = 1 if tag_lower in SKIP_TEXT_TAGS else 0
         self._stack.append((tag_lower, d_slide, d_hidden, d_skip))
+        if d_slide and not self._slide_depth:
+            self.pages.append([])
         self._slide_depth += d_slide
         self._hidden_depth += d_hidden
         self._skip_depth += d_skip
@@ -142,6 +147,8 @@ class _SlideCjkParser(HTMLParser):
     def handle_data(self, data: str) -> None:
         if self._skip_depth > 0 or self._hidden_depth > 0:
             return
+        if self._slide_depth > 0:
+            self.pages[-1].append(data)
         chars = CJK_RE.findall(data)
         if not chars:
             return
@@ -151,7 +158,7 @@ class _SlideCjkParser(HTMLParser):
             self.outside_count += len(chars)
 
 
-def html_cjk_metrics(*, path: Path | None = None, source: str | None = None) -> tuple[Counter, int]:
+def parse_slides(*, path: Path | None = None, source: str | None = None) -> _SlideCjkParser:
     if (path is None) == (source is None):
         raise ValueError("provide exactly one of path or source")
     if path is not None:
@@ -162,7 +169,42 @@ def html_cjk_metrics(*, path: Path | None = None, source: str | None = None) -> 
     parser = _SlideCjkParser(hidden_classes(styles))
     parser.feed(source)
     parser.close()
+    return parser
+
+
+def html_cjk_metrics(*, path: Path | None = None, source: str | None = None) -> tuple[Counter, int]:
+    parser = parse_slides(path=path, source=source)
     return parser.expected, parser.outside_count
+
+
+def page_content_issues(pages: list[list[str]], slide_xml: list[str]) -> list[dict]:
+    """Page-local warning only. A text run may intentionally become an image."""
+    def tokens(text: str) -> Counter:
+        return Counter(re.findall(r'[+-]?\d+(?:[,.]\d+)*%?|[\u3400-\u9fff]',
+                                  text.replace('−', '-').replace('％', '%')))
+
+    issues = []
+    for i, (parts, xml) in enumerate(zip(pages, slide_xml), 1):
+        expected = tokens(' '.join(parts))
+        actual = tokens(' '.join(unescape(run) for run in RUN_RE.findall(xml)))
+        missing = expected - actual
+        if missing:
+            issues.append(dict(page=i, missingCount=sum(missing.values()), examples=list(missing)[:6]))
+    return issues
+
+
+def order_slides(archive: zipfile.ZipFile, presentation: str, names: list[str]) -> list[str]:
+    # The display order is defined by sldIdLst, not slide1, slide10, slide2.
+    rels = 'ppt/_rels/presentation.xml.rels'
+    if rels in archive.namelist():
+        targets = {r.get('Id'): posixpath.normpath(posixpath.join('ppt', r.get('Target', ''))).lstrip('/')
+                   for r in ET.fromstring(archive.read(rels))}
+        ids = ET.fromstring(presentation).findall('./{*}sldIdLst/{*}sldId')
+        order = [targets.get(next((v for k, v in node.attrib.items() if k.endswith('}id')), ''), '')
+                 for node in ids]
+        if sorted(order) == sorted(names):
+            return order
+    return sorted(names, key=lambda name: int(Path(name).stem[5:]))
 
 
 def html_cjk(path: Path) -> Counter:
@@ -177,8 +219,9 @@ def check(pptx: Path, html: Path | None) -> dict:
         if not slides:
             raise SystemExit(f"no slides found in {pptx}")
 
-        xml = "".join(archive.read(name).decode("utf-8", "replace") for name in slides)
         presentation = archive.read("ppt/presentation.xml").decode("utf-8", "replace")
+        slide_xml = [archive.read(name).decode("utf-8", "replace") for name in order_slides(archive, presentation, slides)]
+        xml = "".join(slide_xml)
 
     runs = [unescape(match) for match in RUN_RE.findall(xml)]
     typefaces = Counter(TYPE_RE.findall(xml))
@@ -202,7 +245,9 @@ def check(pptx: Path, html: Path | None) -> dict:
     }
 
     if html is not None:
-        expected, outside = html_cjk_metrics(path=html)
+        parser = parse_slides(path=html)
+        expected, outside = parser.expected, parser.outside_count
+        result["pageContentIssues"] = page_content_issues(parser.pages, slide_xml)
         produced = Counter(CJK_RE.findall("".join(runs)))
         total = sum(expected.values())
         missing = sum(max(0, count - produced.get(char, 0)) for char, count in expected.items())
@@ -240,6 +285,8 @@ def check(pptx: Path, html: Path | None) -> dict:
 
 
 def run_selftest() -> None:
+    swapped = page_content_issues([['甲 −12.5%'], ['乙 10']], ['<a:t>乙 +12.5%</a:t>', '<a:t>甲 10</a:t>'])
+    assert [i['page'] for i in swapped] == [1, 2] and '-12.5%' in swapped[0]['examples']
     sample = """
     <html><body>
       <section class="slide"><p>幻灯片正文甲乙丙</p></section>

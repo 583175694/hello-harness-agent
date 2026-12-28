@@ -6,7 +6,7 @@
 
 ```text
 路径 A（结构化模板）：ppt_export(deckPlan)
-  └─> @harness/ai-ppt buildDeck() → 6 种标准版式 + 12 套主题 → HTML + PPTX
+  └─> @harness/ai-ppt buildDeck() → 6 种标准版式 + 3 套主题 → HTML + PPTX
 
 路径 B（自定义排版）：create_file(contentMode="html") → ppt_export(htmlFileId)
   └─> @harness/ai-ppt exportHtmlFile() → DOM 兼容预处理 + SVG 光栅化 + 媒体内联 → PPTX
@@ -21,10 +21,13 @@
 | 项 | 现网契约 / 实现 | 说明 |
 | --- | --- | --- |
 | **工具归属** | `ppt_export` 属于 **Delivery Phase**，`timeoutMs = 180_000` | `bash.tool.ts` 拦截 `python-pptx`，强制走 `ai-ppt-html` + `ppt_export` |
-| **12 套内置主题** | `honey-orange-memo`、`pine-green-strategy`、`black-gold-ledger`、`rice-paper-annual`、`wine-red-data`、`marine-blue-research`、`ebony-ledger`、`cobalt-brand`、`teal-academic`、`warm-clay-impact`、`indigo-diligence`、`moss-transform` | 定义于 `packages/ai-ppt/src/data/themes.ts`，Web 模板库直接预览选用 |
+| **3 套内置主题** | 松墨咨询研究（`field-study`）、原物产品发布（`object-launch`）、蓝印经营季报（`quarterly-review`） | `packages/ai-ppt/src/data/themes.ts` 注册主题，`premium-guidance.ts` 提供专属排版要求 |
+| **首页预览** | 选择模板打开逐页预览，确认后应用。取消保留原选择。自由风格直接选用 | 每套 10 页静态 WebP，来自同名样稿。预览不请求模型，也不限定生成页数 |
 | **图表与图片** | `src/charts/{render-svg-chart,render-svg-diagram,icons,materialize}.ts` + `rasterize-svgs.ts` + `inline-media-images.ts` + `prepare-images.ts` | SVG 转光栅保兼容；联动 `image_search` 本地媒体缓存内联 |
 | **DOM 与导出后处理** | `composite-borders.ts`、`dom-compat-fixes.ts`、`pseudo-counters.ts`、`text-fit-fixes.ts`、`postprocess-pptx.ts` | 兼容 WPS / PowerPoint 排版差异 |
 | **预检与 Critic** | `preflight/{f0-env,f1-static,f1-overflow,lint-html,visual-audit}.ts` + `ppt-visual-critic.ts`（`deepseek-flash` VLM, `15_000ms` 超时） | 硬门禁未过返回 `status=degraded`（不伪报成功） |
+
+自由风格（`freestyle`）不注入模板要求。已下线的主题不再提供专属指引，历史成品可继续查看，重新渲染未知主题的结构化计划会回退到默认样式。
 
 ## 3. 关键工程取舍与边界坑点
 
@@ -43,3 +46,5 @@
 
 - **环境变量**：`PPT_VISUAL_CRITIC_ENABLED`（设为 `0` 关闭 VLM 审校）、`OPENAI_API_KEY`。
 - **E2E 与校验脚本**：`scripts/ai-ppt-e2e.mts`、`scripts/ai-ppt-e2e-docker.sh`、`scripts/ppt-unpack-check.py`、`packages/ai-ppt` 单测。
+- **维护预览**：构建 `@harness/ai-ppt` 后，在仓库根目录执行 `node scripts/ppt-gallery.mjs`。用 Chrome 和 ImageMagick 从三套样稿生成 WebP 和页数清单，一并更新前端资源。
+- **验证设计与导出**：`scripts/ppt-live.mjs` 使用真实模型和模拟简报，`scripts/ppt-fidelity.mjs` 对照 HTML、转换副本与 LibreOffice 回渲结果。像素误差只反映同一份稿件的画面差异，还需核对内容、缺字和图表。历次调研与实测见[归档索引](./archive/README.md)。

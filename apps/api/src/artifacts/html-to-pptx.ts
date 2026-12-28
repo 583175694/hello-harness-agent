@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import type { BuildDeckResult } from '@harness/ai-ppt';
+import { loadPptPackage } from './load-ppt-package';
 import { runPptVisualCritic } from './ppt-visual-critic';
 
 /** 与 @harness/ai-ppt 的 exportHtmlFileToPptx 保持结构兼容。 */
@@ -70,27 +71,22 @@ export async function runWithPptExportSlot<T>(
   }
 }
 
-/**
- * `@harness/ai-ppt` is ESM while the API compiles to CommonJS. A static import
- * would be rewritten to require() and fail at boot, so resolve it at call time.
- * `new Function` keeps TypeScript from down-levelling this genuinely dynamic import.
- */
-export async function loadDefaultHtmlFileExporter(): Promise<
-  typeof import('@harness/ai-ppt').exportHtmlFileToPptx
-> {
-  const dynamicImport = new Function('specifier', 'return import(specifier)') as (
-    specifier: string,
-  ) => Promise<typeof import('@harness/ai-ppt')>;
-  const pkg = await dynamicImport('@harness/ai-ppt');
-  const defaultMediaCacheDir = join(
+export function pptMediaCacheDir(): string {
+  return join(
     resolve(process.cwd(), process.env.ARTIFACT_ROOT || '../../artifacts'),
     'media-cache',
     'images',
   );
+}
+
+export async function loadDefaultHtmlFileExporter(): Promise<
+  typeof import('@harness/ai-ppt').exportHtmlFileToPptx
+> {
+  const pkg = await loadPptPackage();
   return (options) =>
     runWithPptExportSlot(() =>
       pkg.exportHtmlFileToPptx({
-        mediaCacheDir: defaultMediaCacheDir,
+        mediaCacheDir: pptMediaCacheDir(),
         runVisualAudit: true,
         visualCritic: (contactSheetPath, slideCount) =>
           runPptVisualCritic({ contactSheetPath, slideCount }),
@@ -100,9 +96,6 @@ export async function loadDefaultHtmlFileExporter(): Promise<
 }
 
 export async function loadDefaultPptxExporter(): Promise<(htmlPath: string) => Promise<Buffer>> {
-  const dynamicImport = new Function('specifier', 'return import(specifier)') as (
-    specifier: string,
-  ) => Promise<typeof import('@harness/ai-ppt')>;
-  const pkg = await dynamicImport('@harness/ai-ppt');
+  const pkg = await loadPptPackage();
   return (htmlPath) => runWithPptExportSlot(() => pkg.exportDeckToPptxBuffer(htmlPath));
 }

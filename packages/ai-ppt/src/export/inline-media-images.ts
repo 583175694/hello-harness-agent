@@ -1,7 +1,10 @@
+import { cachedPptImageSchema } from '@harness/agent-protocol';
 import { readFile } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 
-const SAFE_MEDIA_FILENAME_RE = /^[a-z0-9-]+-[a-zA-Z0-9_-]{1,80}\.(?:jpg|jpeg|png|webp)$/;
+export function isCachedImageUrl(value: unknown): value is string {
+  return cachedPptImageSchema.safeParse(value).success;
+}
 const LOCAL_MEDIA_URL_RE = /\/api\/media\/images\/([a-zA-Z0-9._-]+)/g;
 
 const MIME_BY_EXT: Record<string, string> = {
@@ -13,6 +16,7 @@ const MIME_BY_EXT: Record<string, string> = {
 
 export type InlineLocalMediaOptions = {
   mediaCacheDir?: string;
+  imageSourcesOnly?: boolean;
 };
 
 export type InlineLocalMediaResult = {
@@ -30,7 +34,10 @@ export async function inlineLocalMediaImages(
   html: string,
   options: InlineLocalMediaOptions = {},
 ): Promise<InlineLocalMediaResult> {
-  const matches = [...html.matchAll(LOCAL_MEDIA_URL_RE)];
+  const pattern = options.imageSourcesOnly
+    ? /(?<=<img src=")\/api\/media\/images\/([a-zA-Z0-9._-]+)(?=")/g
+    : LOCAL_MEDIA_URL_RE;
+  const matches = [...html.matchAll(pattern)];
   if (matches.length === 0) {
     return { html, inlinedCount: 0, missingFiles: [] };
   }
@@ -45,7 +52,7 @@ export async function inlineLocalMediaImages(
   const missingFiles: string[] = [];
 
   for (const fileName of uniqueFiles) {
-    if (!SAFE_MEDIA_FILENAME_RE.test(fileName) || !options.mediaCacheDir) {
+    if (!isCachedImageUrl(`/api/media/images/${fileName}`) || !options.mediaCacheDir) {
       missingFiles.push(fileName);
       continue;
     }
@@ -63,7 +70,7 @@ export async function inlineLocalMediaImages(
     return { html, inlinedCount: 0, missingFiles };
   }
 
-  const updatedHtml = html.replace(LOCAL_MEDIA_URL_RE, (full, fileName: string) => {
+  const updatedHtml = html.replace(pattern, (full, fileName: string) => {
     return dataUriByFile.get(fileName) ?? full;
   });
 

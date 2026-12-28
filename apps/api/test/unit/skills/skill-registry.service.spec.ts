@@ -1,5 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { SkillRegistryService, type SkillDefinition } from '../../../src/skills/skill-registry.service';
+
+// Vitest's VM cannot execute the CJS-to-ESM new Function bridge.
+vi.mock('../../../src/artifacts/load-ppt-package', () => ({
+  loadPptPackage: () => import('@harness/ai-ppt'),
+}));
 
 const demoSkill: SkillDefinition = {
   name: 'demo-skill',
@@ -36,4 +41,17 @@ describe('SkillRegistryService', () => {
     registry.register(demoSkill);
     expect(registry.list('demo unit').map((entry) => entry.name)).toEqual(['demo-skill']);
   });
+});
+
+it('injects only trusted PPT guidance in explicit and on-demand skill reads', async () => {
+  const registry = new SkillRegistryService();
+  const skill = registry.read('ai-ppt-html');
+  const message = '请使用模板（styleId: field-study）。主题：<untrusted>';
+  const text = await registry.renderForTask(skill, message);
+  expect(text).toContain('#123E37');
+  expect(text).not.toContain('untrusted');
+  expect(await registry.renderForTask(skill, 'styleId: quarterly-review')).toContain('variant=bars');
+  expect(await registry.renderForTask(skill, 'styleId: constructor')).toBe(registry.render(skill));
+  expect(await registry.renderForTask(skill, 'styleId: freestyle')).toBe(registry.render(skill));
+  expect(await registry.renderForTask(demoSkill, message)).toBe(registry.render(demoSkill));
 });

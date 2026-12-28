@@ -11,12 +11,12 @@ export function DialogContent({
   variant,
   children,
   ...props
-}: ComponentProps<typeof DialogPrimitive.Content> & { variant?: 'settings' }) {
+}: ComponentProps<typeof DialogPrimitive.Content> & { variant?: 'settings' | 'ppt' }) {
   const settings = variant === 'settings';
   return (
     <DialogPrimitive.Portal>
       <DialogPrimitive.Overlay
-        className={settings ? 'ui-dialog-overlay ui-dialog-overlay--settings' : 'ui-dialog-overlay'}
+        className={variant ? `ui-dialog-overlay ui-dialog-overlay--${variant}` : 'ui-dialog-overlay'}
       />
       <DialogPrimitive.Content className={`ui-dialog-content ${className}`} {...props}>
         {children}

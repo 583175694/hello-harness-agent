@@ -132,7 +132,13 @@ describe('PptExportTool', () => {
         preview: { artifact: { fileName: 'deck.html' } },
       },
     });
-    expect(buildDeck).toHaveBeenCalledWith(expect.objectContaining({ plan, outDir: expect.any(String) }));
+    expect(buildDeck).toHaveBeenCalledWith(
+      expect.objectContaining({
+        plan,
+        outDir: expect.any(String),
+        mediaCacheDir: expect.stringMatching(/media-cache[\\/]images$/u),
+      }),
+    );
     expect(importFromSandbox).toHaveBeenCalledTimes(2);
     expect(importFromSandbox).toHaveBeenCalledWith(
       expect.objectContaining({ fileName: 'deck.pptx', runId: 'run-1' }),

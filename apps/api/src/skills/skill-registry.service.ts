@@ -1,3 +1,4 @@
+import { loadPptPackage } from '../artifacts/load-ppt-package';
 import { loadBundledSkills } from '@harness/bundled-skills';
 import { Injectable } from '@nestjs/common';
 
@@ -46,6 +47,17 @@ export class SkillRegistryService {
     if (!skill || !skill.modelCallable) throw new Error('SKILL_NOT_FOUND');
     if (version && version !== skill.version) throw new Error('SKILL_VERSION_MISMATCH');
     return { ...skill };
+  }
+
+  async renderForTask(skill: SkillDefinition, task?: string): Promise<string> {
+    if (skill.name !== 'ai-ppt-html') return this.render(skill);
+    const id = task?.match(/\bstyleId\s*[:：]\s*([a-z0-9-]+)\b/i)?.[1]?.toLowerCase();
+    if (!id || id === 'freestyle') return this.render(skill);
+    // Only inject trusted preset text, never the user's task, into the system block.
+    const guidance = (await loadPptPackage()).formatThemePromptGuidance(id);
+    return guidance
+      ? this.render({ ...skill, instructions: guidance + '\n\n' + skill.instructions })
+      : this.render(skill);
   }
 
   render(skill: SkillDefinition): string {

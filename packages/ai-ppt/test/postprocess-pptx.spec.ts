@@ -269,3 +269,12 @@ describe('postprocessPptxBuffer', () => {
     expect(postprocessBorderSvg(plainSvg)).toBe(plainSvg);
   });
 });
+
+it('corrects the first baseline without shortening every subsequent line', () => {
+  const para = '<a:p><a:pPr><a:lnSpc><a:spcPts val="2250"/></a:lnSpc></a:pPr><a:r><a:rPr sz="1500"/><a:t>正文</a:t></a:r></a:p>';
+  const xml = wrapSlide('<p:sp><p:txBody><a:bodyPr wrap="square" anchor="t"><a:spAutoFit/></a:bodyPr>' +
+    para.repeat(3) + '</p:txBody></p:sp>');
+  const output = postprocessSlideXml(xml);
+  expect(output.match(/val="2025"/g)).toHaveLength(1);
+  expect(output.match(/val="2250"/g)).toHaveLength(2);
+});

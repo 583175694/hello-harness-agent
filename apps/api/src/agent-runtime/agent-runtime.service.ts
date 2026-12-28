@@ -249,11 +249,19 @@ export class AgentRuntimeService {
       ...this.stripSkillCommand(input.messages, explicitNames.length > 0),
     ];
     const registry = this.skills ?? new SkillRegistryService();
+    // 以 Run 初始输入为基线；用户后续 intervention 会更新最新 user 文本，供工具读取。
+    let initialUserTurnMessage = this.extractRecentUserTexts(messages).last;
     const selectedSkills = explicitNames.length
-      ? explicitNames.map((name) => {
-          const skill = registry.read(name);
-          return { skillId: skill.name, version: skill.version, content: registry.render(skill) };
-        })
+      ? await Promise.all(
+          explicitNames.map(async (name) => {
+            const skill = registry.read(name);
+            return {
+              skillId: skill.name,
+              version: skill.version,
+              content: await registry.renderForTask(skill, initialUserTurnMessage),
+            };
+          }),
+        )
       : input.skills?.length
         ? input.skills
         : registry.list().map((entry) => ({
@@ -272,8 +280,6 @@ export class AgentRuntimeService {
     let finalContent = '';
     let visibleContent = '';
     let modelRounds = 0;
-    // 以 Run 初始输入为基线；用户后续 intervention 会更新最新 user 文本，供工具读取。
-    let initialUserTurnMessage = this.extractRecentUserTexts(messages).last;
     const extensionRun = this.extensions?.createRun({
       tools: input.mcpSnapshot?.entries ?? [],
       initialUserMessage: initialUserTurnMessage ?? '',

@@ -42,6 +42,7 @@ async function htmlFile(html: string): Promise<string> {
 
 describe('exportDeckToPptxBuffer', () => {
   beforeEach(() => {
+    vi.stubEnv('PPT_PRESERVE_FONTS', undefined);
     exportHtmlToPptx.mockClear();
     materializePseudoCounters.mockClear();
     applyDomCompatFixes.mockClear();
@@ -57,10 +58,18 @@ describe('exportDeckToPptxBuffer', () => {
   });
 
   afterEach(() => {
+    vi.unstubAllEnvs();
     if (ORIGINAL_PUPPETEER_PATH === undefined) delete process.env.PUPPETEER_EXECUTABLE_PATH;
     else process.env.PUPPETEER_EXECUTABLE_PATH = ORIGINAL_PUPPETEER_PATH;
     if (ORIGINAL_CACHE_DIR === undefined) delete process.env.PUPPETEER_CACHE_DIR;
     else process.env.PUPPETEER_CACHE_DIR = ORIGINAL_CACHE_DIR;
+  });
+
+  it('keeps the preview fonts when the deployment opts in', async () => {
+    vi.stubEnv('PPT_PRESERVE_FONTS', '1');
+    const path = await htmlFile('<div class="slide">中文</div>');
+    await exportDeckToPptxBuffer(path);
+    expect(postprocessPptxBuffer).toHaveBeenCalledWith(Buffer.from('pptx'), { fontMap: {} });
   });
 
   it('materializes counters, composite borders, single-line fixes, and postprocesses PPTX using one browser', async () => {

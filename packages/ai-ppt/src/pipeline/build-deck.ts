@@ -1,5 +1,7 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import {reviewPremiumPlan} from '../preflight/premium-review.js';
+import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { inlineLocalMediaImages } from '../export/inline-media-images.js';
 import { launchChromium } from '../preflight/browser.js';
 import { runF0EnvProbe } from '../preflight/f0-env.js';
 import { runF1OverflowChecks } from '../preflight/f1-overflow.js';
@@ -17,6 +19,7 @@ export type BuildDeckOptions = {
   plan: DeckPlan;
   outDir: string;
   unpackScriptPath: string;
+  mediaCacheDir?: string;
 };
 
 export type BuildDeckDependencies = {
@@ -47,7 +50,10 @@ async function attemptExport(
 ): Promise<{ ok: boolean; error?: string; ms: number }> {
   const started = Date.now();
   try {
-    const buffer = await exportPptx(htmlPath);
+    // DOM preprocessors rewrite their input. Keep the reviewed file intact across retries.
+    const workPath = join(dirname(htmlPath), 'conversion.html');
+    await copyFile(htmlPath, workPath);
+    const buffer = await exportPptx(workPath);
     await writeFile(pptxPath, buffer);
     return { ok: true, ms: Date.now() - started };
   } catch (error) {
@@ -78,10 +84,28 @@ export async function buildDeck(
   const pptxPath = join(outDir, 'deck.pptx');
   const reportPath = join(outDir, 'export-report.json');
 
-  const html = renderDeckToHtml(plan);
-  await writeFile(htmlPath, html, 'utf8');
-
   const report = emptyReport(plan);
+  const rendered = renderDeckToHtml(plan);
+  report.checks.push(...reviewPremiumPlan(plan));
+  const media = await inlineLocalMediaImages(rendered, {
+    mediaCacheDir: options.mediaCacheDir,
+    imageSourcesOnly: true,
+  });
+  const html = media.html;
+  await writeFile(htmlPath, html, 'utf8');
+  if (media.missingFiles.length) {
+    report.degrade = 'html_only';
+    report.failureCode = 'missing_media_image';
+    report.failureReason = '缺少本地图片 ' + media.missingFiles.join(', ');
+    report.checks.push({
+      code: 'html_media_images',
+      passed: false,
+      level: 'error',
+      detail: report.failureReason,
+    });
+    await writeFile(reportPath, JSON.stringify(report, null, 2), 'utf8');
+    return { ok: false, paths: { htmlPath, reportPath }, html, report };
+  }
   const exportPptx = dependencies.exportPptx ?? defaultExportPptx;
   let browser;
   try {
@@ -263,8 +287,11 @@ export async function buildDeck(
     if (!finalOk) {
       report.degrade = 'html_only';
       report.failureCode = 'validation_failed';
-      const failing = unpackChecks.filter((c) => !c.passed).map((c) => `${c.code}${c.detail ? `: ${c.detail}` : ''}`);
-      report.failureReason = failing.join('; ') || unpack.failedChecks.join('; ') || 'unpack check failed';
+      const failing = unpackChecks
+        .filter((c) => !c.passed)
+        .map((c) => `${c.code}${c.detail ? `: ${c.detail}` : ''}`);
+      report.failureReason =
+        failing.join('; ') || unpack.failedChecks.join('; ') || 'unpack check failed';
       report.checks.push({
         code: 'validation',
         level: 'error',

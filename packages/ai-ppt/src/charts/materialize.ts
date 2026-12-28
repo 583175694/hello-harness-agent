@@ -87,8 +87,11 @@ export function materializePptComponents(
         const parsed = pptChartSpecSchema.parse(JSON.parse(rawJson));
         const svg = renderSvgChart(parsed, styleId);
         chartCount += 1;
-        const cleanAttrs = stripAttr(attrs, 'data-chart');
-        return `<div${cleanAttrs ? ` ${cleanAttrs}` : ''}>${svg}</div>`;
+        // Preserve validated series in the preview even after SVG materialization.
+        // A separate attribute keeps repeated preview/export passes idempotent.
+        const cleanAttrs = stripAttr(stripAttr(attrs, 'data-chart'), 'data-ppt-series');
+        const source = escapeHtml(JSON.stringify(parsed));
+        return `<div${cleanAttrs ? ` ${cleanAttrs}` : ''} data-ppt-series="${source}">${svg}</div>`;
       } catch (error) {
         const msg = error instanceof Error ? error.message : String(error);
         errors.push(`data-chart parse error: ${msg}`);

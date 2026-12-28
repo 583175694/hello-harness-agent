@@ -190,3 +190,47 @@ describe.skipIf(!hasBrowser)('DOM export preprocessors', { timeout: 15_000 }, ()
     expect(rast.tableRowHeights[1]?.[0]?.[0]).toBeGreaterThan(0);
   });
 });
+
+it.skipIf(!hasBrowser)(
+  'preserves measured CJK breaks without flattening rich text',
+  async () => {
+    const path = join(await mkdtemp(join(tmpdir(), 'ai-ppt-lines-')), 'deck.html');
+    await writeFile(
+      path,
+      '<style>p{font-size:20px;width:85px}</style><section class="slide"><p>本季度收入稳步增长中</p><p><b>不能拆分富文本</b></p></section>',
+    );
+    const { html } = await applySingleLineFixes(path);
+    expect(html).toContain('<br>');
+    expect(html.replaceAll('<br>', '')).toContain('本季度收入稳步增长中');
+    expect(html).toContain('<b>不能拆分富文本</b>');
+  },
+  15000,
+);
+
+it.skipIf(!hasBrowser)(
+  'does not collapse overlapping CJK line boxes on a balanced title',
+  async () => {
+    const path = join(await mkdtemp(join(tmpdir(), 'ai-ppt-title-')), 'deck.html');
+    await writeFile(
+      path,
+      '<meta charset="utf-8"><section class="slide"><h1 style="font: bold 62px/1.1 Noto Sans CJK SC;width:510px;text-wrap:balance">谷仓烘焙三季度经营复盘</h1></section>',
+    );
+    const { html } = await applySingleLineFixes(path);
+    expect(html).toContain('<br>');
+    expect(html).not.toContain('nowrap');
+    expect(html.replaceAll('<br>', '')).toContain('谷仓烘焙三季度经营复盘');
+  },
+  15000,
+);
+
+it.skipIf(!hasBrowser)(
+  'identifies a footer collision even when all text fits the slide',
+  async () => {
+    const { runF1OverflowChecks } = await import('../src/preflight/f1-overflow.js');
+    const result = await runF1OverflowChecks(
+      '<body class="study"><section class="slide"></section><section class="slide" data-layout="table" style="position:relative;height:720px"><main class="slide-body"><p style="position:absolute;top:640px">数据</p></main><footer style="position:absolute;top:650px">来源</footer></section></body>',
+    );
+    expect(result.details.join(' ')).toContain('第2页 table 正文与页脚区域重叠');
+  },
+  15000,
+);

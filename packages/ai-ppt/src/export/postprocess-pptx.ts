@@ -320,9 +320,16 @@ function patchTextShape(
   let updated = shapeXml;
 
   // 1. 校准固定点数行距 <a:spcPts>
-  updated = updated.replace(/<a:p\b[^>]*>[\s\S]*?<\/a:p>/gu, (paraXml) =>
-    calibrateParagraphLineSpacing(paraXml),
-  );
+  // Top-anchored text needs a first-line baseline correction only. Applying
+  // that correction to every explicit line accumulates drift down the page.
+  const explicitLines = !hasVisualBox && wrapMode === 'square' &&
+    bodyPrAttrs.includes('anchor="t"') && (shapeXml.match(/<a:p>/gu)?.length ?? 0) > 1;
+  let paragraph = 0;
+  updated = updated.replace(/<a:p\b[^>]*>[\s\S]*?<\/a:p>/gu, (paraXml) => {
+    const first = paragraph++ === 0;
+    if (explicitLines && !first) return paraXml;
+    return calibrateParagraphLineSpacing(paraXml, explicitLines ? boxHeightPoints(shapeXml) : 0);
+  });
 
   const box = readShapeBox(updated);
   const bounds = box
@@ -377,7 +384,11 @@ function patchTextShape(
   return updated;
 }
 
-function calibrateParagraphLineSpacing(paraXml: string): string {
+function boxHeightPoints(xml: string): number {
+  return (readShapeBox(xml)?.cy ?? 0) / 127; // EMU → hundredths of a point
+}
+
+function calibrateParagraphLineSpacing(paraXml: string, availableHeight: number): string {
   const spcMatch = /<a:lnSpc>\s*<a:spcPts\s+val="(\d+)"\s*\/>\s*<\/a:lnSpc>/u.exec(paraXml);
   if (!spcMatch) return paraXml;
 
@@ -395,7 +406,9 @@ function calibrateParagraphLineSpacing(paraXml: string): string {
   if (spcVal < maxFontSize * 1.05) {
     // dom-to-pptx takes <a:spcPts> from the trailing inline unit (e.g. 11pt <em>亿</em>)
     // even when the leading number is 25–33pt, pushing tall glyphs above the box into card borders.
-    adjusted = Math.round(maxFontSize * 1.12);
+    // A mixed-size first line followed by another paragraph has room for
+    // the larger run's ascent. Keep the compact fallback for small badges.
+    adjusted = Math.round(maxFontSize * (availableHeight >= 1.75 * maxFontSize ? 1.35 : 1.12));
   } else if (spcVal > maxFontSize * 1.25) {
     adjusted = Math.max(Math.round(spcVal * 0.9), Math.round(maxFontSize * 1.15));
   }

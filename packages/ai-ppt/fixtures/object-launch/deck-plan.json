@@ -1,0 +1,181 @@
+{
+  "version": 1,
+  "meta": {
+    "title": "Noma 01 桌面音箱",
+    "styleId": "object-launch",
+    "aspectRatio": "16:9",
+    "language": "zh-CN",
+    "audience": "新品体验会"
+  },
+  "slides": [
+    {
+      "id": "s01",
+      "kind": "cover",
+      "layoutId": "cover",
+      "claim": "Noma 01",
+      "content": {
+        "title": "Noma 01",
+        "subtitle": "桌面音箱",
+        "meta": "概念产品发布",
+        "image": "/api/media/images/studio-0.jpg",
+        "alt": "暖白色音箱与橙色旋钮"
+      }
+    },
+    {
+      "id": "s02",
+      "kind": "content",
+      "layoutId": "three-col",
+      "claim": "伸手就能调音量",
+      "content": {
+        "title": "伸手就能调音量",
+        "image": "/api/media/images/room-0.jpg",
+        "alt": "手指轻轻转动旋钮",
+        "columns": [
+          "右手落在音箱上方，指尖先碰到凸起的橙色旋钮。向右转，声音就大一点。"
+        ],
+        "variant": "reverse"
+      }
+    },
+    {
+      "id": "s03",
+      "kind": "content",
+      "layoutId": "three-col",
+      "claim": "旋钮边缘的细纹",
+      "content": {
+        "title": "旋钮边缘的细纹",
+        "image": "/api/media/images/studio-1.jpg",
+        "alt": "橙色旋钮侧面的细密竖纹",
+        "columns": [
+          "顶面留给按压，侧面刻上竖纹。两指捏住边缘，转动时更容易握稳。"
+        ]
+      }
+    },
+    {
+      "id": "s04",
+      "kind": "content",
+      "layoutId": "three-col",
+      "claim": "织物包过圆角",
+      "content": {
+        "title": "织物包过圆角",
+        "image": "/api/media/images/studio-3.jpg",
+        "alt": "织物与弧形金属外壳的接缝",
+        "columns": [
+          "从正面看过去，织物一直延伸到两侧。接缝藏在机身转弯的地方。"
+        ],
+        "variant": "reverse"
+      }
+    },
+    {
+      "id": "s05",
+      "kind": "section",
+      "layoutId": "section",
+      "claim": "音箱有多宽？",
+      "content": {
+        "title": "音箱有多宽？",
+        "number": "24 cm",
+        "subtitle": "横放在显示器下方，桌上还能摊开一本笔记。"
+      }
+    },
+    {
+      "id": "s06",
+      "kind": "content",
+      "layoutId": "three-col",
+      "claim": "手边的一首歌",
+      "content": {
+        "title": "手边的一首歌",
+        "image": "/api/media/images/room-2.jpg",
+        "alt": "摆放在笔记本和眼镜旁的桌面音箱",
+        "columns": [
+          "写字时，手机可以留在包里。按一下旋钮暂停，再按一下继续播放。"
+        ]
+      }
+    },
+    {
+      "id": "s07",
+      "kind": "content",
+      "layoutId": "three-col",
+      "claim": "从书桌搬到客厅",
+      "content": {
+        "title": "从书桌搬到客厅",
+        "image": "/api/media/images/studio-2.jpg",
+        "alt": "午后阳光下胡桃木边柜上的音箱",
+        "columns": [
+          "机身里装了一块充电电池。午后换个房间，拿起音箱就能走。"
+        ],
+        "variant": "reverse"
+      }
+    },
+    {
+      "id": "s08",
+      "kind": "content",
+      "layoutId": "table",
+      "claim": "Noma 01",
+      "content": {
+        "title": "Noma 01",
+        "table": {
+          "headers": [
+            "项目",
+            "设计规格"
+          ],
+          "rows": [
+            [
+              "尺寸",
+              "宽 24 cm，高 10 cm，深 9 cm"
+            ],
+            [
+              "外壳",
+              "暖白色铝合金和编织面料"
+            ],
+            [
+              "连接",
+              "蓝牙音频"
+            ],
+            [
+              "供电",
+              "内置充电电池，USB-C 充电"
+            ],
+            [
+              "操作",
+              "旋转调音量，按压播放或暂停"
+            ]
+          ]
+        },
+        "variant": "specs",
+        "subtitle": "桌面音箱",
+        "caption": "概念设计，尺寸与功能为拟定规格。"
+      }
+    },
+    {
+      "id": "s09",
+      "kind": "content",
+      "layoutId": "three-col",
+      "claim": "暖白机身，橙色旋钮",
+      "content": {
+        "title": "暖白机身，橙色旋钮",
+        "image": "/api/media/images/room-1.jpg",
+        "alt": "橙红色背景上的音箱正面",
+        "columns": [
+          "从正面看，只有旋钮露出一抹橙色。"
+        ],
+        "variant": "scene",
+        "tone": "dark"
+      }
+    },
+    {
+      "id": "s10",
+      "kind": "closing",
+      "layoutId": "conclusion",
+      "claim": "睡前的半小时",
+      "content": {
+        "title": "睡前的半小时",
+        "points": [
+          "把旋钮往左转一点。",
+          "听完这张唱片，就按下暂停。"
+        ],
+        "kicker": "Noma 01",
+        "image": "/api/media/images/room-3.jpg",
+        "alt": "夜晚床边的音箱"
+      }
+    }
+  ]
+}

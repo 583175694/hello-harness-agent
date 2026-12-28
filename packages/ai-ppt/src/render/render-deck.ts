@@ -1,3 +1,5 @@
+import { renderEditorial } from './editorial.js';
+import { renderQuarterlyReview } from './quarterly-review.js';
 import { defaultStyleSpec, layoutCatalog } from '../data/load-data.js';
 import { resolveStyleSpec } from '../data/themes.js';
 import {
@@ -356,7 +358,7 @@ function slideTitle(slide: DeckPlan['slides'][number]): string {
   return slide.claim;
 }
 
-function slideHeader(slide: DeckPlan['slides'][number], index: number, style: StyleSpec): string {
+function slideHeader(slide: DeckPlan['slides'][number], index: number): string {
   if (slide.layoutId === 'cover' || slide.layoutId === 'section') {
     return '';
   }
@@ -618,10 +620,14 @@ export function renderDeckToHtml(
 ): string {
   const plan = deckPlanSchema.parse(planInput);
   const resolvedStyle = style ?? resolveStyleSpec(plan.meta.styleId);
+  if (resolvedStyle.id === 'field-study' || resolvedStyle.id === 'object-launch') {
+    return renderEditorial(plan, resolvedStyle);
+  }
+  if (resolvedStyle.id === 'quarterly-review') return renderQuarterlyReview(plan);
   const coverVariant = resolvedStyle.coverVariant ?? 'default';
   const slidesHtml = plan.slides
     .map((slide, index) => {
-      const header = slideHeader(slide, index, resolvedStyle);
+      const header = slideHeader(slide, index);
       const body = renderSlideBody(slide, plan, resolvedStyle);
       const footer = slide.layoutId === 'cover' ? '' : slideFooter(plan, resolvedStyle);
       return `<section class="slide" data-layout="${slide.layoutId}" data-cover-variant="${coverVariant}" data-slide-id="${escapeHtml(slide.id)}">

@@ -16,10 +16,12 @@ import { ArtifactsService } from '../artifacts/artifacts.service';
 import {
   loadDefaultHtmlFileExporter,
   loadDefaultPptxExporter,
+  pptMediaCacheDir,
   resolveUnpackScriptPath,
   runWithPptExportSlot,
   type HtmlToPptxRunner,
 } from '../artifacts/html-to-pptx';
+import { loadPptPackage } from '../artifacts/load-ppt-package';
 import { FilesService } from '../files/files.service';
 import type { AgentTool, ToolExecutionContext, ToolExecutionResult } from './agent-tool.types';
 import { PPT_BUILD_DECK, PPT_EXPORT_OPTIONS } from './ppt-export.tokens';
@@ -27,6 +29,7 @@ import { PPT_BUILD_DECK, PPT_EXPORT_OPTIONS } from './ppt-export.tokens';
 /** 与 @harness/ai-ppt 的 BuildDeckOptions 保持结构兼容，避免 API 静态引入 ESM 包。 */
 export type PptBuildDeck = (input: {
   plan: DeckPlan;
+  mediaCacheDir?: string;
   outDir: string;
   unpackScriptPath: string;
 }) => Promise<BuildDeckResult>;
@@ -117,7 +120,7 @@ export class PptExportTool implements AgentTool<PptExportInput, PptExportResult>
                   styleId: {
                     type: 'string',
                     description:
-                      '风格标识，默认 "default"；可选内置视觉模板："freestyle" | "honey-orange-memo" | "pine-green-strategy" | "black-gold-ledger" | "rice-paper-annual" | "wine-red-data" | "marine-blue-research"。',
+                      '使用 ai-ppt-html 选定的 styleId 原值，包含专题模板。未指定时使用 default。',
                   },
                 },
               },
@@ -125,7 +128,8 @@ export class PptExportTool implements AgentTool<PptExportInput, PptExportResult>
                 type: 'array',
                 minItems: 1,
                 maxItems: AGENT_PROTOCOL_LIMITS.pptExportMaxSlides,
-                description: '幻灯片列表，每页必须选择 cover/agenda/section/three-col/table/conclusion 之一。',
+                description:
+                  '幻灯片列表，每页必须选择 cover/agenda/section/three-col/table/conclusion 之一。',
                 items: {
                   type: 'object',
                   additionalProperties: false,
@@ -144,6 +148,31 @@ export class PptExportTool implements AgentTool<PptExportInput, PptExportResult>
                     content: {
                       type: 'object',
                       additionalProperties: true,
+                      properties: {
+                        title: { type: 'string' },
+                        variant: {
+                          type: 'string',
+                          description: '模板专属变体，不要写入 layoutId。',
+                        },
+                        image: {
+                          type: 'string',
+                          description: '仅填写素材的 /api/media/images/ 路径字符串，alt 另填。',
+                        },
+                        alt: { type: 'string' },
+                        columns: { type: 'array', items: { type: 'string' } },
+                        columnTitles: { type: 'array', items: { type: 'string' } },
+                        table: {
+                          type: 'object',
+                          required: ['headers', 'rows'],
+                          properties: {
+                            headers: { type: 'array', items: { type: 'string' } },
+                            rows: {
+                              type: 'array',
+                              items: { type: 'array', items: { type: 'string' } },
+                            },
+                          },
+                        },
+                      },
                       description:
                         '按 layoutId 提供必填字段：cover 需 title（可选 subtitle）；section 需 number、title；' +
                         'agenda 需非空字符串数组 items；three-col 需非空字符串数组 columns；' +
@@ -214,7 +243,9 @@ export class PptExportTool implements AgentTool<PptExportInput, PptExportResult>
           : null;
 
       const pptxReady =
-        built.ok && built.report.degrade === 'none' && built.pptxBuffer ? built.pptxBuffer : undefined;
+        built.ok && built.report.degrade === 'none' && built.pptxBuffer
+          ? built.pptxBuffer
+          : undefined;
       if (pptxReady) {
         // htmlFileId 路径下源 HTML 已是会话内 Artifact，直接复用为 preview，避免重复落盘两份近似 HTML。
         if (sourceHtml) {
@@ -329,6 +360,7 @@ export class PptExportTool implements AgentTool<PptExportInput, PptExportResult>
     return buildDeck({
       plan,
       outDir,
+      mediaCacheDir: pptMediaCacheDir(),
       unpackScriptPath: this.unpackScriptPath,
     });
   }
@@ -371,9 +403,6 @@ export class PptExportTool implements AgentTool<PptExportInput, PptExportResult>
 }
 
 async function loadDefaultBuildDeck(): Promise<PptBuildDeck> {
-  const dynamicImport = new Function('specifier', 'return import(specifier)') as (
-    specifier: string,
-  ) => Promise<typeof import('@harness/ai-ppt')>;
-  const pkg = await dynamicImport('@harness/ai-ppt');
+  const pkg = await loadPptPackage();
   return (input) => runWithPptExportSlot(() => pkg.buildDeck(input));
 }

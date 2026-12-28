@@ -65,3 +65,10 @@ describe('unpackToExportChecks', () => {
     expect(unpackValidationPassed(report({ cjkCoverage: 0 }), 10)).toBe(false);
   });
 });
+
+it('keeps per-page token warnings visible without rejecting intentionally rasterized labels', () => {
+  const input = report({ raw: { pageContentIssues: [{ page: 2, examples: ['−18%'] }] } });
+  const check = unpackToExportChecks(input, 10).find(item => item.code === 'page_content');
+  expect(check).toMatchObject({ level: 'warn', passed: false, value: 1 });
+  expect(unpackValidationPassed(input, 10)).toBe(true);
+});

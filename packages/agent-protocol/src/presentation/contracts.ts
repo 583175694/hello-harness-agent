@@ -15,13 +15,42 @@ export const chartDataSchema = z.object({
   series: z.array(z.object({ name: z.string(), values: z.array(z.number()) })),
 });
 
+export const cachedPptImageSchema = z
+  .string()
+  .regex(/^\/api\/media\/images\/[a-z0-9-]+-[a-zA-Z0-9_-]{1,80}\.(?:jpe?g|png|webp)$/);
+
+// Some providers emit an HTML-style image object. Accept only a cached URL
+// and optional alt text, then keep the renderer and downstream events canonical.
+const slideContentSchema = z.preprocess(
+  (value) => {
+    if (
+      !value ||
+      typeof value !== 'object' ||
+      !('image' in value) ||
+      typeof value.image !== 'object'
+    )
+      return value;
+    const parsed = z
+      .object({ src: cachedPptImageSchema, alt: z.string().optional() })
+      .strict()
+      .safeParse(value.image);
+    if (!parsed.success) return value;
+    return {
+      ...(parsed.data.alt ? { alt: parsed.data.alt } : {}),
+      ...value,
+      image: parsed.data.src,
+    };
+  },
+  z.record(z.union([z.string(), z.array(z.string()), chartDataSchema, tableDataSchema])),
+);
+
 export const deckPlanSlideSchema = z
   .object({
     id: z.string(),
     kind: z.enum(['cover', 'toc', 'section', 'content', 'closing']),
     claim: z.string(),
     layoutId: z.enum(['cover', 'agenda', 'section', 'three-col', 'table', 'conclusion']),
-    content: z.record(z.union([z.string(), z.array(z.string()), chartDataSchema, tableDataSchema])),
+    content: slideContentSchema,
     evidence: z.array(z.object({ text: z.string(), sourceUrl: z.string().optional() })).optional(),
     visualIntent: z.enum(['none', 'image', 'chart', 'diagram', 'quote']).optional(),
   })

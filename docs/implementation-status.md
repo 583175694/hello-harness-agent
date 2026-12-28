@@ -27,7 +27,7 @@
 | **C6** | Skills | **Phase 1 已落地** | `SkillRegistryService` + `packages/bundled-skills/skills/ai-ppt-html/`；其余来源与市场 C10 后置（[40](./40-c6-skills.md)） |
 | **C7** | User Memory | **MVP 已落地** | `memory_write` + pgvector + 读写统一开关 `allowAgentWrite` + 空库短路/熔断；C7-C 后置（[41](./41-c7-user-memory.md)） |
 | **Auth** | 多用户认证与管理面 | **已落地** | 手机/邮箱验证码登录、`harness_session` Cookie、`AdminGuard`（[54](./54-auth-and-admin.md)） |
-| **PPT v2** | AI PPT 双路径导出 | **已落地** | `deckPlan`（12 主题）+ `htmlFileId` 双路径、SVG 光栅化、图片内联、VLM Visual Critic（[53](./53-ai-ppt-v2-architecture.md)） |
+| **PPT v2** | AI PPT 双路径导出 | **已落地** | `deckPlan`（3 套精品模板）+ `htmlFileId` 双路径、SVG 光栅化、图片内联、VLM Visual Critic（[53](./53-ai-ppt-v2-architecture.md)） |
 | **Image** | 多源搜图与同源缓存 | **已落地** | `image_search`（`pexels,pixabay,bocha`）+ `/api/media/images/:fileName`（[51](./51-image-search-and-media-cache.md)） |
 | **Usage** | 用户 Token 用量账本 | **已落地** | `TokenUsageRecord`、`GET /api/usage/me`、Admin 统计、Settings Usage Tab（[52](./52-token-usage-ledger.md)） |
 | **OTel** | 轨迹可观测性 | **已落地** | OpenTelemetry + OpenInference + Arize Phoenix（`127.0.0.1:6006`）（[50](./50-otel-phoenix-trajectory.md)） |

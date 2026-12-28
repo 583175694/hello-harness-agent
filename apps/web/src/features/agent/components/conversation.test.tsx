@@ -2299,19 +2299,36 @@ describe('Conversation stick-to-bottom during streaming', () => {
     const gallery = screen.getByRole('region', { name: 'PPT 模板选择' });
     expect(gallery).toBeInTheDocument();
     expect(within(gallery).getByRole('button', { name: /自由风格/ })).toBeInTheDocument();
-    expect(within(gallery).getByText('琥珀橙备忘录')).toBeInTheDocument();
-    expect(within(gallery).getByText('黑金账本')).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: /黑金账本/ }));
-    expect(onSelectPptStyle).toHaveBeenCalledWith('black-gold-ledger');
+    expect(within(gallery).getAllByRole('button', { pressed: true })).toHaveLength(1);
+    expect(within(gallery).getAllByRole('button', { pressed: false })).toHaveLength(3);
+    fireEvent.click(within(gallery).getByRole('button', { name: /蓝印经营季报/ }));
+    const dialog = screen.getByRole('dialog', { name: '蓝印经营季报' });
+    expect(onSelectPptStyle).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole('button', { name: '预览第 3 页' }));
+    expect(within(dialog).getByAltText('蓝印经营季报，第 3 页')).toBeInTheDocument();
+    fireEvent.keyDown(dialog, { key: 'ArrowRight' });
+    expect(within(dialog).getByAltText('蓝印经营季报，第 4 页')).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: '取消' }));
+    expect(onSelectPptStyle).not.toHaveBeenCalled();
+    for (const [name, id] of [
+      ['蓝印经营季报', 'quarterly-review'],
+      ['松墨咨询研究', 'field-study'],
+      ['原物产品发布', 'object-launch'],
+    ] as const) {
+      fireEvent.click(within(gallery).getByRole('button', { name: new RegExp(name) }));
+      const preview = within(screen.getByRole('dialog', { name }));
+      expect(preview.getByAltText(name + '，第 1 页')).toBeInTheDocument();
+      fireEvent.click(preview.getByRole('button', { name: '使用此模板' }));
+      expect(onSelectPptStyle).toHaveBeenLastCalledWith(id);
+    }
   });
 
   it('formats PPT prompts with styleId for freestyle and preset themes', () => {
     expect(buildPptPrompt('2026 AI 行业复盘', 'freestyle')).toBe(
       '请制作一份演示文稿（PPT），使用自由风格（styleId: freestyle）。主题：2026 AI 行业复盘',
     );
-    expect(buildPptPrompt('Q4 具身智能监测', 'black-gold-ledger')).toBe(
-      '请制作一份演示文稿（PPT），使用模板「黑金账本」（styleId: black-gold-ledger）。主题：Q4 具身智能监测',
+    expect(buildPptPrompt('Q4 具身智能监测', 'quarterly-review')).toBe(
+      '请制作一份演示文稿（PPT），使用模板「蓝印经营季报」（styleId: quarterly-review）。主题：Q4 具身智能监测',
     );
   });
 });

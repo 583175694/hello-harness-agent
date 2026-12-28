@@ -37,6 +37,7 @@ export async function applySingleLineFixes(
     const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
     try {
       await page.setContent(html, { waitUntil: 'load' });
+      await page.evaluate(() => document.fonts.ready);
       const adjusted = await page.evaluate(() => {
         const isVisibleColor = (color: string): boolean => {
           const normalized = color.trim().toLowerCase();
@@ -83,9 +84,12 @@ export async function applySingleLineFixes(
                 if (r.width <= 0 || r.height <= 0) continue;
                 // 同一行内混排大号数字与小号单位（如 32px "7" + 14px "亿+"）时，
                 // 它们的 top 差可能大于小字号自身高度，但纵向区间会明显重叠。
-                const bucket = lineBoxes.find(
-                  (b) => r.bottom > b.top + 2 && r.top < b.bottom - 2,
-                );
+                // CJK glyph boxes can extend beyond the line height and touch the
+                // next line. Compare the overlap relative to the smaller glyph box.
+                const bucket = lineBoxes.find((b) => {
+                  const overlap = Math.min(r.bottom, b.bottom) - Math.max(r.top, b.top);
+                  return overlap > Math.min(r.height, b.bottom - b.top) * 0.4;
+                });
                 if (bucket) {
                   bucket.top = Math.min(bucket.top, r.top);
                   bucket.bottom = Math.max(bucket.bottom, r.bottom);
@@ -145,12 +149,18 @@ export async function applySingleLineFixes(
           const parent = element.parentElement;
           if (!parent) return false;
           return Array.from(parent.childNodes).some(
-            (n) => n !== element && n.nodeType === Node.TEXT_NODE && (n.nodeValue ?? '').trim().length > 0,
+            (n) =>
+              n !== element &&
+              n.nodeType === Node.TEXT_NODE &&
+              (n.nodeValue ?? '').trim().length > 0,
           );
         };
 
         // Phase 1: 只读测量所有候选节点，绝不在测量过程中修改 DOM 样式，
         // 避免 flex/grid 实时重排引发后续节点行数的链式误判。
+        // Preserve Chromium's line breaks for plain CJK paragraphs. Do not rewrite
+        // rich text, links, justified lines, bilingual words, tables or list items.
+        const breaks: Array<{ element: HTMLElement; lines: string[] }> = [];
         const toNoWrap: HTMLElement[] = [];
         const toAlignRight: HTMLElement[] = [];
 
@@ -184,7 +194,10 @@ export async function applySingleLineFixes(
           const padBottom = Number.parseFloat(style.paddingBottom) || 0;
           const borderTop = Number.parseFloat(style.borderTopWidth) || 0;
           const borderBottom = Number.parseFloat(style.borderBottomWidth) || 0;
-          const contentHeight = Math.max(0, rect.height - padTop - padBottom - borderTop - borderBottom);
+          const contentHeight = Math.max(
+            0,
+            rect.height - padTop - padBottom - borderTop - borderBottom,
+          );
 
           const fontSize = Number.parseFloat(style.fontSize);
           const lineHeight = Number.parseFloat(style.lineHeight);
@@ -195,8 +208,41 @@ export async function applySingleLineFixes(
             (renderedLines === 0 && Number.isFinite(lineBox) && contentHeight <= lineBox * 1.35);
 
           // 只要浏览器实测就是单行（不限 24 字），就应补 nowrap 防止 WPS 字体略宽
-          // 导致末尾 1-2 字折行压到下一行；实测多行（renderedLines > 1）绝不改动。
-          if (renderedLines > 1) continue;
+          // 导致末尾 1-2 字折行压到下一行；多行段落只为可安全拆分的文本保留原换行。
+          if (renderedLines > 1) {
+            if (
+              renderedLines <= 12 &&
+              element.childNodes.length === 1 &&
+              element.firstChild instanceof Text &&
+              element.matches('p,h1,h2,h3,div') &&
+              !element.closest('a,td,th,li,svg') &&
+              style.display === 'block' &&
+              style.writingMode === 'horizontal-tb' &&
+              style.textAlign !== 'justify' &&
+              style.whiteSpaceCollapse === 'collapse' &&
+              style.textWrapMode === 'wrap' &&
+              style.textIndent === '0px' &&
+              text.length <= 512 &&
+              /[\u3400-\u9fff]/u.test(text) &&
+              /^[\u3400-\u9fff0-9，。；：、！？“”（）%]+$/u.test(text)
+            ) {
+              const node = element.firstChild;
+              const offset = node.data.indexOf(text);
+              const range = document.createRange();
+              const lines: string[] = [];
+              let lastTop = -Infinity;
+              for (let i = 0; i < text.length; i++) {
+                range.setStart(node, offset + i);
+                range.setEnd(node, offset + i + 1);
+                const top = range.getBoundingClientRect().top;
+                if (Math.abs(top - lastTop) > 1) lines.push('');
+                lines[lines.length - 1] = (lines.at(-1) ?? '') + text.charAt(i);
+                lastTop = top;
+              }
+              if (lines.length === renderedLines) breaks.push({ element, lines });
+            }
+            continue;
+          }
           if (!hasBackground && !hasBorder && !isSingleLine) continue;
           // 无 Range 行盒结果且仅靠背景/边框命中时，仍只兜底短标签（<= 24 字）。
           if (!isSingleLine && text.length > 24) continue;
@@ -207,14 +253,19 @@ export async function applySingleLineFixes(
           }
         }
 
-        // Phase 2: 统一写入样式。只禁止换行，保持宽度与 display 原样。
+        // Phase 2: 统一写入样式和显式换行，保持宽度与 display 原样。
         for (const element of toNoWrap) {
           element.style.setProperty('white-space', 'nowrap');
         }
         for (const element of toAlignRight) {
           element.style.setProperty('text-align', 'right');
         }
-        return toNoWrap.length;
+        for (const { element, lines } of breaks) {
+          element.replaceChildren(
+            ...lines.flatMap((line, i) => (i ? [document.createElement('br'), line] : [line])),
+          );
+        }
+        return toNoWrap.length + breaks.length;
       });
       if (adjusted === 0) return { html, adjusted };
       const patched = await page.content();

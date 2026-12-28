@@ -79,7 +79,11 @@ export async function exportDeckToPptxBuffer(htmlPath: string): Promise<Buffer> 
   });
 
   const hasTableRowHeights = Object.keys(tableRowHeights).length > 0;
-  return hasTableRowHeights
-    ? postprocessPptxBuffer(rawBuffer, { tableRowHeights })
-    : postprocessPptxBuffer(rawBuffer);
+  // Use the original font only when the deployment also controls viewer fonts.
+  const preserveFonts = process.env.PPT_PRESERVE_FONTS === '1';
+  if (!hasTableRowHeights && !preserveFonts) return postprocessPptxBuffer(rawBuffer);
+  return postprocessPptxBuffer(rawBuffer, {
+    ...(hasTableRowHeights ? { tableRowHeights } : {}),
+    ...(preserveFonts ? { fontMap: {} } : {}),
+  });
 }

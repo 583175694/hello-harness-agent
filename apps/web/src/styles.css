@@ -7143,44 +7143,12 @@ summary:focus-visible,
   margin-block: 14px;
 }
 .ppt-gallery__header {
+  font-size: 14px;
+  font-weight: 500;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-}
-.ppt-gallery__tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.ppt-gallery__tab {
-  display: inline-flex;
-  align-items: center;
-  height: 32px;
-  padding: 0 14px;
-  border-radius: 999px;
-  border: none;
-  background: transparent;
-  color: var(--theme-text-secondary);
-  font-size: 13px;
-  font-weight: 400;
-  line-height: 1;
-  -webkit-tap-highlight-color: transparent;
-  transition:
-    background-color var(--h-motion-feedback) var(--h-motion-ease),
-    color var(--h-motion-feedback) var(--h-motion-ease),
-    scale var(--h-motion-feedback) var(--h-motion-ease);
-}
-@media (hover: hover) {
-  .ppt-gallery__tab:hover:not(.is-active) {
-    background: var(--theme-surface-subtle);
-    color: var(--theme-text-primary);
-  }
-}
-.ppt-gallery__tab.is-active {
-  background: var(--theme-surface-subtle);
-  color: var(--theme-text-primary);
-  font-weight: 500;
 }
 .ppt-gallery__close {
   display: inline-flex;
@@ -7208,12 +7176,12 @@ summary:focus-visible,
 .ppt-gallery__grid {
   width: 100%;
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   column-gap: 16px;
   row-gap: 20px;
   padding: 2px 2px 4px;
 }
-@media (max-width: 640px) {
+@media (max-width: 850px) {
   .ppt-gallery__grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -7381,7 +7349,6 @@ summary:focus-visible,
 }
 @media (prefers-reduced-motion: no-preference) {
   .composer-ppt-pill:not(:disabled):active,
-  .ppt-gallery__tab:not(:disabled):active,
   .ppt-gallery__close:not(:disabled):active,
   .ppt-theme-card:not(:disabled):active,
   .composer-send-button:not(:disabled):active,
@@ -7908,4 +7875,188 @@ summary:focus-visible,
 :root[data-theme='dark'] .message-sources-favicon--fallback[data-tone='5'] {
   background: #3b0764;
   color: #d8b4fe;
+}
+
+/* Slide browser. Size the canvas by both axes so the actions stay in view. */
+.ui-dialog-overlay--ppt {
+  background: rgb(0 0 0 / 55%);
+  backdrop-filter: blur(5px);
+}
+.ui-dialog-content.ppt-preview {
+  width: min(1140px, 94vw, calc((100dvh - 168px) * 2.07 + 40px));
+  padding: 20px;
+  border-radius: 16px;
+  color: var(--theme-text-primary);
+  box-shadow:
+    0 22px 78px #0004,
+    0 0 0 1px #8884;
+}
+.ppt-preview .ui-dialog-title {
+  font-size: 17px;
+  line-height: 24px;
+  margin: 0 34px 16px 0;
+}
+.ppt-preview .ui-dialog-close {
+  top: 16px;
+  right: 14px;
+  width: 32px;
+  height: 32px;
+}
+.ppt-preview__body {
+  display: grid;
+  grid-template-columns: 13% minmax(0, 1fr);
+  gap: 18px 20px;
+}
+.ppt-preview__rail {
+  grid-row: 1/3;
+  display: flex;
+  flex-direction: column;
+  height: 0;
+  min-height: 100%;
+  margin: 0 -5px;
+  padding: 4px 5px;
+  gap: 12px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  scroll-padding: 5px;
+}
+.ppt-preview__rail button,
+.ppt-preview__stage {
+  width: 100%;
+  aspect-ratio: 16/9;
+  background: var(--theme-surface-subtle);
+  border: 0;
+  border-radius: 7px;
+  padding: 0;
+  overflow: hidden;
+  flex: none;
+}
+.ppt-preview__rail button[aria-current] {
+  box-shadow:
+    0 0 0 2px var(--theme-surface),
+    0 0 0 4px #238bff;
+}
+.ppt-preview__rail button:focus-visible {
+  outline: 2px solid var(--theme-text-primary);
+  outline-offset: 0;
+}
+.ppt-preview__body img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: contain;
+  border-radius: inherit;
+  outline: 1px solid rgb(0 0 0 / 10%);
+  outline-offset: -1px;
+}
+:root[data-theme='dark'] .ppt-preview__body img {
+  outline-color: rgb(255 255 255 / 10%);
+}
+.ppt-preview__controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ppt-preview__controls > button[aria-label] {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+}
+.ppt-preview__controls > button[aria-label]:hover:enabled {
+  background: var(--theme-surface-hover);
+}
+.ppt-preview__controls > button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.ppt-preview__controls span {
+  color: var(--theme-text-muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.ppt-preview__controls .secondary-button {
+  margin-left: auto;
+}
+.ppt-preview .ppt-preview__controls .primary-button {
+  background: var(--theme-text-primary);
+  color: var(--theme-surface);
+  border-color: transparent;
+}
+.ppt-preview__controls .primary-button:hover:enabled {
+  background: var(--theme-text-primary);
+  opacity: 0.88;
+}
+.ppt-preview__controls :is(.primary-button, .secondary-button) {
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 9px;
+  font-size: 14px;
+}
+@media (max-width: 700px) and (orientation: portrait) {
+  .ui-dialog-content.ppt-preview {
+    padding: 14px;
+    width: 96vw;
+  }
+  .ppt-preview .ui-dialog-close {
+    top: 10px;
+    right: 10px;
+  }
+  .ppt-preview__body {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .ppt-preview__rail {
+    grid-row: 2;
+    flex-direction: row;
+    min-height: auto;
+    height: auto;
+    margin: 0;
+    gap: 10px;
+  }
+  .ppt-preview__rail button {
+    width: 24%;
+  }
+}
+@media (max-width: 470px), (max-height: 410px) {
+  .ppt-preview__controls {
+    gap: 2px;
+  }
+  .ppt-preview__controls :is(.primary-button, .secondary-button) {
+    padding: 0 9px;
+    font-size: 13px;
+  }
+  .ppt-preview__controls .primary-button {
+    margin-left: 6px;
+  }
+}
+@media (max-height: 480px) and (orientation: landscape) {
+  .ui-dialog-content.ppt-preview {
+    padding: 10px 14px;
+    width: min(94vw, calc((100dvh - 108px) * 2.07 + 48px));
+    max-height: 98dvh;
+    overflow: auto;
+  }
+  .ppt-preview .ui-dialog-title {
+    margin-bottom: 8px;
+  }
+  .ppt-preview .ui-dialog-close {
+    top: 5px;
+  }
+  .ppt-preview__body {
+    row-gap: 8px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ui-dialog-content.ppt-preview,
+  .ui-dialog-overlay--ppt {
+    animation: none;
+    backdrop-filter: none;
+  }
 }

@@ -1,11 +1,7 @@
+import { PptTemplatePreview } from './ppt-template-preview';
 import { Check, Palette, X } from 'lucide-react';
-import { useMemo, useState, type CSSProperties, type ReactNode } from 'react';
-import {
-  PPT_THEME_CARDS,
-  PPT_THEME_CATEGORIES,
-  type PptStyleId,
-  type PptThemeCategory,
-} from '../config/ppt-themes';
+import { useState, type CSSProperties, type ReactNode } from 'react';
+import { PPT_THEME_CARDS, type PptStyleId, type PptThemeCardItem } from '../config/ppt-themes';
 
 export function PptTemplateGallery({
   selectedStyleId,
@@ -20,34 +16,13 @@ export function PptTemplateGallery({
   compact?: boolean;
   composerSlot?: ReactNode;
 }) {
-  const [activeCategory, setActiveCategory] = useState<PptThemeCategory>('全部');
-
-  const visibleCards = useMemo(() => {
-    if (activeCategory === '全部') return PPT_THEME_CARDS;
-    return PPT_THEME_CARDS.filter(
-      (item) => item.id === 'freestyle' || item.tag === activeCategory,
-    );
-  }, [activeCategory]);
-
+  const [preview, setPreview] = useState<{
+    item: PptThemeCardItem & { id: Exclude<PptStyleId, 'freestyle'> };
+    trigger: HTMLButtonElement;
+  } | null>(null);
   const headerNode = (
     <div className="ppt-gallery__header">
-      <div className="ppt-gallery__tabs" role="tablist" aria-label="模板分类">
-        {PPT_THEME_CATEGORIES.map((category) => {
-          const active = activeCategory === category;
-          return (
-            <button
-              key={category}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              className={`ppt-gallery__tab${active ? ' is-active' : ''}`}
-              onClick={() => setActiveCategory(category)}
-            >
-              {category}
-            </button>
-          );
-        })}
-      </div>
+      <span>选择模板</span>
       {onClose ? (
         <button
           type="button"
@@ -79,7 +54,7 @@ export function PptTemplateGallery({
       )}
 
       <div className="ppt-gallery__grid">
-        {visibleCards.map((item, index) => {
+        {PPT_THEME_CARDS.map((item, index) => {
           const selected = selectedStyleId === item.id;
           return (
             <button
@@ -88,7 +63,11 @@ export function PptTemplateGallery({
               style={{ '--card-index': Math.min(index, 8) } as CSSProperties}
               aria-pressed={selected}
               className={`ppt-theme-card${selected ? ' is-selected' : ''}`}
-              onClick={() => onSelect(item.id)}
+              aria-haspopup={item.id === 'freestyle' ? undefined : 'dialog'}
+              onClick={(e) => {
+                if (item.id === 'freestyle') onSelect(item.id);
+                else setPreview({ item: { ...item, id: item.id }, trigger: e.currentTarget });
+              }}
             >
               <div className="ppt-theme-card__preview">
                 {item.previewUrl ? (
@@ -124,6 +103,16 @@ export function PptTemplateGallery({
           );
         })}
       </div>
+      {preview && (
+        <PptTemplatePreview
+          {...preview}
+          onClose={() => setPreview(null)}
+          onApply={() => {
+            setPreview(null);
+            onSelect(preview.item.id);
+          }}
+        />
+      )}
     </section>
   );
 }

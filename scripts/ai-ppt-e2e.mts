@@ -3,16 +3,16 @@
  * End-to-end: 10-page deck-plan → HTML → PPTX → unpack strict check.
  *
  * Usage (repo root):
- *   pnpm exec tsx scripts/ai-ppt-e2e.mts
- *   pnpm exec tsx scripts/ai-ppt-e2e.mts --out qa
+ *   pnpm --filter @harness/api exec tsx ../../scripts/ai-ppt-e2e.mts
+ *   pnpm --filter @harness/api exec tsx ../../scripts/ai-ppt-e2e.mts --out qa
  */
 import { readFile, mkdir, cp } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { buildDeck } from '../packages/ai-ppt/src/pipeline/build-deck.js';
-import { deckPlanSchema } from '../packages/ai-ppt/src/types.js';
+// Playwright serializes callbacks. tsx adds __name helpers that are not available in the page.
+import { buildDeck, deckPlanSchema } from '../packages/ai-ppt/dist/index.js';
 
 const execFileAsync = promisify(execFile);
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');

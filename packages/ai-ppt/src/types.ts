@@ -22,11 +22,7 @@ export const CJK_FONT_STACK = [
 export const FONT_FAMILY = CJK_FONT_STACK.join(', ');
 
 // Probe order: most likely family in the sandbox image first.
-export const CJK_FONT_CANDIDATES = [
-  'Noto Sans CJK SC',
-  'Noto Sans SC',
-  'Microsoft YaHei',
-] as const;
+export const CJK_FONT_CANDIDATES = ['Noto Sans CJK SC', 'Noto Sans SC', 'Microsoft YaHei'] as const;
 
 export const FONT_FAMILY_BLACKLIST = [
   '-apple-system',
@@ -99,20 +95,7 @@ export const styleSpecSchema = z.object({
 
 export type StyleSpec = z.infer<typeof styleSpecSchema>;
 
-export const pptThemeIdSchema = z.enum([
-  'honey-orange-memo',
-  'pine-green-strategy',
-  'black-gold-ledger',
-  'rice-paper-annual',
-  'wine-red-data',
-  'marine-blue-research',
-  'ebony-ledger',
-  'cobalt-brand',
-  'teal-academic',
-  'warm-clay-impact',
-  'indigo-diligence',
-  'moss-transform',
-]);
+export const pptThemeIdSchema = z.enum(['quarterly-review', 'field-study', 'object-launch']);
 
 export type PptThemeId = z.infer<typeof pptThemeIdSchema>;
 

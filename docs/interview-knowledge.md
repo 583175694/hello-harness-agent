@@ -158,7 +158,7 @@ Pause/Clarification/Approval 不由 SSE 消费者猜测时机，而是挂在 Run
 ## 13. 2026-12 新增工程要点
 
 - **Responses API 原生 `tool_search`（[03-context-engineering.md](./03-context-engineering.md)）**：`model-catalog.ts` 通过 `api: 'chat_completions' | 'responses'` 与 `supportsNativeToolSearch` 分流；原生路径激活工具随 `tool_search_output` 下发，**不再追加进顶层 `tools[]`**，避免破坏前缀 KV-Cache（实测上下文开销约 `21k → 6.1k`，缓存命中 `24% → 92%`），非原生模型回退 Host `function` 版 `tool_search`。
-- **AI PPT v2 双路径与 Visual Critic（[53-ai-ppt-v2-architecture.md](./53-ai-ppt-v2-architecture.md)）**：支持 `deckPlan`（12 主题模板）与 `htmlFileId`（16:9 HTML → PPTX）双路径并在 `bash.tool.ts` 拦截 `python-pptx` 直出；内置 SVG 光栅化、`image_search` 资产内联、WPS/PowerPoint 兼容后处理及 VLM Visual Critic 审校。
+- **AI PPT v2 双路径与 Visual Critic（[53-ai-ppt-v2-architecture.md](./53-ai-ppt-v2-architecture.md)）**：支持 `deckPlan`（3 套精品模板）与 `htmlFileId`（16:9 HTML → PPTX）双路径并在 `bash.tool.ts` 拦截 `python-pptx` 直出；内置 SVG 光栅化、`image_search` 资产内联、WPS/PowerPoint 兼容后处理及 VLM Visual Critic 审校。
 - **HTML Artifact 公开分享安全隔离（[31-c2-artifact-and-report-generation.md](./31-c2-artifact-and-report-generation.md)）**：`PublicArtifactSharesController` 对不可变 `artifactId` 提供公开只读链接，并通过 `buildPublicArtifactHtmlShareCsp` 在响应头强制注入 `sandbox allow-scripts allow-popups`（**显式剥离 `allow-same-origin`** 形成 opaque origin），阻断匿名页访问同源 Cookie/API，同时放行 `/api/media/images/...` 缓存配图。
 - **中断 Run 保留部分正文 & Token 用量账本（[52-token-usage-ledger.md](./52-token-usage-ledger.md)）**：`run.repository.ts`（`closeOrRollbackActiveTranscript`）在 `cancelled` 与有进展 `failed` 终态保留已流出正文与已完成工具链，为未闭合 `tool_call` 补齐合成 `tool_result` 提交至长期 `ModelTranscriptItem`；`TokenUsageRecord` 按用户与请求维度记账供个人与 Admin 查询。
 

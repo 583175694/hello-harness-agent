@@ -90,10 +90,19 @@ export async function exportHtmlFileToPptx(
   // 判定的部分挡在导出前，避免白等一轮浏览器导出才发现版式不可收敛。
   const lint = lintPresentationHtml(html);
   report.checks.push(...lint.checks);
-  if (!lint.passed) {
+  const brokenVisuals = materialized.errors.filter(issue => !issue.startsWith('unknown data-icon'));
+  if (materialized.errors.length) {
+    report.checks.push({
+      code: 'component_materialization',
+      level: brokenVisuals.length ? 'error' : 'warn',
+      passed: false,
+      detail: materialized.errors.join('; '),
+    });
+  }
+  if (!lint.passed || brokenVisuals.length) {
     report.degrade = 'html_only';
     report.failureCode = 'html_contract_violation';
-    report.failureReason = lint.issues.join('; ') || 'HTML does not satisfy the presentation contract';
+    report.failureReason = [...brokenVisuals, ...lint.issues].join('; ') || 'HTML does not satisfy the presentation contract';
     await writeFile(reportPath, `${JSON.stringify(report, null, 2)}\n`, 'utf8');
     return { ok: false, paths: { htmlPath, reportPath }, html, report };
   }
@@ -120,14 +129,16 @@ export async function exportHtmlFileToPptx(
     if (options.visualCritic && audit.contactSheetPath) {
       try {
         const critic = await options.visualCritic(audit.contactSheetPath, audit.slideCount);
-        if (!critic.skipped && critic.verdict === 'revise' && critic.issues?.length) {
+        if (critic.skipped) {
+          report.checks.push({ code: 'visual_critic_skipped', level: 'warn', passed: false, detail: critic.reason });
+        } else if (critic.verdict === 'revise') {
           report.checks.push({
             code: 'visual_critic',
             level: 'warn',
             passed: false,
-            detail: critic.issues.join('; '),
+            detail: critic.issues?.join('; ') || 'Visual review requested',
           });
-        } else if (!critic.skipped) {
+        } else if (critic.verdict === 'pass') {
           report.checks.push({
             code: 'visual_critic',
             level: 'warn',
@@ -135,7 +146,7 @@ export async function exportHtmlFileToPptx(
           });
         }
       } catch {
-        // Visual critic is strictly fail-open.
+        report.checks.push({ code: 'visual_critic_skipped', level: 'warn', passed: false, detail: 'critic_error' });
       }
     }
   }
@@ -143,7 +154,9 @@ export async function exportHtmlFileToPptx(
   const startedAt = Date.now();
   let exportError: string | undefined;
   try {
-    const buffer = await options.exportPptx(htmlPath);
+    const workPath = join(options.outDir, 'conversion.html');
+    await writeFile(workPath, html, 'utf8');
+    const buffer = await options.exportPptx(workPath);
     if (buffer.length === 0) throw new Error('导出的 PPTX 为空。');
     await writeFile(pptxPath, buffer);
   } catch (error) {

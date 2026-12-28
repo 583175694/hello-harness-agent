@@ -19,6 +19,7 @@ export type UnpackReport = {
 // Every check we emit for a finished PPTX. Used to replace (not append to)
 // checks when the pipeline retries the export.
 export const UNPACK_CHECK_CODES = [
+  'page_content',
   'unpack_slides',
   'cjk_coverage',
   'typeface_blacklist',
@@ -27,7 +28,7 @@ export const UNPACK_CHECK_CODES = [
 ] as const;
 
 export function unpackValidationPassed(unpack: UnpackReport, expectedSlides: number): boolean {
-  return unpackToExportChecks(unpack, expectedSlides).every((check) => check.passed);
+  return unpackToExportChecks(unpack, expectedSlides).every((check) => check.level !== 'error' || check.passed);
 }
 
 function toReport(raw: Record<string, unknown>, passedOverride?: boolean): UnpackReport {
@@ -107,7 +108,19 @@ export function unpackToExportChecks(unpack: UnpackReport, expectedSlides: numbe
   const exportedTypefaces = Object.keys(unpack.typefaces);
   const hasResolvableTypeface = exportedTypefaces.length > 0;
 
+  const issues = unpack.raw.pageContentIssues;
+  const warnings: ExportReportCheck[] = [];
+  if (Array.isArray(issues) && issues.length) {
+    warnings.push({
+      code: 'page_content',
+      level: 'warn',
+      passed: false,
+      value: issues.length,
+      detail: '核对以下页面的可编辑文字与数字（含转图片的标签） ' + JSON.stringify(issues.slice(0, 10)),
+    });
+  }
   return [
+    ...warnings,
     {
       code: 'unpack_slides',
       level: 'error',

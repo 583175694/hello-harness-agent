@@ -4,44 +4,26 @@
 
 用户要「PPT / PPTX / 演示稿 / 汇报材料 / 路演页 / 培训课件」，并且需要可编辑成品。若用户只要文字大纲，不要用本 Skill，直接回答即可。
 
-## 默认主路径：Guided Freestyle HTML + 视觉自检闭环
+## 先选生产路径
 
-1. **高质量默认路径（推荐）**：
-   - 先做事实收集与 **Storyboard 视觉剧本规划**（见下文），再调用 `create_file`（`contentMode: "html"`，文件名以 `.html` 结尾）生成完整 16:9 HTML；在 `<body>` 标注 `data-ppt-style="<styleId>"` 让图表与微组件自动匹配所选模板配色。
-   - 调用 `ppt_export(htmlFileId=..., fileName=...)` 转换为 PPTX。`ppt_export` 会自动执行 DOM 几何审计（溢出/越界/重叠）与视觉复核；若返回 `status: "degraded"` 且指出具体页码缺陷（如 `visual_layout_defect`），请用 `create_file(reviseFileId=...)` **原地修版**（最多 2 轮），再重新 `ppt_export`。
-2. **极速兜底路径（仅用于极简 6 版式标准稿）**：也可直接调用 `ppt_export` 传 `deckPlan`（`version: 1`、`meta`、`slides[]`）。
+- 用户指定 styleId 时优先遵守本次模板规范。收到“结构化模板排版要求”时使用 ppt_export(deckPlan)，专属变体写入 content.variant，styleId 原样保留。field-study（松墨咨询研究）、object-launch（原物产品发布）、quarterly-review（蓝印经营季报）优先直接用 ppt_export(deckPlan)，将 styleId 写入 meta。封面、目录、章节、比较、表格、决策均有专属版式。
+- 其他主题、自由风格与复杂图文稿用 create_file(contentMode="html") 创建完整 16:9 文件，在 body 设置 data-ppt-style 为指定 ID。再调用 ppt_export(htmlFileId=..., fileName=...)。简单固定稿可用 deckPlan v1。
+- 核对报告。degraded 时按具体页码修复，HTML 使用 create_file(reviseFileId=...)，最多两轮。处理 visual_critic 警告，跳过审查不能声称已通过。只有 status 为 ok 才能交付 PPTX。禁止通过 bash 或脚本绕过 ppt_export。
 
-不要伪造 PPTX，也**严禁使用 `bash` 运行 `python-pptx` / `pptxgenjs` 等脚本生成 PPTX**：只有 `ppt_export` 返回 `status: "ok"` 才能对用户说“已生成 PPTX”。
+## 按读者组织内容
 
-## Storyboard 视觉剧本与反重复纪律（写 HTML 前必做）
-
-动笔写 HTML 前，先在思考中规划每一页的 **「结论型标题 + 视觉原型 + 数据/图表 + 字数预算」**：
-- **一页一结论**：标题写观点（如“Agent 交付周期缩短 38%，成为增长主引擎”），不写“市场分析”这类空泛分类名。
-- **反重复纪律**：**相邻两页禁止复用同一种视觉原型**；一份 8–12 页的汇报至少覆盖 **5 种不同视觉原型**。
-- **数据优先可视化**：有数值对比、趋势、结构占比、转化漏斗、项目排期时，**优先使用 `data-chart` / KPI 指标卡 / 表格微可视化**，不要用纯文字段落硬凑。
-- **每页叙事完整**：
-  - **Takeaway 核心结论条**：数据/分析页在页眉下方或内容区底部放一条醒目色带，一句话点明 So What。
-  - **Source Footer 来源脚注**：数据与图表页统一在页脚上方标注数据来源与统计口径。
-
-## 12 种高表现力视觉原型
-
-1. **Cover（封面）**：遵循选定模板专属封面构图（眉标 + 主副标题 + 指标锚点/年份）。
-2. **Agenda / TOC（议程目录）**：`div` 行排版（`01` 编号 + 标题 + 细底线），**严禁**用 `<ul>/<ol>`。
-3. **Section Divider（章节过渡）**：大号章节编号 + 章节主副标题，居中留白。
-4. **KPI Grid（大数指标墙）**：3–4 张大号 KPI 卡，配 `data-icon` 图标 + `data-delta` 涨跌胶囊 + 一句话解读。
-5. **Chart + Insights（左图右洞察）**：左侧 `data-chart` / `data-diagram`，右侧 2–3 条结构化要点与 Takeaway。
-6. **Horizontal Timeline / Roadmap（横向路线图）**：3–5 个阶段节点，或直接用 `gantt` 甘特图。
-7. **Two-Column Comparison（双栏对比）**：现状 vs 目标、方案 A vs 方案 B，带对比色表头。
-8. **Process / Funnel（流程与漏斗）**：4–5 步横向箭头流，或使用 `funnel` 转化漏斗图。
-9. **2×2 Matrix / Quadrant（四象限矩阵）**：SWOT、优先级或竞争格局 2×2 网格。
-10. **Bento Grid（非对称网格）**：1 大卡 + 2–3 小卡组合，突出重点信息。
-11. **Native Data Table（投行级对比表）**：原生 `<table>`，配合 `data-delta`、`data-status`（竞品支持度）、`data-bar`（进度条）。
-12. **Quote / Action Closing（金句与行动页）**：核心判断收束 + 负责人/时间节点明确的下一步行动。
+1. 明确受众、用途、待决定事项。现场讲述用短句与主视觉，会后阅读保留证据、口径和必要细节。按用户指定页数与大纲执行，不强行补目录、章节或结束语。
+2. 逐页规划问题、证据、画面和衔接。标题用适合语境的短题、问题或有依据的判断。数字逐项核对时间、单位、正负号、分母和来源；分清百分比与百分点。没有证据时指出缺口，不虚构趋势、因果、引用或客户信息。模板示例的年份、指标、品牌和结论不可沿用。
+3. 一页一个视觉重心。允许为连续数据对照复用版式和坐标轴。密集证据页之间用一句判断或大图转场。标题已经说明结论时不再添加重复总结条。
+4. 对比类别用排序条形图，时间序列用折线，精确读数用表格，真实场景用照片。只在数据支持时绘图，单位和出处放在图表附近。关键数字和解释保留原生文字，SVG 导出后为图片。
+5. 默认使用开放留白、对齐、字号和字重建立层次。避免整页等宽卡片、装饰性英文眉标、胶囊、图标墙、无意义编号和渐变。模板给出的局部样式只用于需要强调的内容。
+6. 1280×720 画布建议水平边距 64–80px，标题 36–48px，正文 21–26px，表格 17–22px。正文过长先换宽版、精简重复话或拆页，不缩到难读、不裁切。标题、数字与单位尽量保持完整文本节点。页码、来源、列线和相同指标的颜色全稿对齐。
+7. 写完按缩略图检查页面节奏，再看最密集的表格、最长的标题、所有图片与图表。单页修订保持其他页与锁定数据不变。
 
 ## 配图规范与带图版式（`image_search`）
 
 在生成引导页（特别是封面与图文分栏页）前，可调用 `image_search` 获取高清实景配图并直接以 `<img src="/api/media/images/..." />` 嵌入（导出 PPTX 时会自动内联并按渲染框预裁剪）：
-- **配图节奏**：8–12 页汇报建议配 **2–4 张图**（封面 1 张 + 可选 1 个章节过渡页 + 1–2 个图文分栏内容页）；纯数据表与多指标对比页保持清爽留白。
+- **配图节奏**：图片需要承载证据或解释场景，张数由内容决定；纯数据表与多指标对比页保持清爽留白。
 - **关键词与方向**：商务、科技与抽象氛围封面优先用简洁英文视觉词（命中免版权 Pexels/Pixabay）；国内地标、城市、美食或本土实景可用中文词（命中 Bocha）。全屏横幅传 `orientation: "landscape"`，半屏竖栏传 `orientation: "portrait"`。
 - **严禁事项**：严禁编造图片 URL；严禁使用 CSS `background-image`、`filter`、`backdrop-filter` 或 `clip-path`。
 
@@ -79,20 +61,9 @@
 - 竞品支持度：`<span data-status="full"></span>`（✓）、`<span data-status="partial"></span>`（◐）、`<span data-status="none"></span>`（✕）
 - 迷你进度条：`<div data-bar="76" data-bar-label="76%"></div>`
 
-## 内置视觉模板（styleId）
+## 主题选择
 
-当用户指定模板（如 `styleId: black-gold-ledger`）时：
-- **Guided Freestyle 路径**：在 `<body>` 写 `data-ppt-style="<styleId>"`，并严格遵循该模板的 Design Tokens、深浅对比度与视觉语法。
-- **`deckPlan` 路径**：将 `deckPlan.meta.styleId` 原样传为对应 `styleId`。
-
-可用 `styleId`：
-1. `freestyle`（默认）：不锁定模板，按主题自由发挥。
-2. `honey-orange-memo`（琥珀橙备忘录 · 汇报/尽调）：bg `#FAF7F2` / surface `#FFFFFF` / border `#E8DFD3` / primary `#C85A17` / secondary `#8C3B0C` / accent `#D97706` / text `#1F2328` / muted `#6B6258` / tableHeader `#F4E9DC`。顶部细眉标 + 右侧 KPI 指标卡。
-3. `pine-green-strategy`（松绿战略 · 战略/路线图）：bg `#FFFFFF` / surface `#F2F6F4` / border `#D4E2DC` / primary `#14533C` / secondary `#1F7A58` / accent `#D97706` / text `#14221C` / muted `#5A6E65` / tableHeader `#E3EFEA`。横向节点线 + 底部深绿收口条。
-4. `black-gold-ledger`（黑金账本 · 金融/科技深色）：bg `#111317` / surface `#1B1F26` / border `#2E3440` / primary `#D4AF37` / secondary `#E8C96D` / accent `#F59E0B` / text `#F3F4F6` / muted `#9CA3AF` / tableHeader `#252A34`。深炭黑底 + 香槟金细线 + 高对比浅灰白正文（禁止光晕/径向渐变）。
-5. `rice-paper-annual`（宣纸年报 · 年报/白皮书）：bg `#F5F2EB` / surface `#FDFBF7` / border `#DDD6C7` / primary `#1C1917` / secondary `#44403C` / accent `#B45309` / text `#1C1917` / muted `#6E665C` / tableHeader `#EAE4D7`。双线眉标 + 底部 `01–04` 编号栏。
-6. `wine-red-data`（酒红数据 · 季度数据/行业分析）：bg `#F4F3EF` / surface `#FFFFFF` / border `#DEDBD2` / primary `#8B1E3F` / secondary `#A83254` / accent `#C2410C` / text `#1F2429` / muted `#636970` / tableHeader `#F3E4E8`。左侧极简几何线 + 右侧大号季度指标块。
-7. `marine-blue-research`（海蓝研究 · 调研/方案）：bg `#FFFFFF` / surface `#F3F8FC` / border `#CFE0EE` / primary `#0F4C81` / secondary `#0EA5A4` / accent `#0284C7` / text `#102438` / muted `#586C80` / tableHeader `#E3EFF9`。深海蓝 + 青色高亮块 + 高可读性原生表格。
+有选定主题时应用随本次任务加载的色彩、布局及对应导出路径。freestyle 根据受众选择一致的设计语言。只使用一个主题，深底配浅字，浅底配深字。
 
 ## 硬契约（违反会导致导出失败或被降级）
 

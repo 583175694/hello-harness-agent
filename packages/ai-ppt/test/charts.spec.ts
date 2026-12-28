@@ -10,7 +10,7 @@ import {
   type PptChartSpec,
 } from '../src/index.js';
 
-const BASE_WRAP = (body: string, styleId = 'honey-orange-memo') => `<!DOCTYPE html>
+const BASE_WRAP = (body: string, styleId = 'quarterly-review') => `<!DOCTYPE html>
 <html lang="zh-CN">
 <head><meta charset="utf-8" /><style>
 .slide { width: 1280px; height: 720px; overflow: hidden; position: relative; font-family: ${FONT_FAMILY}; }
@@ -92,8 +92,8 @@ describe('SVG charts, diagrams, icons, and materializer', () => {
     },
   ];
 
-  it('renders all 9 chart types in both light and dark themes without forbidden SVG/CSS', () => {
-    for (const styleId of ['honey-orange-memo', 'black-gold-ledger']) {
+  it('renders all 9 chart types across report and research themes without forbidden SVG/CSS', () => {
+    for (const styleId of ['quarterly-review', 'field-study']) {
       for (const spec of chartSpecs) {
         const svg = renderSvgChart(spec, styleId);
         expect(svg).toContain('<svg');
@@ -117,7 +117,7 @@ describe('SVG charts, diagrams, icons, and materializer', () => {
           { label: '底座层', items: ['模型路由', '沙箱执行', '存储服务'] },
         ],
       },
-      'pine-green-strategy',
+      'object-launch',
     );
     expect(arch).toContain('平台分层架构');
     expect(arch).toContain('PPT 引擎');
@@ -133,7 +133,7 @@ describe('SVG charts, diagrams, icons, and materializer', () => {
           { title: '数据沉淀', subtitle: '智能进化' },
         ],
       },
-      'black-gold-ledger',
+      'field-study',
     );
     expect(flywheel).toContain('商业闭环');
     expect(flywheel).toContain('产品体验');
@@ -164,18 +164,21 @@ describe('SVG charts, diagrams, icons, and materializer', () => {
       <div data-bar="76" data-bar-label="76%"></div>
       <div class="ppt-chart" data-chart='{invalid json}'></div>
       `,
-      'black-gold-ledger',
+      'field-study',
     );
 
     const res = materializePptComponents(rawHtml);
     expect(res.chartCount).toBe(1);
+    expect(res.html).toContain('data-ppt-series="');
+    expect(res.html).toContain('&quot;values&quot;:[10,20]');
+    expect(materializePptComponents(res.html).chartCount).toBe(0);
     expect(res.diagramCount).toBe(1);
     expect(res.iconCount).toBe(1);
     expect(res.microCount).toBe(6);
     expect(res.errors).toHaveLength(1);
     expect(res.html).toContain('+18.4%\u00A0▲');
     expect(res.html).toContain('-3.2%\u00A0▼');
-    expect(res.html).toContain('#D4AF37');
+    expect(res.html).toContain('#123E37');
     expect(res.html).toContain('viewBox="0 0 20 20"');
     expect(res.html).toContain('viewBox="0 0 136 18"');
     expect(lintPresentationHtml(res.html).passed).toBe(true);

@@ -23,7 +23,7 @@ describe('exportHtmlFileToPptx', () => {
       exportPptx,
     });
 
-    expect(exportPptx).toHaveBeenCalledWith(join(outDir, 'deck.html'));
+    expect(exportPptx).toHaveBeenCalledWith(join(outDir, 'conversion.html'));
     const written = await import('node:fs/promises').then((fs) =>
       fs.readFile(join(outDir, 'deck.html'), 'utf8'),
     );
@@ -135,4 +135,29 @@ describe('exportHtmlFileToPptx contract gate', () => {
     expect(result.html).toContain('<svg width="200" height="100" style="font-family: &quot;Noto Sans CJK SC&quot;, sans-serif; display: block;">');
     expect(result.html).toContain('font-family: "Noto Sans CJK SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;');
   });
+});
+
+it('keeps the reviewed original intact if the converter mutates its working copy', async () => {
+  const outDir = await mkdtemp(join(tmpdir(), 'ai-ppt-html-'));
+  const html = Buffer.from('<style>.slide{width:1280px;height:720px;overflow:hidden}</style><div class="slide">预览</div>');
+  const result = await exportHtmlFileToPptx({
+    html, fileName: 'deck.html', outDir, unpackScriptPath: '/does-not-exist/unpack.py',
+    visualAuditor: async () => ({ passed: true, checks: [], slideCount: 1, issues: [], contactSheetPath: 'sheet' }),
+    visualCritic: async () => ({ skipped: true, reason: 'disabled' }),
+    exportPptx: async path => { await writeFile(path, 'modified'); return Buffer.from('pptx'); },
+  });
+  const { readFile } = await import('node:fs/promises');
+  expect(await readFile(result.paths.htmlPath, 'utf8')).toBe(html.toString());
+  expect(result.report.checks).toContainEqual(expect.objectContaining({ code: 'visual_critic_skipped', passed: false }));
+});
+
+it('reports malformed chart data before exporting a blank panel', async () => {
+  const outDir = await mkdtemp(join(tmpdir(), 'ai-ppt-html-'));
+  const exportPptx = vi.fn();
+  const result = await exportHtmlFileToPptx({
+    html: Buffer.from('<section class="slide"><div data-chart="bad"></div></section>'),
+    fileName: 'deck.html', outDir, unpackScriptPath: '', exportPptx,
+  });
+  expect(exportPptx).not.toHaveBeenCalled();
+  expect(result.report.failureReason).toContain('data-chart parse error');
 });

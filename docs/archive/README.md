@@ -2,7 +2,7 @@
 
 > 本目录完整保留项目演进过程中的早期实施计划、已完结阶段任务书、旧版调研笔记及尚未进入主线的远期探索草案，**原文一字不删**，供复盘决策背景与历史脉络。现网架构与实现细节请直接阅读 `docs/` 根目录的活文档。
 
-## 一、已完结的历史过程稿 / 旧调研稿（7 份）
+## 一、已完结的历史过程稿 / 旧调研稿（12 份）
 
 | 文档 | 记录的历史阶段 / 内容 | 现网权威替代文档 |
 | --- | --- | --- |
@@ -13,6 +13,11 @@
 | [44-native-mobile-phase-a-static-ui.md](./44-native-mobile-phase-a-static-ui.md) | Native Mobile Phase A（Gate A 静态 UI 全量实施任务书） | [../43-native-mobile-clients-architecture.md](../43-native-mobile-clients-architecture.md) |
 | [45-native-mobile-phase-b-integration.md](./45-native-mobile-phase-b-integration.md) | Native Mobile Phase B 联调规划与 S1–S3 对齐方案 | [../43-native-mobile-clients-architecture.md](../43-native-mobile-clients-architecture.md) |
 | [48-ai-ppt-industry-research.md](./48-ai-ppt-industry-research.md) | 2026-11 AI PPT 业界调研（Kimi / PPTAgent / dom-to-pptx）与初版单路径方案 | [../53-ai-ppt-v2-architecture.md](../53-ai-ppt-v2-architecture.md) |
+| [59-ai-ppt-v3-research-and-plan.md](./59-ai-ppt-v3-research-and-plan.md) | PPT 生成产品调研与阶段方案 | [../53-ai-ppt-v2-architecture.md](../53-ai-ppt-v2-architecture.md) |
+| [60-ai-ppt-v3-fidelity.md](./60-ai-ppt-v3-fidelity.md) | HTML 与 PPTX 还原度验收记录 | [../53-ai-ppt-v2-architecture.md](../53-ai-ppt-v2-architecture.md) |
+| [61-ppt-live-evaluation.md](./61-ppt-live-evaluation.md) | 三套精品模板的真实模型复测 | [../53-ai-ppt-v2-architecture.md](../53-ai-ppt-v2-architecture.md) |
+| [62-ppt-collection.md](./62-ppt-collection.md) | 九套专题模板实验（已下线） | [../53-ai-ppt-v2-architecture.md](../53-ai-ppt-v2-architecture.md) |
+| [63-ppt-template-preview-live.md](./63-ppt-template-preview-live.md) | 模板弹框与九套专题模板换题实测 | [../53-ai-ppt-v2-architecture.md](../53-ai-ppt-v2-architecture.md) |
 
 ## 二、未落地的远期探索草案（10 份）
 

@@ -1,4 +1,4 @@
-import type { ZodType } from 'zod';
+import type { ZodType, ZodTypeDef } from 'zod';
 
 // 工具执行上下文，负责把会话关联信息和取消信号传给具体工具。
 export type ToolExecutionContext = {
@@ -45,7 +45,8 @@ export type ToolExecutionResult<TOutput> =
 // 具体工具实现的最小契约；Registry 只依赖这组能力。
 export interface AgentTool<TInput = unknown, TOutput = unknown> {
   readonly name: string;
-  readonly inputSchema: ZodType<TInput>;
+  // Raw model arguments are untrusted. execute receives the parsed output.
+  readonly inputSchema: ZodType<TInput, ZodTypeDef, unknown>;
   readonly inputErrorCode?: string;
   readonly executionPolicy: {
     timeoutMs: number;

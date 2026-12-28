@@ -26,5 +26,25 @@ export class SkillsReadTool implements AgentTool {
   constructor(private readonly registry: SkillRegistryService) {}
   definition(): AgentToolDefinition { return { name: this.name, description: 'Load the full instructions for one available Skill.', parameters: { type: 'object', properties: { name: { type: 'string' }, version: { type: 'string' } }, required: ['name'], additionalProperties: false } }; }
   isAvailable(): boolean { return true; }
-  async execute(input: z.infer<typeof readSchema>, context: ToolExecutionContext): Promise<ToolExecutionResult<unknown>> { void context; try { const skill = this.registry.read(input.name, input.version); return { status: 'succeeded', output: this.registry.render(skill) }; } catch (error) { return { status: 'failed', error: { code: error instanceof Error ? error.message : 'SKILL_READ_FAILED', detail: 'Skill 不存在、版本不匹配或不可调用。', retryable: false } }; } }
+  async execute(
+    input: z.infer<typeof readSchema>,
+    context: ToolExecutionContext,
+  ): Promise<ToolExecutionResult<unknown>> {
+    try {
+      const skill = this.registry.read(input.name, input.version);
+      return {
+        status: 'succeeded',
+        output: await this.registry.renderForTask(skill, context.latestUserMessage),
+      };
+    } catch (error) {
+      return {
+        status: 'failed',
+        error: {
+          code: error instanceof Error ? error.message : 'SKILL_READ_FAILED',
+          detail: 'Skill 不存在、版本不匹配或不可调用。',
+          retryable: false,
+        },
+      };
+    }
+  }
 }

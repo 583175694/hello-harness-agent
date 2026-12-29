@@ -245,13 +245,6 @@
   outline: 2px solid var(--theme-text-secondary);
   border-radius: 8px;
 }
-.pw-swatch {
-  width: 18px;
-  height: 18px;
-  display: grid;
-  place-items: center;
-  border-radius: 50%;
-}
 .pw-filter {
   flex-wrap: wrap;
   padding-bottom: 10px;
@@ -279,15 +272,6 @@
   width: 25px;
   height: 25px;
 }
-.pw-choices {
-  display: grid;
-  grid-template-columns: auto repeat(6, minmax(0, 36px));
-  gap: 4px;
-}
-.pw-choices .pw-action {
-  justify-content: center;
-  padding-inline: 0;
-}
 @media (max-width: 480px) {
   .pw-filter {
     display: grid;
@@ -295,5 +279,119 @@
   }
   .pw-filter input {
     grid-column: 1 / -1;
+  }
+}
+
+.ui-dialog-content.pw-settings {
+  width: min(420px, calc(100% - 28px));
+  padding: 20px;
+  border-radius: 20px;
+}
+.pw-settings-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  font-size: 14px;
+}
+.pw-settings .ui-dialog-title {
+  font-size: 20px;
+}
+.pw-settings-name {
+  display: block;
+  position: relative;
+  margin-top: 8px;
+}
+.pw-settings-name svg {
+  position: absolute;
+  top: 50%;
+  left: 15px;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+.pw-settings .pw-settings-name input:not([type='checkbox']) {
+  margin: 0;
+  border: 1px solid var(--theme-border);
+  border-radius: 12px;
+  padding: 10px 14px 10px 42px;
+  background: var(--theme-surface-hover);
+  height: 42px;
+}
+.pw-settings-group,
+.pw-settings-source {
+  border: 1px solid var(--theme-border);
+  border-radius: 16px;
+}
+.pw-settings-group {
+  padding: 7px;
+}
+.pw-settings-line,
+.pw-settings-source {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 0 9px;
+  min-height: 38px;
+  cursor: pointer;
+}
+.pw-settings-line {
+  border-radius: 9px;
+}
+.pw-settings-source {
+  padding: 0 16px;
+  min-height: 48px;
+}
+.pw-settings-source svg {
+  width: 17px;
+  height: 17px;
+}
+.pw-settings .pw-settings-line select {
+  cursor: pointer;
+  width: auto;
+  padding: 6px 0 6px 8px;
+  margin-left: auto;
+  color: var(--theme-text-secondary);
+  border: 0;
+  background: transparent;
+  text-align: right;
+}
+.pw-settings-group label:not(.pw-settings-line) {
+  display: block;
+  font-size: 13px;
+  margin: 5px 9px;
+  color: var(--theme-text-secondary);
+}
+.pw-settings-group textarea {
+  max-width: calc(100% - 14px);
+  margin: 4px 7px 7px;
+  line-height: 1.55;
+}
+.pw-settings :is(.pw-settings-name input, textarea):focus-visible {
+  outline: 2px solid #4085de;
+  outline-offset: 0;
+}
+.pw-settings .ui-dialog-footer {
+  margin-top: -6px;
+  align-items: center;
+}
+.pw-settings .ui-dialog-footer button {
+  border-radius: 999px;
+  font-size: 14px;
+  min-width: 60px;
+  padding: 7px 14px;
+  min-height: 36px;
+}
+.pw-settings-delete {
+  margin-right: auto;
+  color: var(--theme-danger);
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+@media (hover: hover) {
+  .pw-settings-line:hover,
+  .pw-settings-source:hover {
+    background: var(--theme-surface-hover);
+  }
+  .pw-settings-delete:hover {
+    background: color-mix(in srgb, currentColor 16%, transparent);
   }
 }

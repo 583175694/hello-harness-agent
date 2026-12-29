@@ -1,8 +1,11 @@
 import { canDropSession, sessionDrag, droppedSession } from '../model/project-interactions';
-import { AppearancePicker, ProjectIcon } from './project-appearance';
+import { ProjectIcon } from './project-appearance';
 import { MarkdownDialog } from './project-markdown';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  BookOpen,
+  TextSelect,
+  ChevronUp,
   Archive,
   ChevronDown,
   ChevronRight,
@@ -23,14 +26,14 @@ import {
 } from 'lucide-react';
 import {
   AGENT_PROTOCOL_LIMITS,
-  projectIcons,
-  projectColors,
   projectNameKey,
   type ProjectFileView,
   type ProjectView,
   type SessionSummary,
 } from '@harness/agent-protocol';
-import { projects, DuplicateNameError } from '../../../api/projects';
+import { modeName, rangeText } from '../model/project-memory';
+import { EffectiveMemory } from './history-settings';
+import { projects, DuplicateNameError, PolicyConflict } from '../../../api/projects';
 import {
   Dialog,
   DialogAction,
@@ -67,18 +70,25 @@ export function ProjectEditorDialog({
   project,
   close,
   save,
+  onDelete,
 }: {
+  onDelete?: () => void;
   project?: ProjectView;
   close: () => void;
   save: Open;
 }) {
   const [name, setName] = useState(project?.name ?? '');
-  const [look, setLook] = useState<Pick<ProjectView, 'icon' | 'color'>>({
-    icon: projectIcons.find((i) => i === project?.icon) ?? null,
-    color: projectColors.find((i) => i === project?.color) ?? null,
-  });
+  const [expanded, setExpanded] = useState(false);
   const [instructions, setInstructions] = useState(project?.instructions ?? '');
-  const [description, setDescription] = useState(project?.description ?? '');
+  const [mode, setMode] = useState<ProjectView['memoryMode']>(
+    project ? (project.memoryMode ?? null) : 'default',
+  );
+  const [confirmed, confirm] = useState(false);
+  const expanding =
+    !!project &&
+    !!mode &&
+    mode !== project.memoryMode &&
+    (mode === 'default' || !project.memoryMode);
   const [useUserMemory, setMemory] = useState(project?.useUserMemory ?? false);
   const [busy, setBusy] = useState(false);
   return (
@@ -88,73 +98,150 @@ export function ProjectEditorDialog({
         if (!open) close();
       }}
     >
-      <DialogContent className="pw-dialog">
+      <DialogContent className="pw-dialog pw-settings">
         <form
-          className="grid gap-4"
+          className="pw-settings-form"
           onSubmit={async (e) => {
             e.preventDefault();
             setBusy(true);
-            const data = { ...look, name: name.trim(), description, instructions, useUserMemory };
+            const data = {
+              name: name.trim(),
+              instructions,
+              ...(mode
+                ? {
+                    memoryMode: mode,
+                    ...(project ? { expectedPolicyVersion: project.policyVersion } : {}),
+                  }
+                : { useUserMemory }),
+            };
+            if (expanding && !confirmed) {
+              setBusy(false);
+              return;
+            }
             try {
               save(await (project ? projects.update(project.id, data) : projects.create(data)));
               close();
             } catch (error) {
               failed(error);
+              if (project && error instanceof PolicyConflict) {
+                await projects.get(project.id).then(save).catch(failed);
+                close();
+              }
               setBusy(false);
             }
           }}
         >
           <DialogTitle>{project ? '项目设置' : '新建项目'}</DialogTitle>
-          <DialogDescription>
-            项目内的新对话共享指令和资料，彼此的聊天记录保持独立。
-          </DialogDescription>
+          <DialogDescription className="sr-only">编辑项目名称、记忆和指令</DialogDescription>
           <label>
-            项目名称
-            <input
-              required
-              autoFocus
-              maxLength={120}
-              placeholder="例如，行业研究"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-            />
-          </label>
-          <AppearancePicker look={look} change={setLook} />
-          <label>
-            简介
-            <input
-              maxLength={2000}
-              value={description}
-              placeholder="仅在项目主页展示"
-              onChange={(e) => setDescription(e.target.value)}
-            />
-          </label>
-          <label>
-            项目指令 <small>{instructions.length} / 8000</small>
-            <textarea
-              rows={5}
-              maxLength={8000}
-              placeholder="说明背景、分析框架或输出格式，修改将在下一次任务生效。"
-              value={instructions}
-              onChange={(e) => setInstructions(e.target.value)}
-            />
-          </label>
-          <div>
-            <label>
+            名称
+            <span className="pw-settings-name">
+              <Folder size={16} aria-hidden="true" />
               <input
-                type="checkbox"
-                checked={useUserMemory}
-                onChange={(e) => setMemory(e.target.checked)}
-              />{' '}
-              允许读取全局记忆
+                required
+                autoFocus
+                aria-label="项目名称"
+                maxLength={120}
+                placeholder="项目名称"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+              />
+            </span>
+          </label>
+          <div className="pw-settings-group">
+            <label className="pw-settings-line">
+              <BookOpen size={16} aria-hidden="true" />
+              记忆
+              <select
+                aria-label="记忆范围"
+                title={rangeText(mode)}
+                value={mode ?? ''}
+                disabled={busy}
+                onChange={(e) => {
+                  setMode(
+                    e.target.value === 'default'
+                      ? 'default'
+                      : e.target.value === 'project_only'
+                        ? 'project_only'
+                        : null,
+                  );
+                  confirm(false);
+                }}
+              >
+                {project && !project.memoryMode && <option value="">旧版项目</option>}
+                <option value="default">默认记忆</option>
+                <option value="project_only">仅限项目</option>
+              </select>
             </label>
-            <p className="mt-1 text-xs text-text-secondary">
-              开启后可能召回其他会话中的偏好和事实，仍受全局设置限制。项目内不写入全局记忆。
-            </p>
+            {!mode && (
+              <label>
+                <input
+                  type="checkbox"
+                  checked={useUserMemory}
+                  onChange={(e) => setMemory(e.target.checked)}
+                />{' '}
+                允许读取个人记忆
+              </label>
+            )}
+            {expanding && (
+              <label className="text-sm">
+                <input
+                  type="checkbox"
+                  checked={confirmed}
+                  onChange={(e) => confirm(e.target.checked)}
+                />{' '}
+                我确认允许{mode === 'default' ? '普通聊天和其他默认项目' : '本项目的其他聊天'}
+                引用已有聊天和已发送的附件。
+              </label>
+            )}
+            <button
+              type="button"
+              className="pw-settings-line"
+              aria-expanded={expanded}
+              onClick={() => setExpanded((v) => !v)}
+            >
+              <TextSelect size={16} aria-hidden="true" />
+              指令
+              <span className="ml-auto flex items-center gap-2 text-text-secondary">
+                {expanded ? (
+                  <ChevronUp size={16} />
+                ) : (
+                  <>
+                    编辑
+                    <Pencil size={14} />
+                  </>
+                )}
+              </span>
+            </button>
+            {expanded && (
+              <textarea
+                aria-label="项目指令"
+                autoFocus
+                maxLength={8000}
+                rows={5}
+                value={instructions}
+                onChange={(e) => setInstructions(e.target.value)}
+                placeholder="例如，使用中文，先给结论，再列出要点。"
+              />
+            )}
           </div>
+          {project && (
+            <section aria-label="来源" onSubmit={(e) => e.stopPropagation()}>
+              <h3 className="mb-2 font-medium">来源</h3>
+              <ProjectAssets id={project.id} compact />
+            </section>
+          )}
           <DialogFooter>
+            {project && onDelete && (
+              <button type="button" className="pw-settings-delete" onClick={onDelete}>
+                删除
+              </button>
+            )}
             <DialogCancel type="button">取消</DialogCancel>
-            <DialogAction disabled={busy || !name.trim()} type="submit">
+            <DialogAction
+              disabled={busy || !name.trim() || (expanding && !confirmed)}
+              type="submit"
+            >
               {project ? '保存' : '创建项目'}
             </DialogAction>
           </DialogFooter>
@@ -851,6 +938,10 @@ export function ProjectNav({
       {editingProject && (
         <ProjectEditorDialog
           project={editingProject}
+          onDelete={() => {
+            setDeletingProject(editingProject);
+            setEditingProject(undefined);
+          }}
           close={() => setEditingProject(undefined)}
           save={applyProjectUpdate}
         />
@@ -931,6 +1022,7 @@ export function ProjectHeading({
   userId: string;
 }) {
   const [editing, setEditing] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   return (
     <div className="pw-wrap mt-10 mb-6">
       <div className="pw-row pw-heading">
@@ -953,13 +1045,26 @@ export function ProjectHeading({
           <Archive />
           {project.isArchived ? '恢复' : '归档'}
         </button>
-        <DeleteProject project={project} userId={userId} />
+        <DeleteProjectDialog
+          project={project}
+          userId={userId}
+          open={deleting}
+          onOpenChange={setDeleting}
+        />
       </div>
       {project.description && (
         <p className="mt-2 text-sm break-words text-text-secondary">{project.description}</p>
       )}
       {editing && (
-        <ProjectEditorDialog project={project} save={save} close={() => setEditing(false)} />
+        <ProjectEditorDialog
+          project={project}
+          onDelete={() => {
+            setEditing(false);
+            setDeleting(true);
+          }}
+          save={save}
+          close={() => setEditing(false)}
+        />
       )}
     </div>
   );
@@ -1030,7 +1135,7 @@ function SessionPicker({
   );
 }
 
-export function ProjectAssets({ id }: { id: string }) {
+export function ProjectAssets({ id, compact = false }: { id: string; compact?: boolean }) {
   const [files, setFiles] = useState<ProjectFileView[]>([]);
   const [tab, setTab] = useState<'files' | 'outputs'>('files');
   const [revision, refresh] = useState(0);
@@ -1049,7 +1154,12 @@ export function ProjectAssets({ id }: { id: string }) {
       (!status || f.status === status) &&
       projectNameKey(f.fileName).includes(projectNameKey(query.trim())),
   );
+  function notifyAssetsChanged() {
+    if (compact) window.dispatchEvent(new Event('project-assets:' + id));
+  }
   function saved() {
+    notifyAssetsChanged();
+    if (compact) setTab('files');
     setKind('');
     setStatus('');
     setQuery('');
@@ -1074,6 +1184,8 @@ export function ProjectAssets({ id }: { id: string }) {
             await projects.upload(id, item, true);
           }
           names.add(name);
+          if (compact) toast.success('已添加 ' + item.name);
+          notifyAssetsChanged();
           setQuery('');
           setKind('');
           setStatus('');
@@ -1088,6 +1200,7 @@ export function ProjectAssets({ id }: { id: string }) {
     setDuplicate(undefined);
   }
   useEffect(() => {
+    if (compact) return;
     let live = true;
     let timer: ReturnType<typeof setTimeout>;
     async function load() {
@@ -1097,12 +1210,15 @@ export function ProjectAssets({ id }: { id: string }) {
       if (rows.some((f) => f.status === 'processing'))
         timer = setTimeout(() => void load().catch(failed), 1500);
     }
+    const reload = () => refresh((n) => n + 1);
+    window.addEventListener('project-assets:' + id, reload);
     void load().catch(failed);
     return () => {
+      window.removeEventListener('project-assets:' + id, reload);
       live = false;
       clearTimeout(timer);
     };
-  }, [id, revision]);
+  }, [id, revision, compact]);
   async function perform(fn: () => Promise<unknown>) {
     setBusy(true);
     try {
@@ -1114,26 +1230,9 @@ export function ProjectAssets({ id }: { id: string }) {
       refresh((n) => n + 1);
     }
   }
-  return (
-    <div className="pw-wrap mt-7">
-      <div className="pw-row border-b border-border-subtle pb-2">
-        <button
-          type="button"
-          className="pw-action"
-          aria-pressed={tab === 'files'}
-          onClick={() => setTab('files')}
-        >
-          项目资料 · {files.length}
-        </button>
-        <button
-          type="button"
-          className="pw-action"
-          aria-pressed={tab === 'outputs'}
-          onClick={() => setTab('outputs')}
-        >
-          项目产物
-        </button>
-      </div>
+  const dialogs = (
+    <>
+      {' '}
       {dialog === 'text' && (
         <MarkdownDialog id={id} close={() => setDialog(undefined)} saved={saved} />
       )}
@@ -1162,6 +1261,95 @@ export function ProjectAssets({ id }: { id: string }) {
           </DialogContent>
         </Dialog>
       )}
+    </>
+  );
+  const menu = (
+    <>
+      {' '}
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          type="button"
+          className={compact ? 'pw-settings-source' : 'pw-action'}
+          disabled={busy}
+        >
+          <Plus />
+          {busy ? '正在处理…' : compact ? '添加来源' : '添加资料'}
+          {!compact && <ChevronDown />}
+        </DropdownMenuTrigger>
+        <DropdownMenuContent>
+          <DropdownMenuItem onSelect={() => input.current?.click()}>
+            <Upload size={16} />
+            上传文件
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => setDialog('text')}>
+            <FileText size={16} />
+            粘贴文本
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => setDialog('sessions')}>
+            <MessagesSquare size={16} />
+            从会话中选择
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => setTab('outputs')}>
+            <Layers size={16} />
+            从项目产物中选择
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <input
+        ref={input}
+        hidden
+        type="file"
+        multiple
+        aria-label="上传项目资料"
+        disabled={busy}
+        onChange={(e) => {
+          upload(Array.from(e.target.files ?? []));
+          e.target.value = '';
+        }}
+      />
+    </>
+  );
+  if (compact)
+    return (
+      <>
+        {menu}
+        {dialogs}
+        {tab === 'outputs' && (
+          <Dialog
+            open
+            onOpenChange={(v) => {
+              if (!v) setTab('files');
+            }}
+          >
+            <DialogContent className="pw-dialog" aria-describedby={undefined}>
+              <DialogTitle>从项目产物中选择</DialogTitle>
+              <Outputs id={id} saved={saved} />
+            </DialogContent>
+          </Dialog>
+        )}
+      </>
+    );
+  return (
+    <div className="pw-wrap mt-7">
+      <div className="pw-row border-b border-border-subtle pb-2">
+        <button
+          type="button"
+          className="pw-action"
+          aria-pressed={tab === 'files'}
+          onClick={() => setTab('files')}
+        >
+          项目资料 · {files.length}
+        </button>
+        <button
+          type="button"
+          className="pw-action"
+          aria-pressed={tab === 'outputs'}
+          onClick={() => setTab('outputs')}
+        >
+          项目产物
+        </button>
+      </div>
+      {dialogs}
       {tab === 'outputs' ? (
         <Outputs id={id} saved={saved} />
       ) : (
@@ -1186,46 +1374,10 @@ export function ProjectAssets({ id }: { id: string }) {
               upload(Array.from(e.dataTransfer.files));
             }}
           >
-            <DropdownMenu>
-              <DropdownMenuTrigger className="pw-action" disabled={busy}>
-                <Plus />
-                {busy ? '正在处理…' : '添加资料'}
-                <ChevronDown />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent>
-                <DropdownMenuItem onSelect={() => input.current?.click()}>
-                  <Upload size={16} />
-                  上传文件
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => setDialog('text')}>
-                  <FileText size={16} />
-                  粘贴文本
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => setDialog('sessions')}>
-                  <MessagesSquare size={16} />
-                  从会话中选择
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => setTab('outputs')}>
-                  <Layers size={16} />
-                  从项目产物中选择
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
+            {menu}
             <span>
               {draggingFiles ? '松开以上传' : '或拖入文件'} · {files.length} / 50
             </span>
-            <input
-              ref={input}
-              hidden
-              type="file"
-              multiple
-              aria-label="上传项目资料"
-              disabled={busy}
-              onChange={(e) => {
-                upload(Array.from(e.target.files ?? []));
-                e.target.value = '';
-              }}
-            />
           </div>
           {files.length > 0 && (
             <div className="pw-row pw-filter">
@@ -1404,9 +1556,62 @@ export function ProjectCrumb({
         <DialogContent className="pw-dialog">
           <DialogTitle>项目上下文</DialogTitle>
           <DialogDescription>
-            其他会话历史不自动共享。全局记忆
-            {info?.current.useUserMemory ? '允许读取，受全局设置限制' : '已关闭'}。
+            {modeName(info?.current.memoryMode)}。{rangeText(info?.current.memoryMode)}
           </DialogDescription>
+          {info && (
+            <EffectiveMemory mode={info.current.memoryMode} legacy={info.current.useUserMemory} />
+          )}
+          {info?.context.latest?.policyVersion && (
+            <div className="grid gap-1 text-sm">
+              <h3>
+                最近任务 · {modeName(info.context.latest.memoryMode)} · 策略版本{' '}
+                {info.context.latest.policyVersion}
+              </h3>
+              {info.context.latest.sources?.map((r, i) =>
+                r.available ? (
+                  <a
+                    key={i}
+                    className="underline"
+                    href={'/agent?session=' + encodeURIComponent(r.sessionId)}
+                    onClick={async (event) => {
+                      event.preventDefault();
+                      const href = event.currentTarget.href;
+                      try {
+                        const context = await projects.context(project.id, sessionId);
+                        setInfo((prev) => (prev ? { ...prev, context } : prev));
+                        if (
+                          context.latest?.sources?.some(
+                            (item) =>
+                              item.available &&
+                              item.messageId === r.messageId &&
+                              item.sessionId === r.sessionId &&
+                              item.title === r.title &&
+                              item.projectName === r.projectName,
+                          )
+                        ) {
+                          location.assign(href);
+                        } else toast.error('来源已不可用');
+                      } catch (error) {
+                        failed(error);
+                      }
+                    }}
+                  >
+                    {r.label} · {r.projectName ?? '普通会话'} · {r.title} ·{' '}
+                    {r.stage === 'history'
+                      ? r.role === 'user'
+                        ? '已参考用户消息'
+                        : '已参考助手回复'
+                      : r.stage === 'read'
+                        ? '正文已读取 · 第' + r.line + '行'
+                        : '附件已发现'}
+                    {r.cited ? ' · 答案已引用' : ''}
+                  </a>
+                ) : (
+                  <span key={i}>来源已不可用</span>
+                ),
+              )}
+            </div>
+          )}
           <h3>当前指令 · 版本 {info?.current.contextVersion}</h3>
           <p className="whitespace-pre-wrap text-text-secondary">
             {info?.current.instructions || '未设置'}
@@ -1453,6 +1658,7 @@ export function MoveDialog({
   close: () => void;
 }) {
   const [list, setList] = useState<ProjectView[]>([]);
+  const [origin, setOrigin] = useState<ProjectView>();
   const [name, setName] = useState(from ? '当前项目' : '普通会话');
   const [target, setTarget] = useState(initialTarget ?? '');
   const [busy, setBusy] = useState(false);
@@ -1461,7 +1667,10 @@ export function MoveDialog({
     if (from)
       void projects
         .get(from)
-        .then((p) => setName(p.name))
+        .then((p) => {
+          setName(p.name);
+          setOrigin(p);
+        })
         .catch(failed);
     async function load() {
       let before: string | null = '';
@@ -1516,12 +1725,29 @@ export function MoveDialog({
         </select>
         <p>历史消息、摘要、附件和产物会保留，原项目资料不随会话移动。旧沙箱和后台任务将被销毁。</p>
         <p>
-          {target
-            ? '后续任务使用目标项目的指令，' +
-              (chosen?.useUserMemory ? '允许读取全局记忆。' : '不读取全局记忆。') +
-              '项目会话不会写入全局记忆。'
-            : '移出后恢复普通会话的记忆策略，保留的历史可能写入全局记忆。'}
+          原范围 · {from ? (origin ? modeName(origin.memoryMode) : '加载中') : '普通聊天'}。目标范围
+          · {target ? (chosen ? modeName(chosen.memoryMode) : '加载中') : '普通聊天'}。
         </p>
+        {(!target || chosen) && (
+          <p>
+            {chosen
+              ? rangeText(chosen.memoryMode)
+              : '移出后可与普通聊天和默认项目双向引用，恢复个人记忆读写策略。'}
+          </p>
+        )}
+        {origin?.memoryMode === 'project_only' && (!target || chosen?.memoryMode === 'default') && (
+          <p role="alert">
+            移动后，已有聊天和附件可能被项目外引用。若要保留隔离，请改为新建空白会话。
+          </p>
+        )}
+        {origin?.memoryMode === 'default' && (!target || chosen?.memoryMode === 'default') && (
+          <p>原项目仍可能引用这段历史。</p>
+        )}
+        {!target && from && (
+          <a className="underline" href="/agent">
+            新建普通会话
+          </a>
+        )}
         {chosen && (
           <a className="underline" href={'/agent?project=' + target}>
             在目标项目新建会话
@@ -1532,7 +1758,10 @@ export function MoveDialog({
         )}
         <DialogFooter>
           <DialogCancel disabled={busy}>{retry ? '关闭' : '取消'}</DialogCancel>
-          <DialogAction disabled={busy || (target ? !chosen : !from)} onClick={() => void move()}>
+          <DialogAction
+            disabled={busy || (!!from && !origin) || (target ? !chosen : !from)}
+            onClick={() => void move()}
+          >
             {retry ? '重试迁移' : '确认移动'}
           </DialogAction>
         </DialogFooter>
@@ -1666,23 +1895,6 @@ function SourceDialog({
         ))}
       </DialogContent>
     </Dialog>
-  );
-}
-
-function DeleteProject({ project, userId }: { project: ProjectView; userId: string }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <>
-      <button
-        type="button"
-        aria-label="永久删除项目"
-        className="pw-action"
-        onClick={() => setOpen(true)}
-      >
-        <Trash2 />
-      </button>
-      <DeleteProjectDialog project={project} userId={userId} open={open} onOpenChange={setOpen} />
-    </>
   );
 }
 

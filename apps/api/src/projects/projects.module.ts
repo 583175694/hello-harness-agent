@@ -1,3 +1,5 @@
+import {HistoryRetrieval} from './history-retrieval';
+import {HistoryPolicy,RetrievalSettingsController} from './history-policy';
 import {ProjectLifecycleController} from './project-lifecycle.controller';
 import {ProjectLifecycleService} from './project-lifecycle.service';
 import {ProjectAssetsService} from './project-assets.service';
@@ -12,8 +14,8 @@ import { ProjectsRepository } from './projects.repository';
 import { ProjectFilesService } from './project-files.service';
 @Module({
   imports: [SandboxModule,RunStorageModule,FilesModule, FileStorageModule],
-  providers: [ProjectLifecycleService,ProjectAssetsService,ProjectsService, ProjectsRepository, ProjectFilesService],
-  controllers: [ProjectLifecycleController,ProjectsController],
-  exports: [ProjectsRepository],
+  providers: [HistoryPolicy,HistoryRetrieval,ProjectLifecycleService,ProjectAssetsService,ProjectsService, ProjectsRepository, ProjectFilesService],
+  controllers: [RetrievalSettingsController,ProjectLifecycleController,ProjectsController],
+  exports: [HistoryRetrieval,ProjectsRepository],
 })
 export class ProjectsModule {}

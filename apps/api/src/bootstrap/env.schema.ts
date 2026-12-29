@@ -9,6 +9,8 @@ export const envSchema = z
     API_PORT: z.coerce.number().int().min(1024).max(65535).default(ENV_DEFAULTS.apiPort),
     WEB_ORIGIN: z.string().url().default(ENV_DEFAULTS.webOrigin),
     LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
+    HISTORY_RETRIEVAL_ENABLED:z.enum(['true','false']).default('true'),
+    ATTACHMENT_RETRIEVAL_ENABLED:z.enum(['true','false']).default('true'),
     PROJECT_CONTEXT_TOKEN_BUDGET: z.coerce.number().int().positive().optional(),
     DATABASE_URL: z.string().min(1),
     ARTIFACT_ROOT: z.string().min(1).default(ENV_DEFAULTS.artifactRoot),

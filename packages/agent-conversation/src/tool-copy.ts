@@ -11,6 +11,8 @@ export function mcpToolBusinessSummary(
   publicName: string,
   input: ToolCopyInput | Record<string, unknown>,
 ): string {
+  if (publicName === 'read_retrieved_file') return toolInputSummary(publicName, input as ToolCopyInput);
+  if (publicName === 'list_project_files') return '查看项目资料目录';
   return protocolMcpToolBusinessSummary(publicName, input as Record<string, unknown>);
 }
 
@@ -29,6 +31,8 @@ export function mcpInlineActivityLabel(block: {
 }
 
 export function mcpFriendlyToolTitle(publicName: string): string {
+  if (publicName === 'read_retrieved_file') return '读取历史附件';
+  if (publicName === 'list_project_files') return '查看项目资料';
   if (publicName.startsWith(MCP_PUBLIC_PREFIX)) {
     const rest = publicName.slice(MCP_PUBLIC_PREFIX.length);
     const separator = rest.indexOf('__');
@@ -79,6 +83,7 @@ export function toolInputSummary(toolName: string, input: ToolCopyInput): string
   }
   if (toolName === 'approval_test') return input.message ?? '';
   if (toolName === 'get_current_time') return '获取当前日期和时间';
+  if (toolName === 'read_retrieved_file') return input.startLine ? `从第 ${input.startLine} 行开始` : '';
   if (toolName === 'search_file') return `${input.fileId} · ${input.query}`;
   if (toolName === 'read_file') {
     if (input.scope === 'file') return `${input.fileId} · outline`;
@@ -138,6 +143,7 @@ export function toolTitle(toolName: string, input: ToolCopyInput): string {
   if (toolName === 'web_fetch') return `读取 ${input.urls?.length ?? 0} 个网页`;
   if (toolName === 'approval_test') return '运行审批测试';
   if (toolName === 'get_current_time') return '获取当前日期和时间';
+  if (toolName === 'read_retrieved_file') return '读取历史附件';
   if (toolName === 'search_file') return `搜索文件：${input.query}`;
   if (toolName === 'read_file') {
     if (input.scope === 'file') return '读取文件 outline';

@@ -1,3 +1,5 @@
+import {HistoryRetrieval} from '../../src/projects/history-retrieval';
+import {ProjectsService} from '../../src/projects/projects.service';
 import {SandboxManagerService} from '../../src/sandbox/sandbox-manager.service';
 import {StageProjectFilesTool} from '../../src/tools/stage-project-files.tool';
 import {ProjectLifecycleService} from '../../src/projects/project-lifecycle.service';
@@ -728,5 +730,201 @@ describe('project workspace', () => {
    expect(await db.fileCleanupTask.count({where:{scopeId:id,fileId:failed}})).toBe(1);
    expect((await save().expect(201)).body.status).toBe('ready');
    expect(await db.file.count({where:{projectId:id}})).toBe(1);
+ });
+ describe('Phase 3B',()=>{
+  const settings='/api/agent/retrieval-settings';
+  const retrieval=()=>app.get(HistoryRetrieval);
+  it('defaults both retrieval settings on and preserves explicit opt-outs', async () => {
+    const id = crypto.randomUUID();
+    const policy = retrieval().policy;
+    const defaults = { historyEnabled: true, attachmentEnabled: true };
+    await db.user.create({ data: { id, displayName: 'retrieval defaults test' } });
+    try {
+      expect(await policy.settings(id)).toMatchObject(defaults);
+      expect(await db.retrievalSettings.create({ data: { userId: id } })).toMatchObject(defaults);
+      const disabled = { historyEnabled: false, attachmentEnabled: false };
+      await db.retrievalSettings.update({ where: { userId: id }, data: disabled });
+      expect(await policy.settings(id)).toMatchObject(disabled);
+    } finally {
+      await db.user.delete({ where: { id } });
+    }
+  });
+  const ask=async(sid:string,q:string)=>{
+    const turn=await retrieval().begin(userId,sid,await run(sid));
+    await turn.search(q);
+    const prompt=await turn.block(1500)??'';
+    await turn.check();
+    return {turn,prompt}
+  };
+  const create=async(memoryMode:'default'|'project_only')=>{
+    const row=(await api().post(root).send({name:crypto.randomUUID(),memoryMode}).expect(201)).body;
+    created.push(row.id);
+    return row.id as string;
+  };
+  async function say(sid:string,content:string,fileId?:string){
+   const id=crypto.randomUUID();
+   await db.message.create({data:{id,userId,sessionId:sid,role:'user',kind:'user_message',content,...(fileId?{attachments:{create:{id:crypto.randomUUID(),ordinal:0,fileId}}}:{})}});
+   return id;
+  }
+  async function toggle(historyEnabled:boolean,attachmentEnabled=true){
+    const {settingsVersion}=(await api().get(settings).expect(200)).body;
+    await api().patch(settings).send({historyEnabled,attachmentEnabled,settingsVersion}).expect(200);
+    await api().patch(settings).send({historyEnabled,attachmentEnabled,settingsVersion}).expect(409);
+  }
+  let original:{historyEnabled:boolean;attachmentEnabled:boolean};
+  beforeAll(async()=>{original=(await api().get(settings).expect(200)).body;await toggle(true)});
+  afterAll(async()=>{if(original)await toggle(original.historyEnabled,original.attachmentEnabled)});
+  it('keeps legacy clients isolated, checks concurrent changes and rejects field conflicts',async()=>{
+    const id=await project(),url=root+'/'+id;
+    const old=(await api().patch(url).send({useUserMemory:true}).expect(200)).body;
+    expect(old.memoryMode).toBeNull();
+    const sid=await session(id);
+    await say(sid,'旧版代号 XYZ');
+    const other=await session(id);
+    expect((await ask(other,'旧版代号')).prompt).toBe('');
+    await api().patch(url).send({memoryMode:'default'}).expect(409);
+    const data={memoryMode:'project_only',expectedPolicyVersion:old.policyVersion};
+    const updated=(await api().patch(url).send(data).expect(200)).body;
+    expect(updated).toMatchObject({memoryMode:'project_only',policyVersion:old.policyVersion+1,contextVersion:old.contextVersion+1,useUserMemory:false});
+    await api().patch(url).send(data).expect(409);
+    await api().patch(url).send({useUserMemory:true}).expect(409);
+    expect((await api().patch(url).send({description:'new'}).expect(200)).body.policyVersion).toBe(updated.policyVersion);
+    expect((await ask(other,'旧版代号')).prompt).toContain('XYZ');
+  });
+  it('compiles first-person statements only inside the same private project without exposing C7',async()=>{
+   const id=await create('project_only'), a=await session(id), b=await session(id);
+   const d=await session(await create('project_only'));
+   const external=await session(await create('default'));
+   await say(external,'我是外部职业ABCDE');
+   expect((await ask(b,'介绍一下我')).prompt).toBe('');
+   await say(a,'我是一个前端开发，30岁，代号 T7KV');
+   expect((await ask(d,'T7KV')).prompt).toBe('');
+   expect((await ask(external,'T7KV')).prompt).toBe('');
+   const rid=await run(b);
+   const start=rounds.length;
+   const retrieve=vi.spyOn(app.get(MemoryRetrieverService),'retrieve');
+   try{
+    for await(const e of app.get(AgentRuntimeService).run({userId,sessionId:b,runId:rid,messageId:'m',model:getDefaultModel().id,systemPrompt:'test',messages:[{role:'user',content:'介绍一下我'}]}))expect(e).toBeDefined();
+    expect(retrieve).not.toHaveBeenCalled();
+    const input=JSON.stringify(rounds[start]?.messages);
+    expect(input).toContain('前端开发');
+    expect(input).not.toContain('外部职业ABCDE');
+    expect((await api().get(root+'/'+id+'/sessions/'+b+'/context').expect(200)).body.latest.sources[0]).toMatchObject({stage:'history',sessionId:a});
+   }finally{retrieve.mockRestore()}
+  });
+  it('enforces both ends of default, ordinary and project-only scopes and rejects stale runs',async()=>{
+   const id=await create('default'), a=await session(id), b=await session(await create('default'));
+   const ordinary=await session(await project());await move(ordinary,null).expect(200);
+   try{
+    await say(a,'航线代号 ALPHA');await say(b,'航线代号 BETA');await say(ordinary,'航线代号 GAMMA');
+    const {turn,prompt}=await ask(b,'航线代号');
+    expect(prompt).toContain('ALPHA');expect(prompt).toContain('GAMMA');
+    expect((await ask(a,'航线代号')).prompt).toContain('BETA');
+    expect((await ask(ordinary,'航线代号')).prompt).toContain('ALPHA');
+    await api().patch(root+'/'+id).send({memoryMode:'project_only',expectedPolicyVersion:1}).expect(200);
+    await expect(turn.check()).rejects.toThrow();
+    expect((await ask(a,'航线代号')).prompt).toBe('');
+    expect((await ask(b,'航线代号')).prompt).not.toContain('ALPHA');
+    expect((await ask(ordinary,'航线代号')).prompt).not.toContain('ALPHA');
+    await api().patch(root+'/'+id).send({memoryMode:'default',expectedPolicyVersion:2}).expect(200);
+    await expect(turn.check()).rejects.toThrow();
+    const again=await ask(b,'航线代号');
+    await move(a,null).expect(200);await move(a,id).expect(200);
+    await expect(again.turn.check()).rejects.toThrow();
+   }finally{await db.session.deleteMany({where:{id:ordinary}})}
+  });
+  it('distinguishes original assistant answers from derived content and skips private reasoning',async()=>{
+    const id=await create('project_only'),a=await session(id),b=await session(id),c=await session(id);
+    async function answer(sessionId:string,runId:string,content:string){
+      const {assistantMessageId}=await db.agentRun.findUniqueOrThrow({where:{id:runId}});
+      await db.message.create({data:{id:assistantMessageId,userId,sessionId,role:'assistant',kind:'assistant_delivery',runId,content,metadata:{deliveryStatus:'completed',reasoning:'secret-plan'}}});
+    }
+    await answer(a,await run(a),'拟议行程 LEMON42');
+    const hit=await ask(b,'拟议行程');
+    expect(hit.prompt).toContain('LEMON42');
+    expect(hit.prompt).not.toContain('secret-plan');
+    await answer(b,hit.turn.runId,'派生行程 LEMON42');
+    await db.message.deleteMany({where:{sessionId:a}});
+    await expect(hit.turn.check()).rejects.toThrow();
+    expect((await ask(c,'派生行程')).prompt).toBe('');
+  });
+  it('prefers local files, honors explicit project selection and asks for clarification on a tie',async()=>{
+    const id=await create('default'),other=await create('default'),a=await session(id),b=await session(id),c=await session(other);
+    await api().patch(root+'/'+other).send({name:'指定旅行组'}).expect(200);
+    await say(a,'南极航线',await sourceFile(a,'LOCAL33'));
+    await say(c,'南极航线',await sourceFile(c,'REMOTE33'));
+    const local=await ask(b,'查看南极航线附件');
+    expect(local.prompt).toContain('LOCAL33');expect(local.prompt).not.toContain('REMOTE33');
+    expect((await ask(b,'查看指定旅行组的南极航线附件')).prompt).toContain('REMOTE33');
+    const d=await session(id);await say(d,'南极航线',await sourceFile(d,'LOCAL44'));
+    const tie=await ask(b,'查看南极航线附件');
+    expect(tie.prompt).toContain('同名附件，先询问');
+    expect(tie.prompt).not.toContain('LOCAL33');
+    expect(tie.turn.hasFiles).toBe(false);
+    expect(tie.prompt).not.toContain('"ref":');
+    const named=await ask(b,'请查指定旅行组项目的南极航线附件');
+    expect(named.prompt).toContain('REMOTE33');
+    expect(named.prompt).not.toContain('LOCAL33');
+    expect(named.turn.localLookup).toBe(true);
+    expect((await ask(b,'联网核实南极航线附件')).turn.localLookup).toBe(false);
+    await api().patch(root+'/'+other).send({memoryMode:'project_only',expectedPolicyVersion:1}).expect(200);
+    expect((await ask(b,'请查指定旅行组项目的南极航线附件')).prompt).toBe('');
+  });
+  it('keeps the uploaded file available despite a full window of prior questions',async()=>{
+    const id=await create('project_only'),a=await session(id),b=await session(id);
+    await say(a,'请查收',await sourceFile(a,'印尼攻略 行程核验编号 KEPT84'));
+    for(let i=0;i<62;i++) await say(a,'看看我的印尼攻略，核验编号是什么？'+i);
+    const {turn,prompt}=await ask(b,'看看我的印尼攻略，核验编号是什么？');
+    expect(prompt).toContain('KEPT84');
+    expect(turn.localLookup).toBe(true);
+  });
+  it('obtains a unique code from a sent DOCX without exposing original file access',async()=>{
+    const {Document,Paragraph,Packer}=await import('docx');
+    const code=crypto.randomUUID();
+    const buffer=await Packer.toBuffer(new Document({sections:[{children:[new Paragraph('印尼攻略'),new Paragraph('预订编号 '+code)]}]}));
+    const id=await create('project_only'),a=await session(id),b=await session(id);
+    const file=await app.get(FilesService).upload(userId,a,{buffer,mimetype:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',originalname:'印尼好搭子.docx'});
+    await vi.waitFor(async()=>expect(await db.file.count({where:{id:file.fileId,status:'ready'}})).toBe(1),{timeout:5000});
+    const query='看看我的印尼攻略，核对预订编号';
+    expect((await ask(b,query)).prompt).not.toContain(code);
+    await say(a,'这是我的印尼攻略',file.fileId);
+    const {turn,prompt}=await ask(b,query);
+    expect(prompt).toContain(code);
+    expect(prompt).toContain('印尼好搭子.docx');
+    expect(await db.file.count({where:{projectId:id}})).toBe(0);
+    await expect(app.get(FilesService).findReadyForSession(userId,b,file.fileId)).rejects.toThrow();
+    await db.file.update({where:{id:file.fileId},data:{removingAt:new Date()}});
+    await expect(turn.check()).rejects.toThrow();
+    expect((await ask(b,query)).prompt).not.toContain(code);
+  });
+  it('reads only bound normalized text, revokes references and hides unavailable names',async()=>{
+   const id=await create('project_only'),a=await session(id),b=await session(id);
+   const fileId=await sourceFile(a,'confirm REF7788\nsecond line');
+   expect((await ask(b,'看看我的附件')).prompt).toBe('');
+   await say(a,'印尼攻略',fileId);
+   const {turn,prompt}=await ask(b,'看看我的印尼攻略');
+   expect(prompt).toContain('REF7788');
+   const ref=JSON.parse(prompt.split('\n')[1]!).ref;
+   await expect(turn.excerpt(ref,2,1)).resolves.toMatchObject({startLine:2});
+   expect(await turn.block(1500)).toContain('second line');
+   await turn.finish('见 [H1]');
+   const ctx=()=>app.get(ProjectsService).context(userId,id,b);
+   await db.agentRun.update({where:{id:turn.runId},data:{snapshotProjectId:id}});
+   expect((await ctx()).latest?.sources?.[0]).toMatchObject({stage:'read',cited:true});
+   await expect(app.get(FilesService).findReadyForSession(userId,b,fileId)).rejects.toThrow();
+   await toggle(true,false);
+   expect((await ask(b,'印尼攻略')).prompt).not.toContain('source.txt');
+   await expect(turn.excerpt(ref,1,1)).rejects.toThrow();
+   await toggle(false);
+   expect((await ask(b,'印尼攻略')).prompt).toBe('');
+   await toggle(true);
+   const next=await ask(b,'印尼攻略');
+   await db.agentRun.update({where:{id:next.turn.runId},data:{snapshotProjectId:id}});
+   await db.messageAttachment.deleteMany({where:{fileId}});
+   await expect(next.turn.check()).rejects.toThrow();
+   expect(JSON.stringify(await ctx())).not.toContain('source.txt');
+   expect((await ctx()).latest?.sources).toContainEqual({available:false});
+   expect((await ask(b,'印尼攻略')).prompt).not.toContain('REF7788');
+  });
  });
 });

@@ -1,6 +1,19 @@
 import { z } from 'zod';
 import { sessionSummarySchema } from '../sessions/contracts.js';
 
+export const memoryModeSchema = z.enum(['default', 'project_only']);
+export const retrievalSettingsSchema = z.object({
+  historyEnabled: z.boolean(),
+  attachmentEnabled: z.boolean(),
+  settingsVersion: z.number().int().positive(),
+  historyAvailable: z.boolean(),
+  attachmentAvailable: z.boolean(),
+  memoryAvailable: z.boolean(),
+});
+export const updateRetrievalSettingsSchema = retrievalSettingsSchema
+  .pick({ historyEnabled: true, attachmentEnabled: true, settingsVersion: true })
+  .strict();
+export type RetrievalSettings = z.infer<typeof retrievalSettingsSchema>;
 export const createProjectSchema = z
   .object({
     name: z.string().trim().min(1).max(120),
@@ -8,15 +21,21 @@ export const createProjectSchema = z
     instructions: z.string().max(8000).optional(),
     icon: z.string().max(64).nullable().optional(),
     color: z.string().max(32).nullable().optional(),
+    memoryMode: memoryModeSchema.optional(),
     useUserMemory: z.boolean().optional(),
   })
   .strict();
 export const updateProjectSchema = createProjectSchema
   .partial()
-  .extend({ isArchived: z.boolean().optional() })
+  .extend({
+    expectedPolicyVersion: z.number().int().positive().optional(),
+    isArchived: z.boolean().optional(),
+  })
   .strict();
 export const projectSchema = createProjectSchema.required().extend({
   id: z.string(),
+  memoryMode: memoryModeSchema.nullable().optional(),
+  policyVersion: z.number().int().positive().optional(),
   contextVersion: z.number().int(),
   isArchived: z.boolean(),
   lastActivityAt: z.string().datetime(),
@@ -61,6 +80,27 @@ export type UpdateProject = z.infer<typeof updateProjectSchema>;
 export const projectContextSchema = z.object({
   latest: z
     .object({
+      memoryMode: memoryModeSchema.nullable().optional(),
+      policyVersion: z.number().optional(),
+      sources: z
+        .array(
+          z.union([
+            z.object({ available: z.literal(false) }),
+            z.object({
+              available: z.literal(true),
+              label: z.string().optional(),
+              projectName: z.string().optional(),
+              sessionId: z.string(),
+              title: z.string(),
+              messageId: z.string(),
+              role: z.enum(['user', 'assistant']),
+              stage: z.enum(['history', 'discovered', 'read']),
+              cited: z.boolean(),
+              line: z.number().optional(),
+            }),
+          ]),
+        )
+        .optional(),
       projectContextVersion: z.number().nullable(),
       projectFileIds: z.array(z.string()),
       readProjectFileIds: z.array(z.string()),

@@ -1,3 +1,4 @@
+import { HistoryRetrieval } from '../projects/history-retrieval';
 import { ProjectsRepository } from '../projects/projects.repository';
 import {
   BadGatewayException,
@@ -184,6 +185,12 @@ export function deriveEvidenceScope(
   return undefined;
 }
 
+const externalSearchTools = new Set<string>([
+  AGENT_TOOL_NAMES.webSearch,
+  AGENT_TOOL_NAMES.webFetch,
+  AGENT_TOOL_NAMES.imageSearch,
+]);
+
 @Injectable()
 export class AgentRuntimeService {
   constructor(
@@ -205,6 +212,7 @@ export class AgentRuntimeService {
     @Inject(AGENT_EXTENSION_REGISTRY)
     private readonly extensions?: ExtensionRegistry,
     @Optional() @Inject(ProjectsRepository) private readonly projects?: ProjectsRepository,
+    @Optional() @Inject(HistoryRetrieval) private readonly retrieval?: HistoryRetrieval,
   ) {}
 
   private readonly planHandler = new PlanHandler();
@@ -212,7 +220,12 @@ export class AgentRuntimeService {
   // 执行受通用调用上限约束的模型-工具循环，并输出供应商无关的 Runtime 事件。
   async *run(input: AgentRuntimeInput): AsyncGenerator<AgentRuntimeEvent> {
     const project = await this.projects?.snapshot(input.userId, input.sessionId, input.runId);
-    input = { ...input, project };
+    const history = input.runId
+      ? await this.retrieval?.begin(input.userId, input.sessionId, input.runId)
+      : undefined;
+    if (history && history.policy.projectId !== (project?.projectId ?? null))
+      throw new Error('项目已变化，请重新提问。');
+    input = { ...input, project, history };
     const configuredModel = getConfiguredModel(input.model);
     const omitActivatedFromDefinitions = Boolean(
       configuredModel?.api === 'responses' && configuredModel.supportsNativeToolSearch,
@@ -297,7 +310,7 @@ export class AgentRuntimeService {
     let frozenMemories: MemoryContextInput[] | undefined;
     const memoryQueryEmbedCache = new Map<string, number[]>();
     let userMemoryEnabled =
-      project && !project.useUserMemory
+      (history && !history.policy.allowUserMemory) || (project && !project.useUserMemory)
         ? false
         : this.memoryRetriever?.isUserMemoryEnabled
           ? await this.memoryRetriever.isUserMemoryEnabled(input.userId)
@@ -342,6 +355,7 @@ export class AgentRuntimeService {
             '本次任务已接近执行上限。请立即停止调查，仅依据已有材料输出完整最终回答，不得调用工具。',
         });
       }
+      await history?.check();
       const beforeModelWait = this.reachLifecycle(input, 'before_model_request', {
         roundSequence: modelRounds,
         finalResponseOnly,
@@ -374,6 +388,7 @@ export class AgentRuntimeService {
             '已进行多轮调查。请停止重复搜索，基于已有材料用精炼 create_report 或较短最终回答完成交付；不要在思考中复述全部原始数据。',
         });
       }
+      await history?.search(initialUserTurnMessage ?? '');
       toolRegistryContext = {
         userId: input.userId,
         mcpSnapshot: input.mcpSnapshot,
@@ -407,7 +422,9 @@ export class AgentRuntimeService {
             ].filter(
               (tool) =>
                 ((tool.name !== AGENT_TOOL_NAMES.listProjectFiles && tool.name !== AGENT_TOOL_NAMES.stageProjectFiles) || !!project) &&
-                ((!project && userMemoryEnabled) || tool.name !== AGENT_TOOL_NAMES.memoryWrite),
+                (!history?.localLookup || !externalSearchTools.has(tool.name)) &&
+                (tool.name !== 'read_retrieved_file' || history?.hasFiles) &&
+                ((!project && userMemoryEnabled && !history?.used) || tool.name !== AGENT_TOOL_NAMES.memoryWrite),
             ),
             toolPhase,
           );
@@ -453,7 +470,8 @@ export class AgentRuntimeService {
             frozenMemoryQuery = query;
             if (retrieved) {
               lastMemoryTrace = retrieved.trace;
-              roundMemories = retrieved.cards.map((card) => {
+              const cards = history ? await history.filterMemories(retrieved.cards) : retrieved.cards;
+              roundMemories = cards.map((card) => {
                 const sourceRefs = toContextMemorySourceRefs(card.sourceRefs);
                 return {
                   memoryId: card.memoryId,
@@ -479,6 +497,7 @@ export class AgentRuntimeService {
           }
         }
         // 将文件预算超限转换为前端可识别的稳定错误码。
+        await history?.check();
         compiled = this.context
           ? await this.context.compileRound({
               userId: input.userId,
@@ -554,6 +573,14 @@ export class AgentRuntimeService {
         this.context.applyCollapsedToolPointers(messages, compiled.messages);
       }
       const roundMessages = compiled.messages;
+      // References are request-local. Never append them to the transcript or the compaction input.
+      const remaining = compiled.promptBudget == null
+        ? 1500
+        : compiled.promptBudget - compiled.estimatedInputTokens - 64;
+      const reference = await history?.block(remaining);
+      const modelInput = reference
+        ? [...roundMessages, { role: 'system' as const, content: reference }]
+        : roundMessages;
       // 项目指令及资料正文不复制到每轮调试快照或追踪系统。
       const debugMessages = project
         ? roundMessages.map((m) => {
@@ -628,7 +655,7 @@ export class AgentRuntimeService {
           'harness.final_response_only': finalResponseOnly,
           'harness.tool_count': definitions?.length ?? 0,
           'harness.exposed_tool_names': definitions?.map((d) => d.name).join(',') || undefined,
-          ...(!input.project && this.tracing.shouldCaptureContent()
+          ...(!input.project && !input.history?.used && this.tracing.shouldCaptureContent()
             ? {
                 ...flattenOpenInferenceMessages(
                   'llm.input_messages',
@@ -643,9 +670,11 @@ export class AgentRuntimeService {
         try {
           try {
             // Adapter 持续产出文本和聚合后的工具调用，Runtime 不依赖供应商 chunk 结构。
+          await history?.check();
+          let lastHistoryCheck = Date.now();
           for await (const event of this.model.streamRound({
             model: input.model,
-            messages: roundMessages,
+            messages: modelInput,
             tools: definitions,
             // 最终答案不需要新的思维链：保留输出
             // 为用户可见内容预留预算。历史工具调用推理在协议需要时仍由模型适配器回放。
@@ -656,6 +685,10 @@ export class AgentRuntimeService {
             signal: roundSignal,
             allowClarification: !finalResponseOnly,
           })) {
+            if (history?.used && Date.now() - lastHistoryCheck > 1000) {
+              await history.check();
+              lastHistoryCheck = Date.now();
+            }
             // 普通 Tool Round 的 Content 首字立即交付，不为排序牺牲首字速度；
             // Round 完成且存在 Tool Call 时，它自然被解释为工具前言而非最终正文。
             if (event.type === 'reasoning.delta') {
@@ -823,7 +856,7 @@ export class AgentRuntimeService {
           'harness.compaction_triggered': compiled.compactionTriggered,
           'harness.reasoning_chars': reasoningDeltas.join('').length,
           'harness.tool_call_count': calls.length,
-          ...(!input.project && this.tracing.shouldCaptureContent()
+          ...(!input.project && !input.history?.used && this.tracing.shouldCaptureContent()
             ? {
                 'output.value': this.tracing.sanitize(roundContent || roundResponse),
                 ...flattenOpenInferenceMessages(
@@ -1755,6 +1788,7 @@ export class AgentRuntimeService {
     }
 
     // 只有外层循环正常得到最终正文后才发出 run.completed，调用方据此执行持久化提交。
+    await history?.finish(finalContent);
     const runtimeMs = runTrace.elapsedMs();
     this.logger.log(
       `Agent 运行完成 | 会话=${shortLogId(input.sessionId)} | 轮次=${modelRounds} | 工具=${toolCallCount} 次 | 失败工具=${toolFailureCount} | 压缩=${compactionCount} 次 | 耗时=${formatLogDuration(runtimeMs)} | ${runTrace.formatSegmentsWithShare(runtimeMs)} | 未归因=${formatLogDuration(runTrace.unaccountedMs())} | ${runTrace.formatMarks()} | prompt=${promptTokensTotal} | cached=${cachedTokensTotal} | 缓存命中=${formatLogShare(cachedTokensTotal, promptTokensTotal)}`,
@@ -1899,6 +1933,10 @@ export class AgentRuntimeService {
 
   private publicToolInput(toolName: string, input: unknown): unknown {
     const resolved = this.tools.resolveName(toolName);
+    if (resolved === 'read_retrieved_file' && input && typeof input === 'object') {
+      const { startLine, limit } = input as Record<string, unknown>;
+      return { startLine, limit };
+    }
     if (resolved === AGENT_TOOL_NAMES.pptExport) {
       const parsed = pptExportInputSummarySchema.safeParse(toPptExportInputSummary(input));
       return parsed.success ? parsed.data : { fileName: '', slideCount: 0 };
@@ -2187,6 +2225,7 @@ export class AgentRuntimeService {
     runReadOnlyDedupCache?: Map<string, Promise<ToolExecutionResult<unknown>>>;
     extensionRun?: ExtensionRun | null;
   }): Promise<PendingToolResult> {
+    await params.input.history?.check();
     const {
       input,
       call,
@@ -2246,6 +2285,9 @@ export class AgentRuntimeService {
         call.id,
       );
       const resolvedName = this.tools.resolveName(call.name);
+      if (input.history?.localLookup && externalSearchTools.has(resolvedName)) {
+        throw new Error('当前任务仅核对历史信息，请根据已有参考作答，不要向外部搜索发送历史数据。');
+      }
       const approvalPolicy = this.approvalPolicy(call.name, toolRegistryContext);
       const dedupKey =
         !(
@@ -2275,6 +2317,9 @@ export class AgentRuntimeService {
             messageId: input.messageId,
             toolCallId: call.id,
             projectId: input.project?.projectId,
+            ...(resolvedName === 'read_retrieved_file' || resolvedName === AGENT_TOOL_NAMES.memoryWrite
+              ? { history: input.history }
+              : {}),
             ...(latestUserMessage ? { latestUserMessage } : {}),
             ...(bashEgressBoost ? { bashEgressBoost: true } : {}),
           },
@@ -2452,7 +2497,7 @@ export class AgentRuntimeService {
       'harness.tool_status': result.status,
       'harness.dedup_hit': dedupHit,
       ...(result.status !== 'succeeded' ? { 'harness.error_code': result.error.code } : {}),
-      ...(!input.project && this.tracing.shouldCaptureContent() && captureToolOutputTrace
+      ...(!input.project && !input.history?.used && this.tracing.shouldCaptureContent() && captureToolOutputTrace
         ? { 'output.value': this.tracing.sanitize(candidateContent) }
         : {}),
     });
@@ -2488,7 +2533,7 @@ export class AgentRuntimeService {
           'tool.name': call.name,
           'harness.tool_call_id': call.id,
           'harness.round': modelRounds,
-          ...(!input.project && this.tracing.shouldCaptureContent()
+          ...(!input.project && !input.history?.used && this.tracing.shouldCaptureContent()
             ? { 'input.value': this.tracing.sanitize(toolInput) }
             : {}),
         },

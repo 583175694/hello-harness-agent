@@ -74,7 +74,7 @@ export class MemoryWriteTool implements AgentTool<z.infer<typeof inputSchema>, M
     context: ToolExecutionContext,
   ): Promise<ToolExecutionResult<MemoryWriteOutput>> {
     if (
-      context.projectId ||
+      context.projectId || context.history?.used ||
       (this.db &&
         !(await this.db.session.findFirst({
           where: { id: context.sessionId, userId: context.userId, projectId: null },
@@ -85,7 +85,7 @@ export class MemoryWriteTool implements AgentTool<z.infer<typeof inputSchema>, M
         status: 'failed',
         error: {
           code: 'MEMORY_WRITE_DISABLED',
-          detail: '项目会话不能写入全局记忆。',
+          detail: '项目会话或含历史引用的任务不能写入全局记忆。',
           retryable: false,
         },
       };

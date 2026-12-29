@@ -1,7 +1,14 @@
 import { projectIcons, projectColors } from '@harness/agent-protocol';
-import { BadRequestException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Inject,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import type { CreateProject, UpdateProject } from '@harness/agent-protocol';
 import type { Project, Session } from '@prisma/client';
+import { HistoryRetrieval } from './history-retrieval';
 import { ProjectsRepository } from './projects.repository';
 
 function checkAppearance(data: UpdateProject) {
@@ -15,6 +22,8 @@ const include = { _count: { select: { files: true, sessions: true } } };
 function view(p: Project & { _count: { files: number; sessions: number } }) {
   const {
     id,
+    memoryMode,
+    policyVersion,
     name,
     description,
     instructions,
@@ -27,6 +36,8 @@ function view(p: Project & { _count: { files: number; sessions: number } }) {
   } = p;
   return {
     id,
+    memoryMode,
+    policyVersion,
     name,
     description,
     instructions,
@@ -59,7 +70,10 @@ export function next(rows: { id: string }[], limit = 30) {
 }
 @Injectable()
 export class ProjectsService {
-  constructor(@Inject(ProjectsRepository) private readonly repo: ProjectsRepository) {}
+  constructor(
+    @Inject(ProjectsRepository) private readonly repo: ProjectsRepository,
+    @Inject(HistoryRetrieval) private history: HistoryRetrieval,
+  ) {}
   async list(userId: string, isArchived: boolean, before?: string) {
     const where = { userId, isArchived, deletingAt: null };
     if (before && !(await this.repo.db.project.count({ where: { ...where, id: before } })))
@@ -82,6 +96,12 @@ export class ProjectsService {
   }
   async create(userId: string, data: CreateProject) {
     checkAppearance(data);
+    if (data.memoryMode) {
+      const allowed = data.memoryMode === 'default';
+      if (data.useUserMemory !== undefined && data.useUserMemory !== allowed)
+        throw new BadRequestException('记忆范围与旧版设置冲突。');
+      data = { ...data, useUserMemory: allowed };
+    }
     return view(
       await this.repo.db.project.create({
         data: { ...data, id: crypto.randomUUID(), userId },
@@ -94,14 +114,29 @@ export class ProjectsService {
     return this.repo.db.$transaction(async (tx) => {
       await this.repo.lock(tx, userId, id);
       const old = await tx.project.findUniqueOrThrow({ where: { id } });
-      const changed = (['name', 'instructions', 'useUserMemory'] as const).some(
-        (k) => data[k] !== undefined && data[k] !== old[k],
-      );
+      const { expectedPolicyVersion, ...patch } = data;
+      if (data.memoryMode !== undefined && expectedPolicyVersion !== old.policyVersion)
+        throw new ConflictException('记忆范围已变化，请刷新后再试。');
+      const mode = data.memoryMode ?? old.memoryMode;
+      if (mode) {
+        if (data.useUserMemory !== undefined && data.useUserMemory !== (mode === 'default'))
+          throw new ConflictException('请使用新版项目记忆设置。');
+        patch.useUserMemory = mode === 'default';
+      }
+      const policyChanged =
+        mode !== old.memoryMode ||
+        (patch.useUserMemory !== undefined && patch.useUserMemory !== old.useUserMemory);
+      const changed =
+        policyChanged ||
+        (['name', 'instructions', 'useUserMemory'] as const).some(
+          (k) => data[k] !== undefined && data[k] !== old[k],
+        );
       return view(
         await tx.project.update({
           where: { id },
           data: {
-            ...data,
+            ...patch,
+            ...(policyChanged ? { policyVersion: { increment: 1 } } : {}),
             lastActivityAt: new Date(),
             ...(changed ? { contextVersion: { increment: 1 } } : {}),
           },
@@ -130,6 +165,7 @@ export class ProjectsService {
           take: 1,
           orderBy: { createdAt: 'desc' },
           select: {
+            historySnapshot: true,
             snapshotProjectId: true,
             projectContextVersion: true,
             projectFileIds: true,
@@ -140,7 +176,12 @@ export class ProjectsService {
       },
     });
     if (!session) throw new NotFoundException();
-    return { latest: session.runs[0]?.snapshotProjectId === projectId ? session.runs[0] : null };
+    const run = session.runs[0];
+    if (!run || run.snapshotProjectId !== projectId) return { latest: null };
+    const { historySnapshot, ...latest } = run;
+    return {
+      latest: { ...latest, ...(await this.history.describe(userId, sessionId, historySnapshot)) },
+    };
   }
   async createSession(userId: string, projectId: string, title: string) {
     return this.repo.db.$transaction(async (tx) => {

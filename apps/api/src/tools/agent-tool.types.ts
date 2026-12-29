@@ -2,6 +2,7 @@ import type { ZodType } from 'zod';
 
 // 工具执行上下文，负责把会话关联信息和取消信号传给具体工具。
 export type ToolExecutionContext = {
+  history?: import('../projects/history-retrieval').HistoryTurn;
   userId: string;
   projectId?: string;
   sessionId: string;

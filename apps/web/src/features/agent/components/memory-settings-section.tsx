@@ -14,6 +14,7 @@ import {
   DialogFooter,
 } from '../../../components/ui/dialog';
 import { toast } from '../../../components/ui/toast';
+import {HistorySettings} from './history-settings';
 import { SettingsSwitch } from './mcp-settings-shared';
 
 const KIND_LABEL: Record<string, string> = {
@@ -256,6 +257,7 @@ export function MemorySettingsSection({ authUser }: MemorySettingsSectionProps) 
       {error ? <div className="settings-dialog__error-banner">{error}</div> : null}
 
       <h2 className="settings-dialog__page-heading">记忆</h2>
+      <HistorySettings/>
 
       <section className="settings-dialog__memory-card" aria-label="记忆设置">
         <div className="settings-dialog__memory-toggle">

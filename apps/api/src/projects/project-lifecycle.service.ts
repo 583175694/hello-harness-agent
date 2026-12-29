@@ -66,7 +66,7 @@ export class ProjectLifecycleService implements OnModuleInit,OnModuleDestroy{
         return current;
       }
       if(s.projectId===projectId)return current;
-      return tx.session.update({where:{id:sessionId},data:{moveId:crypto.randomUUID(),moveTargetId:projectId}});
+      return tx.session.update({where:{id:sessionId},data:{scopeVersion:{increment:1},moveId:crypto.randomUUID(),moveTargetId:projectId}});
     });
     const done=!moving.moveId||await this.finishMove(moving);
     return {sessionId,projectId:done?projectId:s.projectId,status:done?'completed':'retry'};

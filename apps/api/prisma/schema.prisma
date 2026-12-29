@@ -23,6 +23,7 @@ enum VerificationChannel {
 }
 
 model User {
+  retrievalSettings RetrievalSettings?
   id               String     @id
   kind             String     @default("local")
   displayName      String     @map("display_name")
@@ -130,7 +131,18 @@ enum MessageKind {
   assistant_delivery
 }
 
+model RetrievalSettings {
+  userId String @id @map("user_id")
+  historyEnabled Boolean @default(true) @map("history_enabled")
+  attachmentEnabled Boolean @default(true) @map("attachment_enabled")
+  settingsVersion Int @default(1) @map("settings_version")
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@map("retrieval_settings")
+}
+
 model Project {
+  memoryMode String? @map("memory_mode")
+  policyVersion Int @default(1) @map("policy_version")
   id                   String    @id
   userId               String    @map("user_id")
   name                 String
@@ -155,6 +167,7 @@ model Project {
 }
 
 model Session {
+  scopeVersion Int @default(1) @map("scope_version")
   moveId String? @map("move_id")
   moveTargetId String? @map("move_target_id")
   removingAt DateTime? @map("removing_at")
@@ -277,6 +290,7 @@ model Message {
 
   @@index([sessionId, createdAt])
   @@index([runId])
+  @@index([userId, createdAt(sort: Desc)], map: "messages_user_history")
   @@map("messages")
 }
 
@@ -525,6 +539,7 @@ model MessageAttachment {
 }
 
 model AgentRun {
+  historySnapshot Json? @map("history_snapshot")
   stagedProjectFileIds String[] @default([]) @map("staged_project_file_ids")
   snapshotProjectId String? @map("snapshot_project_id")
   projectContextVersion Int? @map("project_context_version")

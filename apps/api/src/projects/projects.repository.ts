@@ -17,6 +17,7 @@ export type ProjectSnapshot = {
   projectId: string;
   name: string;
   instructions: string;
+  memoryMode?: string | null;
   useUserMemory: boolean;
   contextVersion: number;
   files: ReturnType<typeof metadata>[];
@@ -54,7 +55,8 @@ export class ProjectsRepository {
         await tx.agentRun.update({
           where: { id: runId, sessionId, projectContextVersion: null },
           data: {
-            snapshotProjectId:projectId, projectContextVersion: p.contextVersion,
+            snapshotProjectId: projectId,
+            projectContextVersion: p.contextVersion,
             projectFileIds: files.map((f) => f.fileId),
           },
         });
@@ -62,6 +64,7 @@ export class ProjectsRepository {
         projectId,
         name: p.name,
         instructions: p.instructions,
+        memoryMode: p.memoryMode,
         useUserMemory: p.useUserMemory,
         contextVersion: p.contextVersion,
         files,

@@ -1,4 +1,6 @@
 import {
+  retrievalSettingsSchema,
+  type RetrievalSettings,
   type ProjectText,
   type ProjectMessage,
   projectSchema,
@@ -37,8 +39,27 @@ async function request(
   });
   const value = await response.json();
   if (!response.ok && value.code === 'DUPLICATE_NAME') throw new DuplicateNameError(value.detail);
+  if (response.status === 409 && method === 'PATCH')
+    throw new PolicyConflict(value.detail ?? '设置已变化，请重新确认。');
   if (!response.ok) throw new Error(value.detail ?? '项目操作失败，请稍后重试。');
   return value;
+}
+export class PolicyConflict extends Error {}
+export async function retrievalSettings(next?: RetrievalSettings) {
+  return retrievalSettingsSchema.parse(
+    await request(
+      '/retrieval-settings',
+      next ? 'PATCH' : 'GET',
+      next
+        ? {
+            historyEnabled: next.historyEnabled,
+            attachmentEnabled: next.attachmentEnabled,
+            settingsVersion: next.settingsVersion,
+          }
+        : undefined,
+      agent,
+    ),
+  );
 }
 export class DuplicateNameError extends Error {}
 export const projects = {

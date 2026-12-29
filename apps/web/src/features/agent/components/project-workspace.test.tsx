@@ -310,21 +310,78 @@ describe('Project source actions', () => {
     vi.restoreAllMocks();
   });
 
-  it('persists preset appearance through the project editor', async () => {
+  it('requires explicit confirmation before widening an isolated project', async () => {
     const save = vi.fn();
+    const project = makeProject({ memoryMode: 'project_only', policyVersion: 6 });
+    const patch = vi.fn();
     vi.stubGlobal(
       'fetch',
-      vi.fn(async (_url: string, opts: RequestInit) =>
-        jsonResponse(makeProject(JSON.parse(String(opts.body)))),
+      vi.fn(async (_url: string, opts: RequestInit) => {
+        if (opts.method === 'PATCH') {
+          patch(JSON.parse(String(opts.body)));
+          return jsonResponse({
+            ...project,
+            memoryMode: 'default',
+            policyVersion: 7,
+            useUserMemory: true,
+          });
+        }
+        return jsonResponse({
+          historyEnabled: false,
+          attachmentEnabled: false,
+          settingsVersion: 1,
+          historyAvailable: true,
+          attachmentAvailable: true,
+          memoryAvailable: true,
+        });
+      }),
+    );
+    render(<ProjectEditorDialog project={project} save={save} close={vi.fn()} />);
+    expect(screen.getByLabelText('记忆范围')).toHaveValue('project_only');
+    fireEvent.change(screen.getByRole('combobox', { name: '记忆范围' }), {
+      target: { value: 'default' },
+    });
+    const submit = screen.getByRole('button', { name: '保存' });
+    expect(submit).toBeDisabled();
+    fireEvent.click(screen.getByRole('checkbox', { name: /我确认允许/ }));
+    fireEvent.click(submit);
+    await waitFor(() =>
+      expect(patch).toHaveBeenCalledWith(
+        expect.objectContaining({ memoryMode: 'default', expectedPolicyVersion: 6 }),
       ),
     );
-    render(<ProjectEditorDialog project={makeProject()} save={save} close={vi.fn()} />);
-    fireEvent.click(screen.getByRole('button', { name: '代码' }));
-    fireEvent.click(screen.getByRole('button', { name: '紫色' }));
-    fireEvent.click(screen.getByRole('button', { name: '保存' }));
-    await waitFor(() =>
-      expect(save).toHaveBeenCalledWith(expect.objectContaining({ icon: 'code', color: 'purple' })),
+    expect(patch.mock.calls[0]?.[0]).not.toHaveProperty('useUserMemory');
+  });
+
+  it('keeps settings compact and preserves the instruction draft when collapsed', async () => {
+    const save = vi.fn(),
+      onDelete = vi.fn();
+    const project = makeProject({
+      memoryMode: 'default',
+      instructions: '原指令',
+      icon: 'code',
+      color: 'purple',
+      description: '原简介',
+    });
+    const update = vi.fn(async (_url: string, opts: RequestInit) =>
+      jsonResponse({ ...project, ...JSON.parse(String(opts.body)) }),
     );
+    vi.stubGlobal('fetch', update);
+    render(
+      <ProjectEditorDialog project={project} save={save} close={vi.fn()} onDelete={onDelete} />,
+    );
+    expect(screen.queryByText(/^(图标|颜色|简介|资料空间访问权限)$/)).toBeNull();
+    expect(screen.getByRole('button', { name: '添加来源' })).toBeInTheDocument();
+    expect(screen.queryByLabelText('项目指令')).toBeNull();
+    const toggle = screen.getByRole('button', { name: /指令/ });
+    fireEvent.click(toggle);
+    expect(screen.getByLabelText('项目指令')).toHaveValue('原指令');
+    fireEvent.change(screen.getByLabelText('项目指令'), { target: { value: '新指令' } });
+    fireEvent.click(toggle);
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    await waitFor(() => expect(save).toHaveBeenCalledWith({ ...project, instructions: '新指令' }));
+    const body = JSON.parse(String(update.mock.calls[0]?.[1].body));
+    for (const key of ['icon', 'color', 'description']) expect(body).not.toHaveProperty(key);
   });
 
   it('pastes, previews inert text and keeps the same key on retry', async () => {

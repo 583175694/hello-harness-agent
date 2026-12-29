@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ArchiveRestore, Folder, Trash2 } from 'lucide-react';
+import { ArchiveRestore, Trash2 } from 'lucide-react';
 import type { ProjectView } from '@harness/agent-protocol';
 import { projects } from '../../../api/projects';
 import { toast } from '../../../components/ui/toast';
+import { ProjectIcon } from './project-appearance';
 import { DeleteProjectDialog } from './project-workspace';
 
 type ArchivedProjectsSectionProps = {
@@ -95,7 +96,7 @@ export function ArchivedProjectsSection({
               <div className="settings-dialog__mcp-card-trigger">
                 <span className="settings-dialog__mcp-card-trigger-main">
                   <span className="settings-dialog__mcp-card-title">
-                    <Folder size={16} aria-hidden="true" />
+                    <ProjectIcon project={project} />
                     <span className="truncate">{project.name}</span>
                   </span>
                   <span className="settings-dialog__mcp-card-summary">

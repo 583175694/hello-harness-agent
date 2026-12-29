@@ -18,6 +18,8 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import type { Response } from 'express';
 import {
   createProjectSchema,
+  projectMessageSchema,
+  projectTextSchema,
   updateProjectSchema,
   createSessionRequestSchema,
 } from '@harness/agent-protocol';
@@ -86,15 +88,25 @@ export class ProjectsController {
   @Get(':id/files') listFiles(@CurrentUser() u: RequestUser, @Param('id') id: string) {
     return this.files.list(u.id, id);
   }
+  @Post(':id/files/from-text')
+  fromText(@CurrentUser() u: RequestUser, @Param('id') id: string, @Body() body: unknown) {
+    return this.files.saveMarkdown(u.id, id, parse(projectTextSchema, body));
+  }
+  @Post(':id/files/from-message')
+  fromMessage(@CurrentUser() u: RequestUser, @Param('id') id: string, @Body() body: unknown) {
+    return this.files.saveMarkdown(u.id, id, parse(projectMessageSchema, body));
+  }
   @Post(':id/files')
   @UseInterceptors(FileInterceptor('file', { limits: { files: 1, fileSize: MAX_FILE_BYTES } }))
   upload(
     @CurrentUser() u: RequestUser,
     @Param('id') id: string,
+    @Body('onDuplicate') mode?: string,
     @UploadedFile() file?: { buffer: Buffer; mimetype: string; originalname: string },
   ) {
-    if (!file) throw new BadRequestException();
-    return this.files.upload(u.id, id, file);
+    if (!file || (mode !== undefined && mode !== 'reject' && mode !== 'allow'))
+      throw new BadRequestException();
+    return this.files.upload(u.id, id, file, mode === 'reject');
   }
   @Get(':id/files/:fid') file(
     @CurrentUser() u: RequestUser,

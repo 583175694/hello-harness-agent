@@ -112,6 +112,7 @@ import {
   type RunContextDebug,
   type PendingUserInputView,
 } from '@harness/agent-protocol';
+import { SaveProjectReply } from './project-markdown';
 import { flattenAssistantText } from '../model/conversation-blocks';
 import { AGENT_UI_BEHAVIOR, AGENT_UI_COPY, STARTER_PROMPTS } from '../config/ui.constants';
 import { getPptThemeCard, type PptStyleId } from '../config/ppt-themes';
@@ -852,6 +853,7 @@ const AssistantMessage = memo(
           >
             <span>{formatMessageTime(item.createdAt, item.time)}</span>
             {copyText ? <CopyButton text={copyText} /> : null}
+            {isCompletedMessage && item.deliveryStatus === 'completed' && <SaveProjectReply messageId={item.id} text={copyText} />}
             {isCompletedMessage && onRegenerate ? (
               <button
                 type="button"

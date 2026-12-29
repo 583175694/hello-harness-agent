@@ -331,9 +331,9 @@ function sha256(input: Buffer): string {
 function decodeUtf8(buffer: Buffer): string {
   return new TextDecoder('utf-8', { fatal: false }).decode(buffer).replace(/^\uFEFF/, '');
 }
-// 仅在出现典型 UTF-8 被误读为 latin1 的痕迹时转换，避免破坏本来就是 Unicode 的文件名。
+// 仅对能无损还原为字节的名称尝试 UTF-8 解码，避免截断已有的 Unicode 字符。
 function decodeMultipartFileName(name: string): string {
-  if (!/[ÃÂÐÑæåäöü]|�/u.test(name)) return name;
+  if (/[\u0100-\u{10ffff}]/u.test(name)) return name;
   const decoded = Buffer.from(name, 'latin1').toString('utf8');
   return decoded.includes('\uFFFD') ? name : decoded;
 }

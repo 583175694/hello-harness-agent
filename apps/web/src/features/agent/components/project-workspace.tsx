@@ -1,4 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { canDropSession, sessionDrag, droppedSession } from '../model/project-interactions';
+import { AppearancePicker, ProjectIcon } from './project-appearance';
+import { MarkdownDialog } from './project-markdown';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Archive,
   ChevronDown,
@@ -8,7 +11,8 @@ import {
   FileText,
   Folder,
   FolderInput,
-  FolderOpen,
+  MessagesSquare,
+  Layers,
   FolderPlus,
   Info,
   Pencil,
@@ -19,11 +23,14 @@ import {
 } from 'lucide-react';
 import {
   AGENT_PROTOCOL_LIMITS,
+  projectIcons,
+  projectColors,
+  projectNameKey,
   type ProjectFileView,
   type ProjectView,
   type SessionSummary,
 } from '@harness/agent-protocol';
-import { projects } from '../../../api/projects';
+import { projects, DuplicateNameError } from '../../../api/projects';
 import {
   Dialog,
   DialogAction,
@@ -66,6 +73,10 @@ export function ProjectEditorDialog({
   save: Open;
 }) {
   const [name, setName] = useState(project?.name ?? '');
+  const [look, setLook] = useState<Pick<ProjectView, 'icon' | 'color'>>({
+    icon: projectIcons.find((i) => i === project?.icon) ?? null,
+    color: projectColors.find((i) => i === project?.color) ?? null,
+  });
   const [instructions, setInstructions] = useState(project?.instructions ?? '');
   const [description, setDescription] = useState(project?.description ?? '');
   const [useUserMemory, setMemory] = useState(project?.useUserMemory ?? false);
@@ -83,7 +94,7 @@ export function ProjectEditorDialog({
           onSubmit={async (e) => {
             e.preventDefault();
             setBusy(true);
-            const data = { name: name.trim(), description, instructions, useUserMemory };
+            const data = { ...look, name: name.trim(), description, instructions, useUserMemory };
             try {
               save(await (project ? projects.update(project.id, data) : projects.create(data)));
               close();
@@ -108,6 +119,7 @@ export function ProjectEditorDialog({
               onChange={(e) => setName(e.target.value)}
             />
           </label>
+          <AppearancePicker look={look} change={setLook} />
           <label>
             简介
             <input
@@ -342,7 +354,8 @@ export function DeleteProjectDialog({
             : '确认永久删除「' + project.name + '」？'}
         </DialogTitle>
         <DialogDescription>
-          将删除 {info.sessionCount} 个会话、{info.fileCount} 份项目资料，以及所有相关附件、产物版本、报告和沙箱。分享链接将失效。此操作无法撤销。
+          将删除 {info.sessionCount} 个会话、{info.fileCount}{' '}
+          份项目资料，以及所有相关附件、产物版本、报告和沙箱。分享链接将失效。此操作无法撤销。
         </DialogDescription>
         <DialogFooter>
           <DialogCancel disabled={busy}>取消</DialogCancel>
@@ -403,8 +416,16 @@ export function ProjectNav({
   const [renamingProject, setRenamingProject] = useState<ProjectView>();
   const [deletingProject, setDeletingProject] = useState<ProjectView>();
   const [renamingSession, setRenamingSession] = useState<SessionSummary>();
-  const [movingSession, setMovingSession] = useState<{ session: SessionSummary; from: string }>();
-  const [sourceSession, setSourceSession] = useState<{ session: SessionSummary; projectId: string }>();
+  const [dropId, setDropId] = useState<string>();
+  const [movingSession, setMovingSession] = useState<{
+    session: SessionSummary;
+    from?: string;
+    target?: string;
+  }>();
+  const [sourceSession, setSourceSession] = useState<{
+    session: SessionSummary;
+    projectId: string;
+  }>();
 
   const loadProjectSessions = useCallback(async (projectId: string, before?: string) => {
     setSessionsByProject((prev) => ({
@@ -559,7 +580,36 @@ export function ProjectNav({
               const menuOpen = openProjectMenuId === p.id;
               return (
                 <div key={p.id} className="pw-project-group">
-                  <div className={`pw-project-row${menuOpen ? ' is-menu-open' : ''}`}>
+                  <div
+                    data-drop={dropId === p.id}
+                    onDragOver={(e) => {
+                      if (canDropSession(e.dataTransfer, p.id)) {
+                        e.preventDefault();
+                        e.dataTransfer.dropEffect = 'move';
+                        setDropId(p.id);
+                      }
+                    }}
+                    onDragLeave={(e) => {
+                      if (
+                        !(e.relatedTarget instanceof Node) ||
+                        !e.currentTarget.contains(e.relatedTarget)
+                      )
+                        setDropId(undefined);
+                    }}
+                    onDrop={(e) => {
+                      setDropId(undefined);
+                      if (!canDropSession(e.dataTransfer, p.id)) return;
+                      e.preventDefault();
+                      const session = droppedSession(e.dataTransfer);
+                      if (session && session.projectId !== p.id)
+                        setMovingSession({
+                          session,
+                          from: session.projectId ?? undefined,
+                          target: p.id,
+                        });
+                    }}
+                    className={`pw-project-row${menuOpen ? ' is-menu-open' : ''}`}
+                  >
                     <button
                       type="button"
                       className="pw-link pw-project-item"
@@ -567,7 +617,7 @@ export function ProjectNav({
                       aria-expanded={isExpanded}
                       onClick={() => handleProjectClick(p)}
                     >
-                      {isExpanded ? <FolderOpen /> : <Folder />}
+                      <ProjectIcon project={p} expanded={isExpanded} />
                       <span className="min-w-0 flex-1 truncate">{p.name}</span>
                     </button>
                     <div className="pw-project-actions">
@@ -643,7 +693,8 @@ export function ProjectNav({
                       ) : (
                         cache?.sessions.map((s) => {
                           const status =
-                            sessionStatuses?.[s.id] ?? (pendingSessions?.[s.id] ? 'running' : undefined);
+                            sessionStatuses?.[s.id] ??
+                            (pendingSessions?.[s.id] ? 'running' : undefined);
                           const statusLabel =
                             status === 'waiting_for_user'
                               ? `${s.title}，等待你的操作`
@@ -662,13 +713,17 @@ export function ProjectNav({
                             >
                               <button
                                 type="button"
+                                {...sessionDrag(s)}
                                 className={`session-item pw-project-session-item mb-0.5 flex min-h-9 w-full items-center gap-2 rounded-control border border-transparent px-2.5 py-2 pr-12 text-left text-text-primary transition-colors hover:bg-surface-hover ${selectedSessionId === s.id ? 'is-active bg-surface-hover' : ''}`}
                                 aria-label={statusLabel}
                                 aria-current={selectedSessionId === s.id ? 'page' : undefined}
                                 onClick={() => onSelectSession(s)}
                               >
                                 {status === 'running' ? (
-                                  <span className="activity-bars session-activity" aria-hidden="true">
+                                  <span
+                                    className="activity-bars session-activity"
+                                    aria-hidden="true"
+                                  >
                                     <i />
                                     <i />
                                     <i />
@@ -696,7 +751,9 @@ export function ProjectNav({
                               <div className="session-actions">
                                 <DropdownMenu
                                   open={sMenuOpen}
-                                  onOpenChange={(isOpen) => setOpenSessionMenuId(isOpen ? s.id : null)}
+                                  onOpenChange={(isOpen) =>
+                                    setOpenSessionMenuId(isOpen ? s.id : null)
+                                  }
                                 >
                                   <DropdownMenuTrigger asChild>
                                     <button
@@ -720,7 +777,9 @@ export function ProjectNav({
                                       <span>重命名</span>
                                     </DropdownMenuItem>
                                     <DropdownMenuItem
-                                      onSelect={() => setSourceSession({ session: s, projectId: p.id })}
+                                      onSelect={() =>
+                                        setSourceSession({ session: s, projectId: p.id })
+                                      }
                                     >
                                       <Upload size={15} />
                                       <span>保存资料</span>
@@ -840,6 +899,7 @@ export function ProjectNav({
           sid={movingSession.session.id}
           title={movingSession.session.title}
           from={movingSession.from}
+          initialTarget={movingSession.target}
           close={() => setMovingSession(undefined)}
         />
       )}
@@ -850,7 +910,10 @@ export function ProjectNav({
           close={() => setSourceSession(undefined)}
           saved={() => {
             toast.success('已保存为项目资料');
-            void projects.list(false).then(setPage).catch(() => undefined);
+            void projects
+              .list(false)
+              .then(setPage)
+              .catch(() => undefined);
           }}
         />
       )}
@@ -870,8 +933,8 @@ export function ProjectHeading({
   const [editing, setEditing] = useState(false);
   return (
     <div className="pw-wrap mt-10 mb-6">
-      <div className="pw-row">
-        <Folder size={25} />
+      <div className="pw-row pw-heading">
+        <ProjectIcon project={project} size={25} />
         <h1 className="min-w-0 flex-1 truncate text-2xl font-semibold">{project.name}</h1>
         <button type="button" className="pw-action" onClick={() => setEditing(true)}>
           <Settings2 />
@@ -902,12 +965,128 @@ export function ProjectHeading({
   );
 }
 
+const sourceLabels = {
+  upload: '上传文件',
+  text: '粘贴文本',
+  message: '聊天回复',
+  session_file: '会话附件',
+  artifact: '项目产物',
+};
+
+function SessionPicker({
+  id,
+  choose,
+  close,
+}: {
+  id: string;
+  choose: (s: SessionSummary) => void;
+  close: () => void;
+}) {
+  const [items, setItems] = useState<SessionSummary[]>();
+  useEffect(() => {
+    let live = true;
+    async function load() {
+      let before: string | null = '';
+      const rows: SessionSummary[] = [];
+      do {
+        const page = await projects.sessions(id, before);
+        rows.push(...page.sessions);
+        before = page.nextBefore;
+      } while (live && before);
+      if (live) setItems(rows);
+    }
+    void load().catch(failed);
+    return () => {
+      live = false;
+    };
+  }, [id]);
+  return (
+    <Dialog
+      open
+      onOpenChange={(v) => {
+        if (!v) close();
+      }}
+    >
+      <DialogContent className="pw-dialog">
+        <DialogTitle>从会话中选择</DialogTitle>
+        <DialogDescription>选择本项目的会话，再选择附件或产物版本。</DialogDescription>
+        {!items
+          ? '正在加载…'
+          : items.length === 0
+            ? '暂无会话'
+            : items.map((item) => (
+                <button
+                  type="button"
+                  className="pw-link"
+                  key={item.id}
+                  onClick={() => choose(item)}
+                >
+                  <MessagesSquare />
+                  <span className="truncate">{item.title}</span>
+                </button>
+              ))}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 export function ProjectAssets({ id }: { id: string }) {
   const [files, setFiles] = useState<ProjectFileView[]>([]);
   const [tab, setTab] = useState<'files' | 'outputs'>('files');
   const [revision, refresh] = useState(0);
   const [busy, setBusy] = useState(false);
   const [deleting, setDeleting] = useState<ProjectFileView>();
+  const input = useRef<HTMLInputElement>(null);
+  const [dialog, setDialog] = useState<'text' | 'sessions' | SessionSummary>();
+  const [query, setQuery] = useState('');
+  const [kind, setKind] = useState('');
+  const [status, setStatus] = useState('');
+  const [draggingFiles, setDraggingFiles] = useState(false);
+  const [duplicate, setDuplicate] = useState<{ name: string; resolve: (allow: boolean) => void }>();
+  const visible = files.filter(
+    (f) =>
+      (!kind || (f.sourceKind ?? 'upload') === kind) &&
+      (!status || f.status === status) &&
+      projectNameKey(f.fileName).includes(projectNameKey(query.trim())),
+  );
+  function saved() {
+    setKind('');
+    setStatus('');
+    setQuery('');
+    refresh((n) => n + 1);
+  }
+  function upload(items: File[]) {
+    if (busy || !items.length) return;
+    void perform(async () => {
+      const names = new Set(files.map((f) => projectNameKey(f.fileName)));
+      const confirmName = (name: string) =>
+        new Promise<boolean>((resolve) => setDuplicate({ name, resolve }));
+      for (const item of items) {
+        const name = projectNameKey(item.name);
+        const known = names.has(name);
+        if (known && !(await confirmName(item.name))) continue;
+        try {
+          try {
+            await projects.upload(id, item, known);
+          } catch (e) {
+            if (!(e instanceof DuplicateNameError)) throw e;
+            if (!(await confirmName(item.name))) continue;
+            await projects.upload(id, item, true);
+          }
+          names.add(name);
+          setQuery('');
+          setKind('');
+          setStatus('');
+        } catch (e) {
+          toast.error(item.name + ' · ' + (e instanceof Error ? e.message : '上传失败'));
+        }
+      }
+    });
+  }
+  function decide(allow: boolean) {
+    duplicate?.resolve(allow);
+    setDuplicate(undefined);
+  }
   useEffect(() => {
     let live = true;
     let timer: ReturnType<typeof setTimeout>;
@@ -955,45 +1134,151 @@ export function ProjectAssets({ id }: { id: string }) {
           项目产物
         </button>
       </div>
+      {dialog === 'text' && (
+        <MarkdownDialog id={id} close={() => setDialog(undefined)} saved={saved} />
+      )}
+      {dialog === 'sessions' && (
+        <SessionPicker id={id} close={() => setDialog(undefined)} choose={setDialog} />
+      )}
+      {typeof dialog === 'object' && (
+        <SourceDialog id={id} session={dialog} close={() => setDialog(undefined)} saved={saved} />
+      )}
+      {duplicate && (
+        <Dialog
+          open
+          onOpenChange={(v) => {
+            if (!v) decide(false);
+          }}
+        >
+          <DialogContent className="pw-dialog">
+            <DialogTitle>已有同名资料</DialogTitle>
+            <DialogDescription>
+              项目中已有「{duplicate.name}」。继续上传将保留两份文件。
+            </DialogDescription>
+            <DialogFooter>
+              <DialogCancel onClick={() => decide(false)}>跳过</DialogCancel>
+              <DialogAction onClick={() => decide(true)}>仍然上传</DialogAction>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
       {tab === 'outputs' ? (
-        <Outputs id={id} saved={() => refresh((n) => n + 1)} />
+        <Outputs id={id} saved={saved} />
       ) : (
         <>
-          <label
+          <div
             className="pw-drop"
-            onDragOver={(e) => e.preventDefault()}
-            onDrop={(e) => {
+            data-drop={draggingFiles}
+            onDragOver={(e) => {
+              if (!e.dataTransfer.types.includes('Files')) return;
               e.preventDefault();
-              const items = Array.from(e.dataTransfer.files);
-              if (!busy)
-                void perform(async () => {
-                  for (const f of items) await projects.upload(id, f);
-                });
+              e.dataTransfer.dropEffect = busy ? 'none' : 'copy';
+              setDraggingFiles(!busy);
+            }}
+            onDragLeave={(e) => {
+              if (!(e.relatedTarget instanceof Node) || !e.currentTarget.contains(e.relatedTarget))
+                setDraggingFiles(false);
+            }}
+            onDrop={(e) => {
+              setDraggingFiles(false);
+              e.preventDefault();
+              e.stopPropagation();
+              upload(Array.from(e.dataTransfer.files));
             }}
           >
-            <Upload size={18} />
-            {busy ? '正在处理…' : '选择或拖入资料'}
-            <span>{files.length} / 50</span>
+            <DropdownMenu>
+              <DropdownMenuTrigger className="pw-action" disabled={busy}>
+                <Plus />
+                {busy ? '正在处理…' : '添加资料'}
+                <ChevronDown />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent>
+                <DropdownMenuItem onSelect={() => input.current?.click()}>
+                  <Upload size={16} />
+                  上传文件
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => setDialog('text')}>
+                  <FileText size={16} />
+                  粘贴文本
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => setDialog('sessions')}>
+                  <MessagesSquare size={16} />
+                  从会话中选择
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => setTab('outputs')}>
+                  <Layers size={16} />
+                  从项目产物中选择
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <span>
+              {draggingFiles ? '松开以上传' : '或拖入文件'} · {files.length} / 50
+            </span>
             <input
-              className="sr-only"
+              ref={input}
+              hidden
               type="file"
               multiple
               aria-label="上传项目资料"
               disabled={busy}
               onChange={(e) => {
-                const items = Array.from(e.target.files ?? []);
+                upload(Array.from(e.target.files ?? []));
                 e.target.value = '';
-                void perform(async () => {
-                  for (const f of items) await projects.upload(id, f);
-                });
               }}
             />
-          </label>
-          {files.map((f) => (
+          </div>
+          {files.length > 0 && (
+            <div className="pw-row pw-filter">
+              <input
+                aria-label="搜索项目资料"
+                type="search"
+                placeholder="搜索标题或文件名"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+              <select aria-label="资料来源" value={kind} onChange={(e) => setKind(e.target.value)}>
+                <option value="">全部来源</option>
+                {Object.entries(sourceLabels).map(([k, label]) => (
+                  <option key={k} value={k}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label="资料状态"
+                value={status}
+                onChange={(e) => setStatus(e.target.value)}
+              >
+                <option value="">全部状态</option>
+                <option value="ready">可用</option>
+                <option value="processing">解析中</option>
+                <option value="failed">解析失败</option>
+                <option value="rejected">已拒绝</option>
+              </select>
+            </div>
+          )}
+          {files.length > 0 && !visible.length && (
+            <p className="py-4 text-text-secondary">未找到匹配的资料</p>
+          )}
+          {visible.map((f) => (
             <div className="pw-row border-b border-border-subtle py-2" key={f.id}>
               <FileText />
               <span className="min-w-0 flex-1 truncate" title={f.fileName}>
                 {f.fileName}
+                <small className="block">
+                  {sourceLabels[f.sourceKind ?? 'upload']}
+                  {f.sourceAvailable === false
+                    ? ' · 原来源不可访问'
+                    : f.sourceSessionId && (
+                        <a
+                          className="underline"
+                          href={'/agent?sessionId=' + encodeURIComponent(f.sourceSessionId)}
+                        >
+                          {' '}
+                          · 查看原会话
+                        </a>
+                      )}
+                </small>
               </span>
               {f.status === 'ready' ? (
                 <>
@@ -1016,7 +1301,11 @@ export function ProjectAssets({ id }: { id: string }) {
                 </>
               ) : (
                 <span title={f.errorCode ?? ''}>
-                  {f.status === 'processing' ? '解析中' : '解析失败'}
+                  {f.status === 'processing'
+                    ? '解析中'
+                    : f.status === 'rejected'
+                      ? '已拒绝'
+                      : '解析失败'}
                 </span>
               )}
               {f.retryable && (
@@ -1087,7 +1376,7 @@ export function ProjectCrumb({
   return (
     <div className="pw-row max-w-full">
       <button type="button" className="pw-action min-w-0" onClick={() => open(project)}>
-        <Folder />
+        <ProjectIcon project={project} />
         <span className="truncate">{project.name}</span>
       </button>
       <button
@@ -1154,20 +1443,26 @@ export function MoveDialog({
   sid,
   title,
   from,
+  initialTarget,
   close,
 }: {
   sid: string;
   title: string;
   from?: string;
+  initialTarget?: string;
   close: () => void;
 }) {
   const [list, setList] = useState<ProjectView[]>([]);
   const [name, setName] = useState(from ? '当前项目' : '普通会话');
-  const [target, setTarget] = useState('');
+  const [target, setTarget] = useState(initialTarget ?? '');
   const [busy, setBusy] = useState(false);
   const [retry, setRetry] = useState(false);
   useEffect(() => {
-    if (from) void projects.get(from).then((p) => setName(p.name)).catch(failed);
+    if (from)
+      void projects
+        .get(from)
+        .then((p) => setName(p.name))
+        .catch(failed);
     async function load() {
       let before: string | null = '';
       const items: ProjectView[] = [];
@@ -1232,10 +1527,12 @@ export function MoveDialog({
             在目标项目新建会话
           </a>
         )}
-        {retry && <p role="alert">旧环境清理失败，归属暂未改变。系统将继续尝试，也可以立即重试。</p>}
+        {retry && (
+          <p role="alert">旧环境清理失败，归属暂未改变。系统将继续尝试，也可以立即重试。</p>
+        )}
         <DialogFooter>
           <DialogCancel disabled={busy}>{retry ? '关闭' : '取消'}</DialogCancel>
-          <DialogAction disabled={busy || (!target && !from)} onClick={() => void move()}>
+          <DialogAction disabled={busy || (target ? !chosen : !from)} onClick={() => void move()}>
             {retry ? '重试迁移' : '确认移动'}
           </DialogAction>
         </DialogFooter>
@@ -1304,8 +1601,8 @@ function Outputs({ id, saved }: { id: string; saved: () => void }) {
       {copyNote}
       {page?.artifacts.length === 0 && <p>暂无可用产物</p>}
       {page?.artifacts.map((a) => (
-        <div key={a.artifactId} className="pw-row">
-          <a className="pw-link" href={'/agent?sessionId=' + a.sessionId}>
+        <div key={a.artifactId} className="pw-row border-b border-border-subtle py-2">
+          <a className="pw-link flex-1" href={'/agent?sessionId=' + a.sessionId}>
             <FileText />
             <span className="flex-1 truncate">{a.title}</span>
             <small>
@@ -1384,12 +1681,7 @@ function DeleteProject({ project, userId }: { project: ProjectView; userId: stri
       >
         <Trash2 />
       </button>
-      <DeleteProjectDialog
-        project={project}
-        userId={userId}
-        open={open}
-        onOpenChange={setOpen}
-      />
+      <DeleteProjectDialog project={project} userId={userId} open={open} onOpenChange={setOpen} />
     </>
   );
 }
@@ -1413,7 +1705,15 @@ export function DeletionNotice({ userId }: { userId: string }) {
   );
 }
 
-function DeletionProgress({ id, taskKey, done }: { id: string; taskKey: string; done: () => void }) {
+function DeletionProgress({
+  id,
+  taskKey,
+  done,
+}: {
+  id: string;
+  taskKey: string;
+  done: () => void;
+}) {
   const [task, setTask] = useState<Awaited<ReturnType<typeof projects.deletion>>>();
   const [error, setError] = useState(false);
   useEffect(() => {

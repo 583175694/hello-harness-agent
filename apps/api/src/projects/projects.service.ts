@@ -1,8 +1,16 @@
-import { Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { projectIcons, projectColors } from '@harness/agent-protocol';
+import { BadRequestException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import type { CreateProject, UpdateProject } from '@harness/agent-protocol';
 import type { Project, Session } from '@prisma/client';
 import { ProjectsRepository } from './projects.repository';
 
+function checkAppearance(data: UpdateProject) {
+  if (
+    (data.icon != null && !projectIcons.some((value) => value === data.icon)) ||
+    (data.color != null && !projectColors.some((value) => value === data.color))
+  )
+    throw new BadRequestException('请从预设图标和颜色中选择。');
+}
 const include = { _count: { select: { files: true, sessions: true } } };
 function view(p: Project & { _count: { files: number; sessions: number } }) {
   const {
@@ -73,6 +81,7 @@ export class ProjectsService {
     return view(p);
   }
   async create(userId: string, data: CreateProject) {
+    checkAppearance(data);
     return view(
       await this.repo.db.project.create({
         data: { ...data, id: crypto.randomUUID(), userId },
@@ -81,6 +90,7 @@ export class ProjectsService {
     );
   }
   async update(userId: string, id: string, data: UpdateProject) {
+    checkAppearance(data);
     return this.repo.db.$transaction(async (tx) => {
       await this.repo.lock(tx, userId, id);
       const old = await tx.project.findUniqueOrThrow({ where: { id } });
@@ -119,12 +129,18 @@ export class ProjectsService {
         runs: {
           take: 1,
           orderBy: { createdAt: 'desc' },
-          select: { snapshotProjectId:true,projectContextVersion: true, projectFileIds: true, readProjectFileIds: true, stagedProjectFileIds:true },
+          select: {
+            snapshotProjectId: true,
+            projectContextVersion: true,
+            projectFileIds: true,
+            readProjectFileIds: true,
+            stagedProjectFileIds: true,
+          },
         },
       },
     });
     if (!session) throw new NotFoundException();
-    return { latest: session.runs[0]?.snapshotProjectId===projectId?session.runs[0]:null };
+    return { latest: session.runs[0]?.snapshotProjectId === projectId ? session.runs[0] : null };
   }
   async createSession(userId: string, projectId: string, title: string) {
     return this.repo.db.$transaction(async (tx) => {

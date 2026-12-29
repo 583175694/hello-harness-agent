@@ -115,6 +115,141 @@ describe('project workspace', () => {
     api()
       .post(root + '/' + id + '/files')
       .attach('file', Buffer.from('Mercury 2026'), 'facts.txt');
+  it('saves independent Markdown with idempotent retries and no hidden message data', async () => {
+    const id = await project();
+    const sessionId = await session(id);
+    const runId = await run(sessionId);
+    const { assistantMessageId: messageId } = await db.agentRun.findUniqueOrThrow({
+      where: { id: runId },
+    });
+    await db.message.create({
+      data: {
+        id: messageId,
+        userId,
+        sessionId,
+        runId,
+        role: 'assistant',
+        kind: 'assistant_delivery',
+        content: '# 标题\n\n    code',
+        metadata: { deliveryStatus: 'completed', reasoning: 'hidden' },
+      },
+    });
+    const url = root + '/' + id + '/files';
+    const data = { sessionId, messageId, title: '文档.md.md', idempotencyKey: 'reply' };
+    const save = () =>
+      api()
+        .post(url + '/from-message')
+        .send(data);
+    await expect(
+      app.get(ProjectFilesService).saveMarkdown('other-user', id, data),
+    ).rejects.toThrow();
+    await api()
+      .post(root + '/' + (await project()) + '/files/from-message')
+      .send(data)
+      .expect(404);
+    await api()
+      .post(url + '/from-message')
+      .send({ ...data, text: 'override' })
+      .expect(400);
+    await db.agentRun.update({ where: { id: runId }, data: { status: 'running' } });
+    await save().expect(404);
+    await db.agentRun.update({ where: { id: runId }, data: { status: 'completed' } });
+    const { body: file } = await save().expect(201);
+    expect(file).toMatchObject({ fileName: '文档.md', sourceKind: 'message', status: 'ready' });
+    expect(
+      (
+        await api()
+          .get(url + '/' + file.id)
+          .expect(200)
+      ).body.sourceSessionId,
+    ).toBe(sessionId);
+    await db.message.delete({ where: { id: messageId } });
+    expect((await save().expect(201)).body.id).toBe(file.id);
+    expect(
+      (
+        await api()
+          .get(url + '/' + file.id)
+          .expect(200)
+      ).body.sourceAvailable,
+    ).toBe(false);
+    expect(
+      (
+        await api()
+          .get(url + '/' + file.id + '/content/preview')
+          .expect(200)
+      ).text,
+    ).toBe('# 标题\n\n    code');
+    const pasted = { title: '资料', text: '  说明\r\n正文', idempotencyKey: 'paste' };
+    const post = (text: string) =>
+      api()
+        .post(url + '/from-text')
+        .send({ ...pasted, text });
+    await post('   ').expect(400);
+    await post('x'.repeat(60001)).expect(400);
+    const [a, b] = await Promise.all([
+      post(pasted.text).expect(201),
+      post(pasted.text).expect(201),
+    ]);
+    expect(a.body.id).toBe(b.body.id);
+    await post('different').expect(409);
+    expect((await api().get(url).expect(200)).body.files).toHaveLength(2);
+  });
+
+  it('keeps icon edits outside the model context and rejects arbitrary styling', async () => {
+    const id = await project();
+    const path = root + '/' + id;
+    const { body: before } = await api().get(path).expect(200);
+    const { body: after } = await api()
+      .patch(path)
+      .send({ icon: 'book', color: 'blue' })
+      .expect(200);
+    expect(after).toMatchObject({
+      contextVersion: before.contextVersion,
+      icon: 'book',
+      color: 'blue',
+    });
+    await api().patch(path).send({ color: 'url(example)' }).expect(400);
+    await api().patch(path).send({ icon: null, color: null }).expect(200);
+  });
+
+  it('releases failed Markdown reservations and retries the same key after a restart', async () => {
+    const projectId = await project();
+    const post = () =>
+      api()
+        .post(root + '/' + projectId + '/files/from-text')
+        .send({ title: '说明', text: '资料', idempotencyKey: 'restart' });
+    const spy = vi.spyOn(storage, 'putNormalized').mockRejectedValueOnce(new Error('offline'));
+    try {
+      await post().expect(400);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await db.file.count({ where: { projectId } })).toBe(0);
+    const { body: file } = await post().expect(201);
+    await db.file.update({
+      where: { id: file.id },
+      data: { status: 'processing', updatedAt: new Date(0) },
+    });
+    const files = app.get(ProjectFilesService);
+    files.onModuleDestroy();
+    await files.onModuleInit();
+    const { body: retry } = await post().expect(201);
+    expect(retry.id).not.toBe(file.id);
+    expect(await db.file.count({ where: { projectId } })).toBe(1);
+  });
+
+  it('serializes duplicate checks and allows explicit same-name uploads', async () => {
+    const id = await project();
+    const send = (name: string, mode = 'reject') =>
+      api()
+        .post(root + '/' + id + '/files')
+        .field('onDuplicate', mode)
+        .attach('file', Buffer.from('content'), name);
+    const results = await Promise.all([send('Facts.txt'), send('facts.txt')]);
+    expect(results.map((r) => r.status).sort()).toEqual([201, 409]);
+    expect(results.find((r) => r.status === 409)?.body.code).toBe('DUPLICATE_NAME');
+    await send('FACTS.txt', 'allow').expect(201);
+  });
   it('reuses the ready catalog in two independent model loops and blocks other scopes', async () => {
     const a = await project(),
       b = await project();
@@ -555,14 +690,14 @@ describe('project workspace', () => {
    expect(await db.file.count({where:{id:copy.id}})).toBe(1);
    expect((await db.projectDeletion.findUniqueOrThrow({where:{id:ticket}})).manifest).toMatchObject({runs:expect.arrayContaining([legacy,runId])});
  });
- it.each(['upload','copy'])('drains frozen %s and compensates late writes',async mode=>{
+ it.each(['upload','copy','markdown'])('drains frozen %s and compensates late writes',async mode=>{
    const id=await project(),sid=await session(id);
    const fileId=await sourceFile(sid,'pending');
    const put=storage.putNormalized.bind(storage);
    let release!:()=>void;
    const wait=new Promise<void>(resolve=>{release=resolve});
    const spy=vi.spyOn(storage,'putNormalized').mockImplementationOnce(async input=>{await wait;return put(input)});
-   const request=mode==='upload'?upload(id):api().post(root+'/'+id+'/files/from-session').send({sessionId:sid,fileId,idempotencyKey:'pending'});
+   const request=mode==='markdown'?api().post(root+'/'+id+'/files/from-text').send({title:'新资料',text:'正文',idempotencyKey:'pending'}):mode==='upload'?upload(id):api().post(root+'/'+id+'/files/from-session').send({sessionId:sid,fileId,idempotencyKey:'pending'});
    const result=request.then(r=>r);
    let ticket:string;
    let target:string;
@@ -570,7 +705,10 @@ describe('project workspace', () => {
      await vi.waitFor(()=>expect(spy).toHaveBeenCalled());
      target=spy.mock.calls[0]![0].fileId;
      ticket=(await erase(id).expect(202)).body.deletionId;
-     await vi.waitFor(async()=>expect((await db.projectDeletion.findUniqueOrThrow({where:{id:ticket}})).lastError).toBe('WAITING_FOR_WRITERS'));
+     await vi.waitFor(async()=>{
+       await lifecycle().recover();
+       expect((await db.projectDeletion.findUniqueOrThrow({where:{id:ticket}})).lastError).toBe('WAITING_FOR_WRITERS');
+     });
      expect(await db.project.count({where:{id}})).toBe(1);
      await move(sid,null).expect(404);
    }finally{release();spy.mockRestore()}

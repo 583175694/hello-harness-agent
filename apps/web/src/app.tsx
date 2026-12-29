@@ -1,4 +1,6 @@
-import {Folder, FolderInput} from 'lucide-react';
+import { ProjectReplyTarget, sessionDrag } from './features/agent/model/project-interactions';
+import { ProjectIcon } from './features/agent/components/project-appearance';
+import {FolderInput} from 'lucide-react';
 import { projects } from './api/projects';
 import {
   ProjectNav, MoveDialog, DeletionNotice,
@@ -3336,7 +3338,7 @@ function PersistentAgentApp() {
                       className="pw-action min-w-0"
                       onClick={() => openProject(project)}
                     >
-                      <Folder />
+                      <ProjectIcon project={project} />
                       <span className="truncate">{project.name}</span>
                     </button>
                   ) : null}
@@ -3364,6 +3366,7 @@ function PersistentAgentApp() {
                 />
               </header>
               <WorkspaceCall.Provider value={focusedCall(panelState)}>
+              <ProjectReplyTarget.Provider value={project && selectedSessionId && !isSharedSessionView ? {id:project.id,name:project.name,sessionId:selectedSessionId}:null}>
               <Conversation
                 projectHeading={
                   homeId && project && homeMode === 'home' ? (
@@ -3614,6 +3617,7 @@ function PersistentAgentApp() {
                   void handleApprovalResponse(interruptId, decisions)
                 }
               />
+              </ProjectReplyTarget.Provider>
               </WorkspaceCall.Provider>
             </section>
           }
@@ -4225,6 +4229,7 @@ function Sidebar({
                   return (
                   <div className="session-row" key={session.id}>
                     <button
+                      {...sessionDrag(session)}
                       className={`session-item mb-0.5 flex min-h-9 w-full items-center gap-2 rounded-control border border-transparent px-2.5 py-2 pr-12 text-left text-text-primary transition-colors hover:bg-surface-hover ${selectedSessionId === session.id ? 'is-active bg-surface-hover' : ''}`}
                       type="button"
                       onClick={() => onSelect?.(session.id)}

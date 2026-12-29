@@ -1,7 +1,9 @@
+import { ProjectReplyTarget } from '../model/project-interactions';
+import { SaveProjectReply } from './project-markdown';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ProjectView, SessionSummary } from '@harness/agent-protocol';
-import { ProjectAssets, ProjectNav } from './project-workspace';
+import { ProjectAssets, ProjectNav, ProjectEditorDialog } from './project-workspace';
 import { SettingsDialog } from './settings-dialog';
 import { Composer } from './conversation';
 
@@ -60,6 +62,7 @@ describe('Project workspace sidebar and settings', () => {
       'fetch',
       vi.fn(async (input: RequestInfo | URL) => {
         const url = String(input);
+        if (url.endsWith('/p-with-chats')) return jsonResponse(nonEmptyProject);
         if (url.includes('/p-with-chats/sessions')) {
           return jsonResponse({ sessions: [session], nextBefore: null });
         }
@@ -113,6 +116,23 @@ describe('Project workspace sidebar and settings', () => {
     fireEvent.click(screen.getByRole('button', { name: '在 印尼旅游 下新建会话' }));
     expect(onNewSession).toHaveBeenCalledWith(nonEmptyProject);
     expect(open).not.toHaveBeenCalled();
+
+    const transfer = new Map<string, string>();
+    const dataTransfer = {
+      setData: (type: string, value: string) => transfer.set(type, value),
+      getData: (type: string) => transfer.get(type),
+      get types() {
+        return [...transfer.keys()];
+      },
+    };
+    fireEvent.click(projectBtn);
+    fireEvent.dragStart(await screen.findByRole('button', { name: '行程攻略审阅' }), {
+      dataTransfer,
+    });
+    fireEvent.drop(screen.getByRole('button', { name: '空白项目' }), { dataTransfer });
+    await waitFor(() => expect(screen.getByLabelText('目标项目')).toHaveValue('p-empty'));
+    fireEvent.click(screen.getByRole('button', { name: '取消' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 
     // Opening Project Home only happens via ... -> 项目主页.
     fireEvent.pointerDown(screen.getByRole('button', { name: '更多操作 印尼旅游' }));
@@ -268,5 +288,114 @@ describe('Project workspace sidebar and settings', () => {
     fireEvent.click(screen.getByRole('button', { name: '添加附件与 Skill' }));
     const panel = await screen.findByRole('dialog', { name: '添加' });
     expect(panel).toHaveAttribute('data-placement', 'bottom');
+  });
+});
+
+describe('Project source actions', () => {
+  const source = {
+    id: 'f1',
+    projectId: 'p1',
+    fileName: '计划.md',
+    fileKind: 'markdown',
+    size: 10,
+    status: 'ready',
+    retryable: false,
+    errorCode: null,
+    hasReadableText: true,
+    sourceKind: 'text',
+    lineCount: 1,
+    pageCount: null,
+  };
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('persists preset appearance through the project editor', async () => {
+    const save = vi.fn();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, opts: RequestInit) =>
+        jsonResponse(makeProject(JSON.parse(String(opts.body)))),
+      ),
+    );
+    render(<ProjectEditorDialog project={makeProject()} save={save} close={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: '代码' }));
+    fireEvent.click(screen.getByRole('button', { name: '紫色' }));
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    await waitFor(() =>
+      expect(save).toHaveBeenCalledWith(expect.objectContaining({ icon: 'code', color: 'purple' })),
+    );
+  });
+
+  it('pastes, previews inert text and keeps the same key on retry', async () => {
+    const requests: Record<string, string>[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, opts: RequestInit) => {
+        if (opts.method === 'POST') {
+          requests.push(JSON.parse(String(opts.body)));
+          if (requests.length === 1) return jsonResponse({ detail: '请重试' }, 400);
+          return jsonResponse(source);
+        }
+        return jsonResponse({ files: requests.length > 1 ? [source] : [], nextBefore: null });
+      }),
+    );
+    render(<ProjectAssets id="p1" />);
+    fireEvent.pointerDown(screen.getByRole('button', { name: '添加资料' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: '粘贴文本' }));
+    fireEvent.change(await screen.findByLabelText('资料标题'), { target: { value: '计划' } });
+    fireEvent.change(screen.getByLabelText('正文'), {
+      target: { value: '<img src="https://example.org">' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '预览' }));
+    expect(screen.getByRole('dialog').querySelector('img')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '保存资料' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('请重试');
+    fireEvent.click(screen.getByRole('button', { name: '保存资料' }));
+    expect(await screen.findByText('计划.md')).toBeInTheDocument();
+    expect(requests[0]?.idempotencyKey).toBeTruthy();
+    expect(requests[0]).toEqual(requests[1]);
+    fireEvent.change(screen.getByLabelText('资料来源'), { target: { value: 'message' } });
+    expect(screen.getByText('未找到匹配的资料')).toBeInTheDocument();
+  });
+  it('skips only the duplicate in a batch and still uploads subsequent files', async () => {
+    const sent: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, opts: RequestInit) => {
+        if (opts.body instanceof FormData) {
+          sent.push((opts.body.get('file') as File).name);
+          return jsonResponse(source);
+        }
+        return jsonResponse({ files: [], nextBefore: null });
+      }),
+    );
+    render(<ProjectAssets id="p1" />);
+    fireEvent.change(screen.getByLabelText('上传项目资料'), {
+      target: { files: ['A.txt', 'a.txt', 'B.txt'].map((name) => new File(['abc'], name)) },
+    });
+    fireEvent.click(await screen.findByRole('button', { name: '跳过' }));
+    await waitFor(() => expect(sent).toEqual(['A.txt', 'B.txt']));
+  });
+  it('saves a reply by server ID without sending the preview text', async () => {
+    const fetch = vi.fn(async () => jsonResponse(source));
+    vi.stubGlobal('fetch', fetch);
+    render(
+      <ProjectReplyTarget.Provider value={{ id: 'p1', name: '目标', sessionId: 's1' }}>
+        <SaveProjectReply messageId="m1" text="已确认的计划" />
+      </ProjectReplyTarget.Provider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: '保存到项目资料' }));
+    fireEvent.click(await screen.findByRole('button', { name: '保存资料' }));
+    await waitFor(() =>
+      expect(fetch).toHaveBeenCalledWith(
+        expect.stringContaining('/p1/files/from-message'),
+        expect.objectContaining({ body: expect.stringContaining('"messageId":"m1"') }),
+      ),
+    );
+    expect(fetch).not.toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ body: expect.stringContaining('"text":') }),
+    );
   });
 });

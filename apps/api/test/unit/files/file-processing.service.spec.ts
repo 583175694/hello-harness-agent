@@ -35,6 +35,20 @@ describe('FileProcessingService', () => {
     expect(result.fileName).toBe('测试文件.txt');
   });
 
+  it.each(['行程.txt', '🚀.txt', 'résumé.txt'])(
+    'preserves %s through multipart and direct input',
+    async (name) => {
+      for (const originalname of [name, Buffer.from(name).toString('latin1')]) {
+        const file = await service.validateAndPrepare({
+          buffer: Buffer.from('content'),
+          mimetype: 'text/plain',
+          originalname,
+        });
+        expect(file.fileName).toBe(name);
+      }
+    },
+  );
+
   it('rejects blank text and inconsistent CSV rows', async () => {
     await expect(
       service.parse({

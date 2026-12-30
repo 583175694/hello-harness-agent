@@ -60,8 +60,6 @@ export function MarkdownDialog({
       .slice(0, 60) ?? '',
   );
   const [text, setText] = useState(reply?.text ?? '');
-  const [manual, setManual] = useState(!reply);
-  const [preview, setPreview] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [key, setKey] = useState(() => crypto.randomUUID());
@@ -79,22 +77,28 @@ export function MarkdownDialog({
     setBusy(true);
     try {
       const base = { title: title.trim(), idempotencyKey: key };
+      const useServerReply = Boolean(reply && text === reply.text);
       const file = await projects.saveMarkdown(
         id,
-        reply && !manual
-          ? { ...base, sessionId: reply.sessionId, messageId: reply.messageId }
+        useServerReply
+          ? { ...base, sessionId: reply!.sessionId, messageId: reply!.messageId }
           : { ...base, text },
       );
       if (file.status !== 'ready') {
         setError('正在保存，请稍后再次查询。');
         return;
       }
-      toast.success('已保存为项目资料', {
-        action: {
-          label: '查看资料',
-          onClick: () => location.assign('/agent?project=' + encodeURIComponent(id)),
-        },
-      });
+      toast.success(
+        '已保存为项目资料',
+        reply?.onOpenProject
+          ? {
+              action: {
+                label: '查看资料',
+                onClick: () => reply.onOpenProject?.(),
+              },
+            }
+          : undefined,
+      );
       saved?.();
       close();
     } catch (e) {
@@ -118,7 +122,7 @@ export function MarkdownDialog({
             void submit();
           }}
         >
-          <DialogTitle>{manual ? '粘贴文本' : '保存到项目资料'}</DialogTitle>
+          <DialogTitle>{reply ? '保存到项目资料' : '粘贴文本'}</DialogTitle>
           <DialogDescription>
             {reply ? '保存到「' + reply.name + '」。' : ''}生成独立的 Markdown
             副本，不复制附件和外部资源。
@@ -138,50 +142,26 @@ export function MarkdownDialog({
               }}
             />
           </label>
-          <div className="settings-dialog__field">
-            <div className="pw-row justify-between">
-              <span className="settings-dialog__field-label">正文</span>
-              {manual ? (
-                <button type="button" className="pw-action" onClick={() => setPreview(!preview)}>
-                  {preview ? '继续编辑' : '预览'}
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  disabled={busy}
-                  className="pw-action"
-                  onClick={() => {
-                    setManual(true);
-                    changed();
-                  }}
-                >
-                  改为手动文本
-                </button>
-              )}
-            </div>
-            {preview || !manual ? (
-              <pre className="pw-text-preview">{text || '暂无内容'}</pre>
-            ) : (
-              <textarea
-                className="settings-dialog__field-input settings-dialog__field-textarea pw-markdown-textarea"
-                rows={9}
-                aria-label="正文"
-                required
-                disabled={busy}
-                placeholder="粘贴笔记、会议纪要或 Markdown 内容"
-                value={text}
-                onChange={(e) => {
-                  setText(e.target.value);
-                  changed();
-                }}
-              />
-            )}
-            <small className="text-xs text-text-secondary">
-              {count.toLocaleString()} / 60,000 字符 · {(bytes / 1024).toFixed(1)} KiB（上限 1 MiB）
-            </small>
-          </div>
+          <label className="settings-dialog__field">
+            <span className="settings-dialog__field-label">正文</span>
+            <textarea
+              className="settings-dialog__field-input settings-dialog__field-textarea pw-markdown-textarea"
+              rows={9}
+              aria-label="正文"
+              required
+              disabled={busy}
+              placeholder="粘贴笔记、会议纪要或 Markdown 内容"
+              value={text}
+              onChange={(e) => {
+                setText(e.target.value);
+                changed();
+              }}
+            />
+          </label>
           {(tooLarge || error) && (
-            <p role="alert">{tooLarge ? '正文过长，请缩短后保存。' : error}</p>
+            <p role="alert" className="settings-dialog__field-error">
+              {tooLarge ? '正文过长，请缩短后保存。' : error}
+            </p>
           )}
           <DialogFooter className="settings-dialog__form-footer">
             <DialogCancel type="button" disabled={busy}>

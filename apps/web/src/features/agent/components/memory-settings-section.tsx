@@ -16,7 +16,7 @@ import {
 import { Select } from '../../../components/ui/select';
 import { toast } from '../../../components/ui/toast';
 import {HistorySettings} from './history-settings';
-import { SettingsSwitch } from './mcp-settings-shared';
+import { SettingsSwitch } from './settings-switch';
 
 const KIND_LABEL: Record<string, string> = {
   preference: '偏好',

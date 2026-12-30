@@ -202,7 +202,14 @@
   --theme-composer-placeholder: #a0a09c;
   --theme-session-action-hover: #eeeeeb;
   --theme-scrollbar: #dededb;
-  --theme-accent: #171717;
+  /* 项目主题色。按钮、消息、选中态与进度条均由此派生。 */
+  --theme-accent: #496FBA;
+  accent-color: var(--theme-accent);
+  --theme-accent-hover: color-mix(in srgb, var(--theme-accent) 88%, black);
+  --theme-accent-text: color-mix(in srgb, var(--theme-accent) 88%, black);
+  --theme-highlight: color-mix(in srgb, var(--theme-accent) 10%, var(--theme-surface));
+  --theme-selection: color-mix(in srgb, var(--theme-accent) 13%, transparent);
+  --theme-selection-border: color-mix(in srgb, var(--theme-accent) 38%, transparent);
   --theme-danger: #984b41;
   --theme-warning: #8b6a3e;
   --theme-info: #3f5f78;
@@ -210,12 +217,9 @@
   --theme-approval-text: #2f5d3a;
   --theme-rejection-bg: #f8ecea;
   --theme-rejection-text: #984b41;
-  --theme-user-bubble: #edf3fe;
-  --settings-highlight-bg: #edf3fe;
-  --settings-nav-active: #edf3fe;
+  --theme-user-bubble: var(--theme-highlight);
   --settings-module-bg: #f5f6f7;
   --settings-cube-border: rgb(0 0 0 / 16%);
-  --settings-cube-selected-border: #adb2b8;
   --settings-row-border: rgb(0 0 0 / 10%);
 
   /* 浅色 Terminal：对齐 DSH 白底 + 浅灰顶栏 + 绿色状态点 */
@@ -247,13 +251,13 @@
   --h-border-l2: color-mix(in srgb, var(--theme-border) 90%, transparent);
   --h-border-l3: var(--theme-border-subtle);
   --h-bubble: var(--theme-user-bubble);
-  --h-link: var(--theme-info);
+  --h-link: var(--theme-accent-text);
 
   --markdown-body: #2c2c2a;
   --markdown-heading: #171717;
   --markdown-muted: #686864;
-  --markdown-link: #3f5f78;
-  --markdown-link-hover: #26475f;
+  --markdown-link: var(--theme-accent-text);
+  --markdown-link-hover: color-mix(in srgb, var(--theme-accent-text) 75%, var(--theme-text-primary));
   /* Skill mention：与正文链接同色系，避免终端 syntax 亮蓝显得跳 */
   --theme-skill-mention: var(--markdown-link);
   --markdown-border: #dededb;
@@ -324,14 +328,14 @@
   --theme-composer-border: #383838;
   --theme-composer-placeholder: rgb(255 255 255 / 48%);
   --theme-session-action-hover: #242424;
-  --settings-highlight-bg: var(--theme-surface-subtle);
-  --settings-nav-active: var(--theme-surface-hover);
   --settings-module-bg: var(--theme-surface-subtle);
   --settings-cube-border: rgb(255 255 255 / 12%);
-  --settings-cube-selected-border: rgb(255 255 255 / 28%);
   --settings-row-border: rgb(255 255 255 / 10%);
   --theme-scrollbar: rgb(255 255 255 / 4%);
-  --theme-accent: #d8d8d8;
+  --theme-accent-text: color-mix(in srgb, var(--theme-accent) 50%, white);
+  --theme-highlight: color-mix(in srgb, var(--theme-accent) 30%, var(--theme-surface));
+  --theme-selection: color-mix(in srgb, var(--theme-accent) 32%, transparent);
+  --theme-selection-border: color-mix(in srgb, var(--theme-accent) 75%, transparent);
   --theme-danger: #e28d85;
   --theme-warning: #c9a06b;
   --theme-info: #8fb5cf;
@@ -367,15 +371,10 @@
   --h-label-tertiary: var(--theme-text-muted);
   --h-border-l2: var(--theme-border);
   --h-border-l3: var(--theme-border-subtle);
-  --h-bubble: var(--theme-surface-subtle);
-  --h-link: var(--theme-info);
 
   --markdown-body: var(--theme-text-primary);
   --markdown-heading: rgb(255 255 255 / 84%);
   --markdown-muted: rgb(255 255 255 / 56%);
-  --markdown-link: #91b7d0;
-  --markdown-link-hover: #b6d0e1;
-  --theme-skill-mention: var(--markdown-link);
   --markdown-border: #303030;
   --markdown-border-subtle: #252525;
   --markdown-surface: #1c1c1c;
@@ -404,11 +403,7 @@
   color-scheme: dark;
 }
 
-:root[data-theme='dark'] .brand-mark:not(.brand-mark--logo),
-:root[data-theme='dark'] .primary-button,
-:root[data-theme='dark'] .send-button,
-:root[data-theme='dark'] .preview-switcher__label,
-:root[data-theme='dark'] .preview-chip.is-active {
+:root[data-theme='dark'] .brand-mark:not(.brand-mark--logo) {
   border-color: #3a3a3a;
   color: rgb(255 255 255 / 84%);
   background: #303030;
@@ -488,11 +483,6 @@
   color: var(--theme-text-primary);
 }
 
-:root[data-theme='dark'] .workspace-tab.is-active {
-  border-bottom-color: #a8a8a8;
-  color: var(--theme-text-primary);
-}
-
 :root[data-theme='dark'] .resource-workspace .activity-heading,
 :root[data-theme='dark'] .resource-workspace .execution-timeline,
 :root[data-theme='dark'] .resource-workspace .execution-detail dl > div,
@@ -500,12 +490,8 @@
   border-color: #303030;
 }
 
-:root[data-theme='dark'] .resource-workspace .execution-item.is-selected {
-  border-color: #383838;
-  background: #202020;
-}
 @media (hover: hover) {
-  :root[data-theme='dark'] .resource-workspace .execution-item:hover {
+  :root[data-theme='dark'] .resource-workspace .execution-item:not(.is-selected):hover {
     border-color: #383838;
     background: #202020;
   }

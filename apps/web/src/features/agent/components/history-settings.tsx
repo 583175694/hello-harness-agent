@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import type { ProjectView, RetrievalSettings } from '@harness/agent-protocol';
 import { retrievalSettings } from '../../../api/projects';
-import { SettingsSwitch } from './mcp-settings-shared';
+import { SettingsSwitch } from './settings-switch';
 
 export function EffectiveMemory({
   mode,

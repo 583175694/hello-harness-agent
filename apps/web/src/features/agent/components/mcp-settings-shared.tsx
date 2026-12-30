@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { ChevronDown, Puzzle } from 'lucide-react';
 import type { McpServerView } from '@harness/agent-protocol';
 
+import { SettingsSwitch } from './settings-switch';
 import { mcpIconDisplayUrl } from '../model/mcp-icon-display';
 
 export function McpStatusBadge({ status }: { status: McpServerView['status'] }) {
@@ -11,31 +12,6 @@ export function McpStatusBadge({ status }: { status: McpServerView['status'] }) 
       <span className="settings-dialog__status-dot" aria-hidden="true" />
       {mcpStatusLabel(status)}
     </span>
-  );
-}
-
-export function SettingsSwitch({
-  checked,
-  disabled,
-  label,
-  onCheckedChange,
-}: {
-  checked: boolean;
-  disabled?: boolean;
-  label: string;
-  onCheckedChange: (checked: boolean) => void;
-}) {
-  return (
-    <label className="settings-dialog__switch">
-      <input
-        type="checkbox"
-        checked={checked}
-        disabled={disabled}
-        aria-label={label}
-        onChange={(event) => onCheckedChange(event.target.checked)}
-      />
-      <span className="settings-dialog__switch-track" aria-hidden="true" />
-    </label>
   );
 }
 

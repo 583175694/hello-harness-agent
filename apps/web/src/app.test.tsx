@@ -206,7 +206,7 @@ describe('R1 workbench shell', () => {
     window.history.replaceState({}, '', '/agent?project=p1');
     renderWithProviders(<App />);
     await screen.findByRole('heading', { name: '行业研究' });
-    expect(screen.getByRole('button', { name: '项目设置' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '项目设置' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: '项目操作' })).toBeInTheDocument();
     expect(screen.getAllByRole('textbox', { name: '任务输入' })).toHaveLength(1);
     await fillComposerAndWait('项目内的草稿');
@@ -218,13 +218,13 @@ describe('R1 workbench shell', () => {
       expect(screen.getByRole('textbox', { name: '任务输入' })).toHaveTextContent('项目内的草稿'),
     );
     expect(screen.queryByRole('heading', { name: '行业研究' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '项目资料 · 0' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '添加资料' })).not.toBeInTheDocument();
     // Opening Project Home only happens via ... -> 项目主页.
     fireEvent.pointerDown(screen.getByRole('button', { name: '更多操作 行业研究' }));
     const menu = await screen.findByRole('menu');
     fireEvent.click(within(menu).getByRole('menuitem', { name: '项目主页' }));
     await screen.findByRole('heading', { name: '行业研究' });
-    fireEvent.click(screen.getByRole('button', { name: '项目资料 · 0' }));
+    expect(screen.getByRole('button', { name: '添加资料' })).toBeInTheDocument();
     expect(screen.getByLabelText('上传项目资料')).toBeInTheDocument();
   });
 

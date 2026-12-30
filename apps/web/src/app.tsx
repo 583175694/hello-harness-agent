@@ -1,10 +1,13 @@
-import { ProjectReplyTarget, sessionDrag } from './features/agent/model/project-interactions';
+import {
+  ProjectReplyTarget,
+  performMoveSession,
+  sessionDrag,
+} from './features/agent/model/project-interactions';
 import { projects } from './api/projects';
 import {
   ProjectNav, DeletionNotice,
   ProjectHeading,
   ProjectAssets,
-  ProjectContextButton,
   ProjectHomeActions,
   RenameSessionDialog,
   MoveToProjectMenuItems,
@@ -1416,6 +1419,20 @@ function PersistentAgentApp() {
       { id, title, projectId, status, isPinned, createdAt, updatedAt },
       ...current.filter((s) => s.id !== session.id),
     ]);
+  }
+  function handleSessionMoved(sessionId: string, targetProjectId: string | null) {
+    setSessions((current) =>
+      current.map((s) => (s.id === sessionId ? { ...s, projectId: targetProjectId } : s)),
+    );
+    refreshProjects((n) => n + 1);
+    selectSession(sessionId);
+  }
+  function handleProjectDeleted(deletedProjectId: string) {
+    setSessions((current) => current.filter((s) => s.projectId !== deletedProjectId));
+    if (projectId === deletedProjectId) {
+      startDraft();
+    }
+    refreshProjects((n) => n + 1);
   }
   const draftAttachments = useRef(new Map<string, FileRef[]>());
   function switchDraftAttachments(target: string | null) {
@@ -3187,6 +3204,7 @@ function PersistentAgentApp() {
               }}
               onRenameSession={(sessionId, title) => modifySession(sessionId, { title })}
               onDeleteSession={(session) => setDeleteTarget(session)}
+              onSessionMoved={handleSessionMoved}
               onProjectUpdated={(updated) => {
                 if (projectView?.id === updated.id) setProjectView(updated);
                 refreshProjects((n) => n + 1);
@@ -3195,6 +3213,7 @@ function PersistentAgentApp() {
                 if (projectView?.id === archived.id) setProjectView(archived);
                 refreshProjects((n) => n + 1);
               }}
+              onProjectDeleted={handleProjectDeleted}
             />
           ) : null
         }
@@ -3214,6 +3233,7 @@ function PersistentAgentApp() {
         }}
         onRename={(sessionId, title) => modifySession(sessionId, { title })}
         onTogglePin={(sessionId, isPinned) => void modifySession(sessionId, { isPinned })}
+        onSessionMoved={handleSessionMoved}
         authUser={authUser}
         onRequestLogin={() => setLoginOpen(true)}
         onOpenSettings={() => setSettingsOpen(true)}
@@ -3359,13 +3379,7 @@ function PersistentAgentApp() {
                       setProjectView(updated);
                       refreshProjects((n) => n + 1);
                     }}
-                  />
-                )}
-                {project && selectedSessionId && (
-                  <ProjectContextButton
-                    key={selectedSessionId}
-                    project={project}
-                    sessionId={selectedSessionId}
+                    onDeleted={handleProjectDeleted}
                   />
                 )}
                 <WorkbenchOpenButton
@@ -3388,11 +3402,28 @@ function PersistentAgentApp() {
                 />
               </header>
               <WorkspaceCall.Provider value={focusedCall(panelState)}>
-              <ProjectReplyTarget.Provider value={project && selectedSessionId && !isSharedSessionView ? {id:project.id,name:project.name,sessionId:selectedSessionId}:null}>
+              <ProjectReplyTarget.Provider
+                value={
+                  project && selectedSessionId && !isSharedSessionView
+                    ? {
+                        id: project.id,
+                        name: project.name,
+                        sessionId: selectedSessionId,
+                        onOpenProject: () => openProject(project),
+                      }
+                    : null
+                }
+              >
               <Conversation
                 projectHeading={homeProject && <ProjectHeading project={homeProject} />}
                 projectAssets={
-                  homeProject && <ProjectAssets key={homeProject.id} id={homeProject.id} />
+                  homeProject && (
+                    <ProjectAssets
+                      key={homeProject.id}
+                      id={homeProject.id}
+                      onSelectSession={selectSession}
+                    />
+                  )
                 }
                 scopeKey={selectedSessionId ?? draftKey}
                 sessionId={selectedSessionId}
@@ -4028,6 +4059,7 @@ function Sidebar({
   onDelete,
   onRename,
   onTogglePin,
+  onSessionMoved,
   onOpenSettings,
   authUser = null,
   onRequestLogin,
@@ -4049,6 +4081,7 @@ function Sidebar({
   onDelete?: (sessionId: string) => void;
   onRename?: (sessionId: string, title: string) => Promise<void>;
   onTogglePin?: (sessionId: string, isPinned: boolean) => void;
+  onSessionMoved?: (sessionId: string, targetProjectId: string | null) => void;
   onOpenSettings?: () => void;
   authUser?: AuthUserView | null;
   onRequestLogin?: () => void;
@@ -4143,8 +4176,8 @@ function Sidebar({
                     [group.id]: !current[group.id],
                   }))}
                 >
-                  <ChevronDown aria-hidden="true" />
                   {group.label}
+                  <ChevronDown aria-hidden="true" />
                 </button>
                 <div
                   className="sidebar-collapse"
@@ -4238,6 +4271,7 @@ function Sidebar({
                           <DropdownMenuSeparator />
                           <MoveToProjectMenuItems
                             session={session}
+                            onMoved={onSessionMoved}
                             onCreateProject={(targetSession) =>
                               setCreatingProjectForSession(targetSession)
                             }
@@ -4308,19 +4342,7 @@ function Sidebar({
         <ProjectEditorDialog
           close={() => setCreatingProjectForSession(null)}
           save={(created) => {
-            void projects
-              .move(creatingProjectForSession.id, created.id)
-              .then((res) => {
-                if (res.status === 'completed') {
-                  toast.success('已移至项目');
-                  location.assign('/agent?session=' + encodeURIComponent(creatingProjectForSession.id));
-                } else {
-                  toast.error('旧环境清理失败，归属暂未改变，请稍后重试。');
-                }
-              })
-              .catch((err) =>
-                toast.error(err instanceof Error ? err.message : '移动会话失败'),
-              );
+            void performMoveSession(creatingProjectForSession.id, created.id, onSessionMoved);
           }}
         />
       ) : null}

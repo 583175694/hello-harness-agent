@@ -141,7 +141,7 @@
   width: 14px;
   height: 14px;
   margin: 0;
-  accent-color: #555551;
+  accent-color: var(--theme-accent);
 }
 .markdown-content h1,
 .markdown-content h2,

@@ -125,6 +125,7 @@ describe('Project workspace sidebar and settings', () => {
 
     const transfer = new Map<string, string>();
     const dataTransfer = {
+      setDragImage: vi.fn(),
       setData: (type: string, value: string) => transfer.set(type, value),
       getData: (type: string) => transfer.get(type),
       get types() {
@@ -135,18 +136,103 @@ describe('Project workspace sidebar and settings', () => {
     fireEvent.dragStart(await screen.findByRole('button', { name: '行程攻略审阅' }), {
       dataTransfer,
     });
-    fireEvent.drop(screen.getByRole('button', { name: '空白项目' }), { dataTransfer });
+    const preview = dataTransfer.setDragImage.mock.calls[0]?.[0];
+    expect(preview).toHaveTextContent('行程攻略审阅');
+    const target = screen.getByRole('button', { name: '空白项目' });
+    const row = target.closest('.pw-project-row');
+    fireEvent.dragOver(target, { dataTransfer });
+    expect(row).toHaveAttribute('data-drop', 'true');
+    fireEvent.dragLeave(target, { dataTransfer });
+    expect(row).toHaveAttribute('data-drop', 'false');
+    fireEvent.dragOver(target, { dataTransfer });
+    fireEvent.drop(target, { dataTransfer });
+    expect(row).toHaveAttribute('data-drop', 'false');
+    await waitFor(() => expect(preview).not.toBeInTheDocument());
     await waitFor(() =>
-      expect(screen.getByRole('combobox', { name: '目标项目' })).toHaveTextContent('空白项目'),
+      expect(vi.mocked(fetch)).toHaveBeenCalledWith(
+        expect.stringContaining('/sessions/s1/project'),
+        expect.objectContaining({ method: 'POST' }),
+      ),
     );
-    fireEvent.click(screen.getByRole('button', { name: '取消' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 
     // Opening Project Home only happens via ... -> 项目主页.
     fireEvent.pointerDown(screen.getByRole('button', { name: '更多操作 印尼旅游' }));
     const menu = await screen.findByRole('menu');
     fireEvent.click(within(menu).getByRole('menuitem', { name: '项目主页' }));
     expect(open).toHaveBeenCalledWith(nonEmptyProject);
+  });
+
+  it('asks for confirmation when dragging a session out of a project_only project', async () => {
+    const isolatedProject = makeProject({
+      id: 'p-isolated',
+      name: '隔离项目',
+      memoryMode: 'project_only',
+      sessionCount: 1,
+    });
+    const targetProject = makeProject({
+      id: 'p-target',
+      name: '目标项目',
+      memoryMode: 'default',
+      sessionCount: 0,
+    });
+    const session = makeSession({ id: 's1', title: '内部会话', projectId: 'p-isolated' });
+    const onSessionMoved = vi.fn();
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/p-isolated/sessions')) {
+          return jsonResponse({ sessions: [session], nextBefore: null });
+        }
+        if (url.includes('/sessions/s1/project')) {
+          return jsonResponse({ sessionId: 's1', projectId: 'p-target', status: 'completed' });
+        }
+        if (url.includes('archived=false')) {
+          return jsonResponse({ projects: [isolatedProject, targetProject], nextBefore: null });
+        }
+        return jsonResponse({});
+      }),
+    );
+
+    render(
+      <ProjectNav
+        userId="u1"
+        revision={0}
+        open={vi.fn()}
+        onNewSession={vi.fn()}
+        onSelectSession={vi.fn()}
+        onRenameSession={vi.fn(async () => undefined)}
+        onDeleteSession={vi.fn()}
+        onSessionMoved={onSessionMoved}
+        onProjectUpdated={vi.fn()}
+        onProjectArchived={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: '隔离项目' }));
+    const transfer = new Map<string, string>();
+    const dataTransfer = {
+      setData: (type: string, value: string) => transfer.set(type, value),
+      getData: (type: string) => transfer.get(type),
+      get types() {
+        return [...transfer.keys()];
+      },
+    };
+    fireEvent.dragStart(await screen.findByRole('button', { name: '内部会话' }), { dataTransfer });
+    fireEvent.drop(screen.getByRole('button', { name: '目标项目' }), { dataTransfer });
+
+    expect(await screen.findByRole('alertdialog')).toHaveTextContent('移出仅限项目？');
+    fireEvent.click(screen.getByRole('button', { name: '确认移动' }));
+    await waitFor(() => expect(onSessionMoved).toHaveBeenCalledWith('s1', 'p-target'));
+
+    // Also works when triggered from session overflow menu -> 从项目中移除.
+    fireEvent.pointerDown(screen.getByRole('button', { name: '更多操作 内部会话' }));
+    const sessionMenu = await screen.findByRole('menu');
+    fireEvent.click(within(sessionMenu).getByRole('menuitem', { name: '从项目中移除' }));
+    expect(await screen.findByRole('alertdialog')).toHaveTextContent('移出仅限项目？');
+    fireEvent.click(screen.getByRole('button', { name: '确认移动' }));
+    await waitFor(() => expect(onSessionMoved).toHaveBeenCalledWith('s1', null));
   });
 
   it('shows archived project menu actions (no share) and restores archived projects from SettingsDialog', async () => {
@@ -204,7 +290,7 @@ describe('Project workspace sidebar and settings', () => {
     const menu = await screen.findByRole('menu');
     expect(within(menu).getByRole('menuitem', { name: '项目主页' })).toBeInTheDocument();
     expect(within(menu).getByRole('menuitem', { name: '项目设置' })).toBeInTheDocument();
-    expect(within(menu).getByRole('menuitem', { name: '重命名' })).toBeInTheDocument();
+    expect(within(menu).queryByRole('menuitem', { name: '重命名' })).not.toBeInTheDocument();
     expect(within(menu).getByRole('menuitem', { name: '归档项目' })).toBeInTheDocument();
     expect(within(menu).getByRole('menuitem', { name: '删除项目' })).toBeInTheDocument();
     expect(within(menu).queryByText(/分享/)).not.toBeInTheDocument();
@@ -228,7 +314,7 @@ describe('Project workspace sidebar and settings', () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: '归档项目' }));
+    fireEvent.click(screen.getByRole('button', { name: '管理' }));
     expect(screen.getByText(/仍可按记忆范围引用归档项目/)).toBeInTheDocument();
     expect(await screen.findByText('旧项目')).toBeInTheDocument();
     expect(screen.getByText('2 个会话 · 3 份资料')).toBeInTheDocument();
@@ -236,24 +322,23 @@ describe('Project workspace sidebar and settings', () => {
     await waitFor(() => expect(onProjectsChanged).toHaveBeenCalledTimes(1));
   });
 
-  it('collapses project assets until requested and keeps add available', async () => {
+  it('hides asset tabs when empty and reveals outputs when chosen from add menu', async () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () => jsonResponse({ files: [], nextBefore: null })),
+      vi.fn(async () => jsonResponse({ files: [], artifacts: [], nextBefore: null })),
     );
     render(<ProjectAssets id="p1" />);
-    const files = screen.getByRole('button', { name: '项目资料 · 0' });
-    const outputs = screen.getByRole('button', { name: '项目产物' });
-    expect(files).toHaveAttribute('aria-expanded', 'true');
-    expect(outputs).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('button', { name: '项目资料 · 0' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '项目产物' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: '添加资料' })).toBeEnabled();
-    fireEvent.click(outputs);
-    expect(outputs).toHaveAttribute('aria-expanded', 'true');
-    expect(files).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.pointerDown(screen.getByRole('button', { name: '添加资料' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: '从项目产物中选择' }));
+    expect(screen.getByRole('button', { name: '项目产物' })).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('button', { name: '项目资料 · 0' })).toHaveAttribute('aria-expanded', 'false');
     expect(screen.queryByRole('button', { name: '添加资料' })).not.toBeInTheDocument();
-    fireEvent.click(files);
-    expect(files).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.queryByRole('button', { name: '历史会话' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '项目资料 · 0' }));
+    expect(screen.getByRole('button', { name: '添加资料' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: '项目资料 · 0' })).not.toBeInTheDocument();
   });
 
   it('flips composer plus panel downward when there is insufficient space above', async () => {
@@ -436,7 +521,7 @@ describe('Project source actions', () => {
       <ProjectEditorDialog project={project} save={save} close={vi.fn()} onDelete={onDelete} />,
     );
     expect(screen.queryByText(/^(图标|颜色|简介|资料空间访问权限)$/)).toBeNull();
-    expect(screen.getByRole('button', { name: '添加来源' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '添加来源' })).toBeNull();
     expect(screen.queryByLabelText('项目指令')).toBeNull();
     const toggle = screen.getByRole('button', { name: /指令/ });
     fireEvent.click(toggle);
@@ -452,7 +537,7 @@ describe('Project source actions', () => {
       expect(body).not.toHaveProperty(key);
   });
 
-  it('pastes, previews inert text and keeps the same key on retry', async () => {
+  it('pastes text directly and keeps the same key on retry', async () => {
     const requests: Record<string, string>[] = [];
     vi.stubGlobal(
       'fetch',
@@ -466,14 +551,12 @@ describe('Project source actions', () => {
       }),
     );
     render(<ProjectAssets id="p1" />);
-    fireEvent.click(screen.getByRole('button', { name: '项目资料 · 0' }));
     fireEvent.pointerDown(screen.getByRole('button', { name: '添加资料' }));
     fireEvent.click(await screen.findByRole('menuitem', { name: '粘贴文本' }));
     fireEvent.change(await screen.findByLabelText('资料标题'), { target: { value: '计划' } });
     fireEvent.change(screen.getByLabelText('正文'), {
       target: { value: '<img src="https://example.org">' },
     });
-    fireEvent.click(screen.getByRole('button', { name: '预览' }));
     expect(screen.getByRole('dialog').querySelector('img')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '保存资料' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('请重试');

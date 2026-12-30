@@ -3,7 +3,7 @@ import { useState, type FormEvent } from 'react';
 import { ApiProblem, bindPhone, logout, sendPhoneCode } from '../../api/client';
 import type { AuthUserView } from '@harness/agent-protocol';
 import { LOGOUT_CONFIRM, useConfirm } from '../../components/ui/confirm';
-import { ACCOUNT_BINDING_INTRO, formatAuthApiError } from './auth-messages';
+import { formatAuthApiError } from './auth-messages';
 
 type AccountSectionProps = {
   user: AuthUserView;
@@ -103,8 +103,6 @@ export function AccountSection({ user, onUserChange, onLoggedOut }: AccountSecti
           退出登录
         </button>
       </div>
-
-      <p className="settings-dialog__account-hint">{ACCOUNT_BINDING_INTRO}</p>
 
       <div className="settings-dialog__row">
         <div className="settings-dialog__row-text">

@@ -1,12 +1,14 @@
 import { ProjectReplyTarget, sessionDrag } from './features/agent/model/project-interactions';
-import { ProjectIcon } from './features/agent/components/project-appearance';
-import {FolderInput} from 'lucide-react';
 import { projects } from './api/projects';
 import {
-  ProjectNav, MoveDialog, DeletionNotice,
+  ProjectNav, DeletionNotice,
   ProjectHeading,
   ProjectAssets,
-  ProjectCrumb,
+  ProjectContextButton,
+  ProjectHomeActions,
+  RenameSessionDialog,
+  MoveToProjectMenuItems,
+  ProjectEditorDialog,
 } from './features/agent/components/project-workspace';
 import type { ProjectView } from '@harness/agent-protocol';
 import {
@@ -27,7 +29,6 @@ import {
 import { savePanel, restorePanel, clearPanels } from './features/agent/model/workbench-storage';
 import {
   Ellipsis,
-  Menu,
   PanelLeft,
   PanelRight,
   Pencil,
@@ -48,9 +49,7 @@ import {
   useRef,
   useState,
   type FormEvent,
-  type MouseEvent as ReactMouseEvent,
 } from 'react';
-import { createPortal } from 'react-dom';
 
 import { extractTrailingAutoSourceSection } from './features/agent/model/message-sources';
 import { observeRunConnection, presentAssistantBlocks } from '@harness/agent-conversation';
@@ -182,15 +181,22 @@ import {
 import { useDocumentTheme } from './theme';
 import { PublicArtifactSharePage } from './features/agent/components/public-artifact-share-page';
 import {
-  Dialog,
-  DialogAction,
-  DialogCancel,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from './components/ui/dialog';
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from './components/ui/alert-dialog';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from './components/ui/dropdown-menu';
 
 // 将传输和供应商异常转换为用户可读的提示文案。
 function getErrorMessage(error: unknown): string {
@@ -1319,9 +1325,7 @@ function SessionSidebarToggleButton({
       aria-expanded={open}
       onClick={onToggle}
     >
-      <PanelLeft size={20} strokeWidth={2} aria-hidden="true">
-        <rect x="3" y="3" width="6" height="18" rx="2" fill="currentColor" stroke="none" />
-      </PanelLeft>
+      <PanelLeft size={19} strokeWidth={1.5} aria-hidden="true" />
     </button>
   );
 }
@@ -1371,6 +1375,7 @@ function PersistentAgentApp() {
     ? sessions.find((s) => s.id === selectedSessionId)?.projectId
     : homeId;
   const project = projectView?.id === projectId ? projectView : undefined;
+  const homeProject = !selectedSessionId && homeId && homeMode === 'home' ? project : undefined;
   const draftKey = homeId ? 'project:' + homeId : draftScopeKey(null);
   useEffect(() => {
     let live = true;
@@ -3222,20 +3227,19 @@ function PersistentAgentApp() {
           onClick={() => setMobileNavOpen(false)}
         />
       ) : null}
-      <Dialog open={deleteTarget !== null} onOpenChange={(open) => !open && setDeleteTarget(null)}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>删除会话</DialogTitle>
-            <DialogDescription>
+      <AlertDialog open={deleteTarget !== null} onOpenChange={(open) => !open && setDeleteTarget(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>删除会话</AlertDialogTitle>
+            <AlertDialogDescription>
               确定删除“{deleteTarget?.title ?? '未命名会话'}
               ”吗？会话中的消息、报告和证据也会一并删除。
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <DialogCancel>取消</DialogCancel>
-            <DialogAction
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>取消</AlertDialogCancel>
+            <AlertDialogAction
               className="ui-dialog-action--destructive"
-              type="button"
               onClick={() => {
                 if (!deleteTarget) return;
                 const sessionId = deleteTarget.id;
@@ -3244,10 +3248,10 @@ function PersistentAgentApp() {
               }}
             >
               删除
-            </DialogAction>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       <SettingsDialog
         open={settingsOpen}
         onOpenChange={setSettingsOpen}
@@ -3320,34 +3324,50 @@ function PersistentAgentApp() {
                   title="打开会话栏"
                   onClick={() => setMobileNavOpen(true)}
                 >
-                  <Menu size={18} />
+                  <PanelLeft size={19} strokeWidth={1.5} aria-hidden="true" />
                 </button>
-                <div className="task-title flex min-w-0 flex-1 items-center gap-2 max-[720px]:flex-col max-[720px]:items-start max-[720px]:gap-0.5">
+                <div className="task-title flex min-w-0 flex-1 items-center gap-2">
                   <SessionSidebarToggleButton
                     open={sessionSidebarOpen}
                     onToggle={toggleSessionSidebar}
                   />
-                  {project && selectedSessionId ? (
-                    <ProjectCrumb
-                      key={selectedSessionId}
-                      project={project}
-                      sessionId={selectedSessionId}
-                      open={openProject}
-                    />
-                  ) : project && !selectedSessionId && homeMode === 'chat' ? (
-                    <button
-                      type="button"
-                      className="pw-action min-w-0"
-                      onClick={() => openProject(project)}
-                    >
-                      <ProjectIcon project={project} />
-                      <span className="truncate">{project.name}</span>
-                    </button>
-                  ) : null}
-                  <span className="task-title__label min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-content font-medium">
-                    {uiState.label}
-                  </span>
+                  {project && !homeProject && (
+                    <>
+                      <button
+                        type="button"
+                        className="pw-action pw-crumb"
+                        title={project.name}
+                        onClick={() => openProject(project)}
+                      >
+                        <span className="truncate">{project.name}</span>
+                      </button>
+                      <ChevronRight size={14} strokeWidth={1.5} className="shrink-0 text-text-muted" />
+                    </>
+                  )}
+                  {!homeProject && (
+                    <span className="task-title__label min-w-0 truncate text-content font-normal">
+                      {uiState.label}
+                    </span>
+                  )}
                 </div>
+                {homeProject && (
+                  <ProjectHomeActions
+                    key={homeProject.id}
+                    userId={authUser?.id ?? ''}
+                    project={homeProject}
+                    save={(updated) => {
+                      setProjectView(updated);
+                      refreshProjects((n) => n + 1);
+                    }}
+                  />
+                )}
+                {project && selectedSessionId && (
+                  <ProjectContextButton
+                    key={selectedSessionId}
+                    project={project}
+                    sessionId={selectedSessionId}
+                  />
+                )}
                 <WorkbenchOpenButton
                   hint={
                     !workbenchOpen &&
@@ -3370,21 +3390,9 @@ function PersistentAgentApp() {
               <WorkspaceCall.Provider value={focusedCall(panelState)}>
               <ProjectReplyTarget.Provider value={project && selectedSessionId && !isSharedSessionView ? {id:project.id,name:project.name,sessionId:selectedSessionId}:null}>
               <Conversation
-                projectHeading={
-                  homeId && project && homeMode === 'home' ? (
-                    <ProjectHeading userId={authUser?.id??""}
-                      project={project}
-                      save={(p) => {
-                        setProjectView(p);
-                        refreshProjects((n) => n + 1);
-                      }}
-                    />
-                  ) : undefined
-                }
+                projectHeading={homeProject && <ProjectHeading project={homeProject} />}
                 projectAssets={
-                  homeId && project && homeMode === 'home' ? (
-                    <ProjectAssets key={homeId} id={homeId} />
-                  ) : undefined
+                  homeProject && <ProjectAssets key={homeProject.id} id={homeProject.id} />
                 }
                 scopeKey={selectedSessionId ?? draftKey}
                 sessionId={selectedSessionId}
@@ -3877,14 +3885,14 @@ export function AppShell({ previewState }: { previewState?: AgentUiState }) {
                   title="打开会话栏"
                   onClick={() => setMobileNavOpen(true)}
                 >
-                  <Menu size={18} />
+                  <PanelLeft size={19} strokeWidth={1.5} aria-hidden="true" />
                 </button>
                 <div className="task-title flex min-w-0 flex-1 items-center gap-2 max-[720px]:flex-col max-[720px]:items-start max-[720px]:gap-0.5">
                   <SessionSidebarToggleButton
                     open={sessionSidebarOpen}
                     onToggle={toggleSessionSidebar}
                   />
-                  <span className="task-title__label min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-content font-medium">
+                  <span className="task-title__label min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-content font-normal">
                     {uiState.label}
                   </span>
                   {uiState.subtitle ? (
@@ -4047,14 +4055,9 @@ function Sidebar({
   onLogout?: () => void;
 }) {
   const theme = useDocumentTheme();
-  // 菜单状态同时保存目标会话和视口坐标，避免菜单受侧栏滚动裁剪。
-  const [menuSessionId, setMenuSessionId] = useState<string | null>(null);
-  const [menuAnchor, setMenuAnchor] = useState<{ top: number; left: number } | null>(null);
-  // 重命名状态独立于操作菜单，关闭菜单后仍可完成对话框提交。
-  const [moving,setMoving]=useState<SessionSummary>();
+  const [openMenuSessionId, setOpenMenuSessionId] = useState<string | null>(null);
   const [editingSession, setEditingSession] = useState<SessionSummary | null>(null);
-  const [editTitle, setEditTitle] = useState('');
-  const [savingTitle, setSavingTitle] = useState(false);
+  const [creatingProjectForSession, setCreatingProjectForSession] = useState<SessionSummary | null>(null);
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const sortedSessions = sessions ? sortSessionSummaries(sessions) : [];
   const pinnedSessions = sortedSessions.filter((session) => session.isPinned);
@@ -4063,88 +4066,6 @@ function Sidebar({
     ...(pinnedSessions.length ? [{ id: 'pinned', label: '置顶', sessions: pinnedSessions }] : []),
     ...(recentSessions.length ? [{ id: 'recent', label: '最近', sessions: recentSessions }] : []),
   ];
-
-  // 在菜单外点击或按 Escape 时关闭临时操作界面。
-  useEffect(() => {
-    function closeTransientUi(event: PointerEvent | KeyboardEvent): void {
-      if (event instanceof KeyboardEvent && event.key === 'Escape') {
-        setMenuSessionId(null);
-        setMenuAnchor(null);
-        if (!savingTitle) setEditingSession(null);
-        return;
-      }
-      if (
-        event instanceof PointerEvent &&
-        !(event.target as Element).closest('.session-actions, .session-menu')
-      ) {
-        setMenuSessionId(null);
-        setMenuAnchor(null);
-      }
-    }
-    document.addEventListener('pointerdown', closeTransientUi);
-    document.addEventListener('keydown', closeTransientUi);
-    return () => {
-      document.removeEventListener('pointerdown', closeTransientUi);
-      document.removeEventListener('keydown', closeTransientUi);
-    };
-  }, [savingTitle]);
-
-  // 打开重命名对话框并预填当前标题。
-  function openRename(session: SessionSummary): void {
-    setMenuSessionId(null);
-    setMenuAnchor(null);
-    setEditingSession(session);
-    setEditTitle(session.title);
-  }
-
-  // 将菜单锚定到更多按钮下方，必要时先滚动列表为菜单留出空间。
-  function toggleSessionMenu(sessionId: string, event: ReactMouseEvent<HTMLButtonElement>): void {
-    if (menuSessionId === sessionId) {
-      setMenuSessionId(null);
-      setMenuAnchor(null);
-      return;
-    }
-    const button = event.currentTarget;
-    const list = button.closest('.session-list');
-    const initialRect = button.getBoundingClientRect();
-    const overflow = initialRect.bottom + 142 - window.innerHeight;
-
-    const openAtCurrentPosition = () => {
-      const rect = button.getBoundingClientRect();
-      setMenuAnchor({
-        top: rect.bottom + 6,
-        left: Math.max(8, Math.min(rect.right - 154, window.innerWidth - 162)),
-      });
-      setMenuSessionId(sessionId);
-    };
-
-    if (overflow > 0 && list) {
-      list.scrollBy({ top: overflow + 8 });
-      requestAnimationFrame(openAtCurrentPosition);
-    } else {
-      openAtCurrentPosition();
-    }
-  }
-
-  // 校验并提交新的会话名称。
-  async function submitRename(event: FormEvent<HTMLFormElement>): Promise<void> {
-    event.preventDefault();
-    const title = editTitle.replace(/\s+/g, ' ').trim();
-    if (
-      !editingSession ||
-      !title ||
-      title.length > AGENT_PROTOCOL_LIMITS.sessionTitleMaxLength ||
-      title === editingSession.title
-    )
-      return;
-    setSavingTitle(true);
-    try {
-      await onRename?.(editingSession.id, title);
-      setEditingSession(null);
-    } finally {
-      setSavingTitle(false);
-    }
-  }
 
   return (
     <>
@@ -4209,21 +4130,30 @@ function Sidebar({
             </div>
           ) : null}
           {sessions ? (
-            sessionGroups.map((group) => (
+            sessionGroups.map((group) => {
+              const isOpen = !collapsedGroups[group.id];
+              return (
               <section className="session-group" key={group.id} aria-label={group.label}>
                 <button
                   type="button"
                   className="session-group__heading"
-                  aria-expanded={!collapsedGroups[group.id]}
+                  aria-expanded={isOpen}
                   onClick={() => setCollapsedGroups((current) => ({
                     ...current,
                     [group.id]: !current[group.id],
                   }))}
                 >
-                  {collapsedGroups[group.id] ? <ChevronRight /> : <ChevronDown />}
+                  <ChevronDown aria-hidden="true" />
                   {group.label}
                 </button>
-                {!collapsedGroups[group.id] && group.sessions.map((session) => {
+                <div
+                  className="sidebar-collapse"
+                  data-open={isOpen ? 'true' : 'false'}
+                  aria-hidden={!isOpen}
+                  inert={!isOpen}
+                >
+                  <div className="sidebar-collapse__inner">
+                    {group.sessions.map((session) => {
                   const status =
                     sessionStatuses?.[session.id] ??
                     (pendingSessions?.[session.id] ? 'running' : undefined);
@@ -4237,8 +4167,9 @@ function Sidebar({
                           : status === 'running'
                             ? `${session.title}，正在生成回复`
                             : session.title;
+                  const menuOpen = openMenuSessionId === session.id;
                   return (
-                  <div className="session-row" key={session.id}>
+                  <div className={`session-row${menuOpen ? ' is-menu-open' : ''}`} key={session.id}>
                     <button
                       {...sessionDrag(session)}
                       className={`session-item ${selectedSessionId === session.id ? 'is-active' : ''}`}
@@ -4273,23 +4204,63 @@ function Sidebar({
                       </span>
                     </button>
                     <div className="session-actions">
-                      <button
-                        className="session-more icon-button icon-button--small"
-                        type="button"
-                        aria-label={`更多操作 ${session.title}`}
-                        aria-haspopup="menu"
-                        aria-expanded={menuSessionId === session.id}
-                        title="更多操作"
-                        onClick={(event) => toggleSessionMenu(session.id, event)}
+                      <DropdownMenu
+                        open={menuOpen}
+                        onOpenChange={(isOpen) => setOpenMenuSessionId(isOpen ? session.id : null)}
                       >
-                        <Ellipsis size={16} />
-                      </button>
+                        <DropdownMenuTrigger asChild>
+                          <button
+                            className="session-more icon-button icon-button--small"
+                            type="button"
+                            aria-label={`更多操作 ${session.title}`}
+                            title="更多操作"
+                            onClick={(event) => event.stopPropagation()}
+                          >
+                            <Ellipsis size={16} />
+                          </button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent
+                          className="pw-project-menu"
+                          align="start"
+                          side="bottom"
+                          sideOffset={6}
+                        >
+                          <DropdownMenuItem onSelect={() => setEditingSession(session)}>
+                            <Pencil size={15} />
+                            <span>重命名</span>
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            onSelect={() => onTogglePin?.(session.id, !session.isPinned)}
+                          >
+                            {session.isPinned ? <PinOff size={15} /> : <Pin size={15} />}
+                            <span>{session.isPinned ? '取消置顶' : '置顶'}</span>
+                          </DropdownMenuItem>
+                          <DropdownMenuSeparator />
+                          <MoveToProjectMenuItems
+                            session={session}
+                            onCreateProject={(targetSession) =>
+                              setCreatingProjectForSession(targetSession)
+                            }
+                          />
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem
+                            variant="destructive"
+                            onSelect={() => onDelete?.(session.id)}
+                          >
+                            <Trash2 size={15} />
+                            <span>删除</span>
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
                     </div>
                   </div>
                   );
                 })}
+                  </div>
+                </div>
               </section>
-            ))
+              );
+            })
           ) : (
             <>
               <button
@@ -4333,114 +4304,35 @@ function Sidebar({
         </div>
         </div>
       </aside>
-      {menuSessionId && menuAnchor && sessions
-        ? (() => {
-            const session = sessions.find((item) => item.id === menuSessionId);
-            return session
-              ? createPortal(
-                  <div
-                    className="session-menu"
-                    role="menu"
-                    aria-label={`${session.title} 会话操作`}
-                    style={{ top: menuAnchor.top, left: menuAnchor.left }}
-                  >
-                    <button type="button" role="menuitem" onClick={() => openRename(session)}>
-                      <Pencil size={15} />
-                      <span>重命名</span>
-                    </button>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setMenuSessionId(null);
-                        setMenuAnchor(null);
-                        onTogglePin?.(session.id, !session.isPinned);
-                      }}
-                    >
-                      {session.isPinned ? <PinOff size={15} /> : <Pin size={15} />}
-                      <span>{session.isPinned ? '取消置顶' : '置顶'}</span>
-                    </button>
-                    <button type="button" role="menuitem" onClick={()=>{setMenuSessionId(null);setMenuAnchor(null);setMoving(session)}}><FolderInput size={15}/>移入项目</button>
-                    <div className="session-menu__separator" />
-                    <button
-                      className="session-menu__danger"
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setMenuSessionId(null);
-                        setMenuAnchor(null);
-                        onDelete?.(session.id);
-                      }}
-                    >
-                      <Trash2 size={15} />
-                      <span>删除</span>
-                    </button>
-                  </div>,
-                  document.body,
-                )
-              : null;
-          })()
-        : null}
-      {moving&&<MoveDialog sid={moving.id} title={moving.title} close={()=>setMoving(undefined)}/>}
-      {editingSession
-        ? createPortal(
-            <div
-              className="rename-dialog-backdrop"
-              role="presentation"
-              onMouseDown={() => !savingTitle && setEditingSession(null)}
-            >
-              <form
-                className="rename-dialog"
-                role="dialog"
-                aria-modal="true"
-                aria-labelledby="rename-dialog-title"
-                onSubmit={(event) => void submitRename(event)}
-                onMouseDown={(event) => event.stopPropagation()}
-              >
-                <div className="rename-dialog__header">
-                  <h2 id="rename-dialog-title">编辑会话名称</h2>
-                  <button
-                    className="icon-button"
-                    type="button"
-                    aria-label="关闭"
-                    onClick={() => setEditingSession(null)}
-                    disabled={savingTitle}
-                  >
-                    <X size={18} />
-                  </button>
-                </div>
-                <label htmlFor="session-title-input">会话名称</label>
-                <input
-                  id="session-title-input"
-                  autoFocus
-                  maxLength={AGENT_PROTOCOL_LIMITS.sessionTitleMaxLength}
-                  value={editTitle}
-                  onChange={(event) => setEditTitle(event.target.value)}
-                />
-                <div className="rename-dialog__actions">
-                  <button
-                    className="secondary-button"
-                    type="button"
-                    onClick={() => setEditingSession(null)}
-                    disabled={savingTitle}
-                  >
-                    取消
-                  </button>
-                  <button
-                    className="primary-button"
-                    type="submit"
-                    disabled={
-                      savingTitle || !editTitle.trim() || editTitle.trim() === editingSession.title
-                    }
-                  >
-                    {savingTitle ? '保存中…' : '确认'}
-                  </button>
-                </div>
-              </form>
-            </div>,
-            document.body,
-          )
-        : null}
+      {creatingProjectForSession ? (
+        <ProjectEditorDialog
+          close={() => setCreatingProjectForSession(null)}
+          save={(created) => {
+            void projects
+              .move(creatingProjectForSession.id, created.id)
+              .then((res) => {
+                if (res.status === 'completed') {
+                  toast.success('已移至项目');
+                  location.assign('/agent?session=' + encodeURIComponent(creatingProjectForSession.id));
+                } else {
+                  toast.error('旧环境清理失败，归属暂未改变，请稍后重试。');
+                }
+              })
+              .catch((err) =>
+                toast.error(err instanceof Error ? err.message : '移动会话失败'),
+              );
+          }}
+        />
+      ) : null}
+      {editingSession ? (
+        <RenameSessionDialog
+          session={editingSession}
+          close={() => setEditingSession(null)}
+          onRename={async (sessionId, title) => {
+            await onRename?.(sessionId, title);
+          }}
+        />
+      ) : null}
     </>
   );
 }

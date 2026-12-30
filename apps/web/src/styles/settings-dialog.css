@@ -136,6 +136,49 @@
   --settings-border-l4: color-mix(in srgb, var(--theme-border) 72%, transparent);
 }
 
+/* Short forms share the Settings surface, field controls and action footer. */
+.ui-dialog-content.settings-dialog--form {
+  width: min(440px, calc(100vw - 28px));
+  height: auto;
+  padding: 24px 26px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+}
+.settings-dialog--form .ui-dialog-title {
+  margin-bottom: 6px;
+  padding-right: 32px;
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 24px;
+}
+.settings-dialog--form .ui-dialog-description {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.settings-dialog--form .ui-dialog-close {
+  top: 22px;
+  right: 20px;
+  color: var(--theme-text-primary);
+  border-radius: 50%;
+}
+.settings-dialog--form .settings-dialog__field-textarea {
+  height: 80px;
+  padding-block: 8px;
+}
+.settings-dialog--form .settings-dialog__form-footer {
+  align-items: center;
+  flex-wrap: wrap;
+}
+@media (max-width: 520px) {
+  .ui-dialog-content.settings-dialog--form {
+    padding: 22px;
+    max-width: calc(100vw - 28px);
+  }
+}
+
 .ui-dialog-content.settings-dialog.settings-dialog--login {
   width: min(440px, calc(100vw - 48px));
   height: auto;
@@ -1337,6 +1380,44 @@
   resize: vertical;
   min-height: 72px;
   line-height: 1.4;
+}
+
+.settings-dialog__hint-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--theme-surface-subtle);
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--theme-text-secondary);
+}
+
+.settings-dialog__hint-box p {
+  margin: 0;
+}
+
+.settings-dialog__link {
+  color: #2563eb;
+  font-weight: 500;
+  text-decoration: none;
+  cursor: pointer;
+  transition: color 120ms ease-out;
+}
+
+:root[data-theme='dark'] .settings-dialog__link {
+  color: #60a5fa;
+}
+
+@media (hover: hover) {
+  .settings-dialog__link:hover {
+    color: #1d4ed8;
+  }
+
+  :root[data-theme='dark'] .settings-dialog__link:hover {
+    color: #93c5fd;
+  }
 }
 
 .settings-dialog__field-error {

@@ -414,13 +414,11 @@
   background: #303030;
 }
 
-:root[data-theme='dark'] .composer,
-:root[data-theme='dark'] .rename-dialog input {
+:root[data-theme='dark'] .composer {
   border-color: var(--theme-composer-border);
 }
 
-:root[data-theme='dark'] .composer:focus-within,
-:root[data-theme='dark'] .rename-dialog input:focus {
+:root[data-theme='dark'] .composer:focus-within {
   border-color: #555555;
 }
 

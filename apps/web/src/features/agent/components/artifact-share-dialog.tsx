@@ -190,7 +190,7 @@ export function ArtifactShareDialog({
         if (!nextOpen && !submitting) onClose();
       }}
     >
-      <DialogContent className="artifact-share-dialog">
+      <DialogContent variant="settings-form" className="artifact-share-dialog">
         <DialogHeader>
           <DialogTitle>分享 HTML 页面</DialogTitle>
         </DialogHeader>

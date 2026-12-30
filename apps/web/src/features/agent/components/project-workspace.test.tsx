@@ -7,6 +7,12 @@ import { ProjectAssets, ProjectNav, ProjectEditorDialog } from './project-worksp
 import { SettingsDialog } from './settings-dialog';
 import { Composer } from './conversation';
 
+async function selectOption(label: string, optionName: string) {
+  fireEvent.pointerDown(screen.getByRole('combobox', { name: label }));
+  const menu = await screen.findByRole('menu');
+  fireEvent.click(within(menu).getByRole('menuitemradio', { name: optionName }));
+}
+
 function makeProject(overrides: Partial<ProjectView> = {}): ProjectView {
   return {
     id: 'p1',
@@ -130,7 +136,9 @@ describe('Project workspace sidebar and settings', () => {
       dataTransfer,
     });
     fireEvent.drop(screen.getByRole('button', { name: '空白项目' }), { dataTransfer });
-    await waitFor(() => expect(screen.getByLabelText('目标项目')).toHaveValue('p-empty'));
+    await waitFor(() =>
+      expect(screen.getByRole('combobox', { name: '目标项目' })).toHaveTextContent('空白项目'),
+    );
     fireEvent.click(screen.getByRole('button', { name: '取消' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 
@@ -228,17 +236,23 @@ describe('Project workspace sidebar and settings', () => {
     await waitFor(() => expect(onProjectsChanged).toHaveBeenCalledTimes(1));
   });
 
-  it('defaults ProjectAssets to files tab without history sessions tab', async () => {
+  it('collapses project assets until requested and keeps add available', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async () => jsonResponse({ files: [], nextBefore: null })),
     );
     render(<ProjectAssets id="p1" />);
-    expect(await screen.findByRole('button', { name: '项目资料 · 0' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
-    expect(screen.getByRole('button', { name: '项目产物' })).toBeInTheDocument();
+    const files = screen.getByRole('button', { name: '项目资料 · 0' });
+    const outputs = screen.getByRole('button', { name: '项目产物' });
+    expect(files).toHaveAttribute('aria-expanded', 'true');
+    expect(outputs).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByRole('button', { name: '添加资料' })).toBeEnabled();
+    fireEvent.click(outputs);
+    expect(outputs).toHaveAttribute('aria-expanded', 'true');
+    expect(files).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('button', { name: '添加资料' })).not.toBeInTheDocument();
+    fireEvent.click(files);
+    expect(files).toHaveAttribute('aria-expanded', 'true');
     expect(screen.queryByRole('button', { name: '历史会话' })).not.toBeInTheDocument();
   });
 
@@ -327,10 +341,8 @@ describe('Project source actions', () => {
     );
     render(<ProjectEditorDialog save={vi.fn()} close={vi.fn()} />);
     expect(screen.getByLabelText('记忆范围')).toHaveAccessibleDescription(/双向引用/);
-    expect(await screen.findByText(/历史引用已关闭.*个人记忆已关闭/)).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText('记忆范围'), { target: { value: 'project_only' } });
-    expect(screen.getByText(/项目禁止读取个人记忆/)).toBeInTheDocument();
-    expect(screen.queryByText(/双向引用/)).toBeNull();
+    await selectOption('记忆范围', '仅限项目');
+    expect(screen.getByLabelText('记忆范围')).toHaveAccessibleDescription(/不读取个人记忆/);
   });
 
   it('requires explicit confirmation before widening an isolated project', async () => {
@@ -360,10 +372,8 @@ describe('Project source actions', () => {
       }),
     );
     render(<ProjectEditorDialog project={project} save={save} close={vi.fn()} />);
-    expect(screen.getByLabelText('记忆范围')).toHaveValue('project_only');
-    fireEvent.change(screen.getByRole('combobox', { name: '记忆范围' }), {
-      target: { value: 'default' },
-    });
+    expect(screen.getByRole('combobox', { name: '记忆范围' })).toHaveTextContent('仅限项目');
+    await selectOption('记忆范围', '默认记忆');
     const submit = screen.getByRole('button', { name: '保存' });
     expect(submit).toBeDisabled();
     fireEvent.click(screen.getByRole('checkbox', { name: /我确认允许/ }));
@@ -391,15 +401,18 @@ describe('Project source actions', () => {
     );
     render(<ProjectEditorDialog project={project} save={save} close={close} />);
     fireEvent.click(screen.getByRole('button', { name: /指令/ }));
-    expect(screen.getByText(/下一次任务开始生效/)).toBeInTheDocument();
+    expect(screen.getByLabelText('项目指令')).toHaveAttribute(
+      'placeholder',
+      expect.stringContaining('自定义 pipishrimp 在此项目中的回复方式'),
+    );
     fireEvent.change(screen.getByLabelText('项目指令'), { target: { value: '草稿' } });
-    fireEvent.change(screen.getByLabelText('记忆范围'), { target: { value: 'project_only' } });
+    await selectOption('记忆范围', '仅限项目');
     expect(screen.getByText(/单独保存的副本会保留/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '保存' }));
     await waitFor(() => expect(save).toHaveBeenCalledWith(latest));
     expect(close).not.toHaveBeenCalled();
     expect(screen.getByLabelText('项目指令')).toHaveValue('草稿');
-    fireEvent.change(screen.getByLabelText('记忆范围'), { target: { value: 'default' } });
+    await selectOption('记忆范围', '默认记忆');
     expect(screen.getByRole('button', { name: '保存' })).toBeDisabled();
   });
 
@@ -453,6 +466,7 @@ describe('Project source actions', () => {
       }),
     );
     render(<ProjectAssets id="p1" />);
+    fireEvent.click(screen.getByRole('button', { name: '项目资料 · 0' }));
     fireEvent.pointerDown(screen.getByRole('button', { name: '添加资料' }));
     fireEvent.click(await screen.findByRole('menuitem', { name: '粘贴文本' }));
     fireEvent.change(await screen.findByLabelText('资料标题'), { target: { value: '计划' } });
@@ -467,8 +481,6 @@ describe('Project source actions', () => {
     expect(await screen.findByText('计划.md')).toBeInTheDocument();
     expect(requests[0]?.idempotencyKey).toBeTruthy();
     expect(requests[0]).toEqual(requests[1]);
-    fireEvent.change(screen.getByLabelText('资料来源'), { target: { value: 'message' } });
-    expect(screen.getByText('未找到匹配的资料')).toBeInTheDocument();
   });
   it('skips only the duplicate in a batch and still uploads subsequent files', async () => {
     const sent: string[] = [];

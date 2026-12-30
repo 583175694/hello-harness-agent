@@ -206,6 +206,9 @@ describe('R1 workbench shell', () => {
     window.history.replaceState({}, '', '/agent?project=p1');
     renderWithProviders(<App />);
     await screen.findByRole('heading', { name: '行业研究' });
+    expect(screen.getByRole('button', { name: '项目设置' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '项目操作' })).toBeInTheDocument();
+    expect(screen.getAllByRole('textbox', { name: '任务输入' })).toHaveLength(1);
     await fillComposerAndWait('项目内的草稿');
     fireEvent.click(screen.getByRole('button', { name: '新建会话' }));
     expect(screen.getByRole('textbox', { name: '任务输入' })).not.toHaveTextContent('项目内的草稿');
@@ -2268,8 +2271,9 @@ describe('R1 workbench shell', () => {
     expect(screen.queryByRole('button', { name: '原会话名称' })).not.toBeInTheDocument();
     fireEvent.click(recent);
     expect(recent).toHaveAttribute('aria-expanded', 'true');
-    fireEvent.click(screen.getByRole('button', { name: '更多操作 原会话名称' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: '重命名' }));
+    fireEvent.pointerDown(screen.getByRole('button', { name: '更多操作 原会话名称' }));
+    const renameMenu = await screen.findByRole('menu');
+    fireEvent.click(within(renameMenu).getByRole('menuitem', { name: '重命名' }));
     fireEvent.change(screen.getByRole('textbox', { name: '会话名称' }), {
       target: { value: '新的会话名称' },
     });
@@ -2278,8 +2282,9 @@ describe('R1 workbench shell', () => {
       expect(screen.getByRole('button', { name: '新的会话名称' })).toBeInTheDocument(),
     );
 
-    fireEvent.click(screen.getByRole('button', { name: '更多操作 新的会话名称' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: '置顶' }));
+    fireEvent.pointerDown(screen.getByRole('button', { name: '更多操作 新的会话名称' }));
+    const pinMenu = await screen.findByRole('menu');
+    fireEvent.click(within(pinMenu).getByRole('menuitem', { name: '置顶' }));
     await waitFor(() =>
       expect(fetch).toHaveBeenCalledWith(
         '/api/agent/sessions/editable-session',

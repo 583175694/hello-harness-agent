@@ -3,17 +3,17 @@ import { ProjectIcon } from './project-appearance';
 import { MarkdownDialog } from './project-markdown';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  BookOpen,
-  TextSelect,
   ChevronUp,
   Archive,
+  BookOpen,
   ChevronDown,
-  ChevronRight,
   Download,
   Ellipsis,
   FileText,
   Folder,
   FolderInput,
+  FolderPlus,
+  FolderX,
   MessagesSquare,
   Layers,
   Info,
@@ -43,12 +43,26 @@ import {
   DialogTitle,
 } from '../../../components/ui/dialog';
 import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '../../../components/ui/alert-dialog';
+import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '../../../components/ui/dropdown-menu';
+import { Select } from '../../../components/ui/select';
 import { toast } from '../../../components/ui/toast';
 import './project-workspace.css';
 
@@ -80,16 +94,11 @@ export function ProjectEditorDialog({
   const [name, setName] = useState(project?.name ?? '');
   const [expanded, setExpanded] = useState(false);
   const [instructions, setInstructions] = useState(project?.instructions ?? '');
-  const [mode, setMode] = useState<ProjectView['memoryMode']>(
-    project ? (project.memoryMode ?? null) : 'default',
+  const [mode, setMode] = useState<'default' | 'project_only'>(
+    project?.memoryMode === 'project_only' ? 'project_only' : 'default',
   );
   const [confirmed, confirm] = useState(false);
-  const expanding =
-    !!project &&
-    !!mode &&
-    mode !== project.memoryMode &&
-    (mode === 'default' || !project.memoryMode);
-  const [useUserMemory, setMemory] = useState(project?.useUserMemory ?? false);
+  const expanding = !!project && project.memoryMode === 'project_only' && mode === 'default';
   const [busy, setBusy] = useState(false);
   return (
     <Dialog
@@ -98,25 +107,21 @@ export function ProjectEditorDialog({
         if (!open) close();
       }}
     >
-      <DialogContent className="pw-dialog pw-settings">
+      <DialogContent variant="settings-form">
         <form
-          className="pw-settings-form"
+          className="settings-dialog__form"
           onSubmit={async (e) => {
             e.preventDefault();
             setBusy(true);
+            const initialMode = project?.memoryMode === 'project_only' ? 'project_only' : 'default';
             const data = {
               name: name.trim(),
               instructions,
-              ...(project &&
-              mode === project.memoryMode &&
-              (mode || useUserMemory === project.useUserMemory)
-                ? {}
-                : mode
-                  ? {
-                      memoryMode: mode,
-                      ...(project ? { expectedPolicyVersion: project.policyVersion } : {}),
-                    }
-                  : { useUserMemory }),
+              ...(!project
+                ? { memoryMode: mode }
+                : mode !== initialMode
+                  ? { memoryMode: mode, expectedPolicyVersion: project.policyVersion }
+                  : {}),
             };
             if (expanding && !confirmed) {
               setBusy(false);
@@ -132,8 +137,7 @@ export function ProjectEditorDialog({
                   .get(project.id)
                   .then((latest) => {
                     setProject(latest);
-                    setMode(latest.memoryMode ?? null);
-                    setMemory(latest.useUserMemory);
+                    setMode(latest.memoryMode === 'project_only' ? 'project_only' : 'default');
                     confirm(false);
                     save(latest);
                   })
@@ -145,122 +149,128 @@ export function ProjectEditorDialog({
         >
           <DialogTitle>{project ? '项目设置' : '新建项目'}</DialogTitle>
           <DialogDescription className="sr-only">编辑项目名称、记忆和指令</DialogDescription>
-          <label>
-            名称
-            <span className="pw-settings-name">
-              <Folder size={16} aria-hidden="true" />
+          <label className="settings-dialog__field">
+            <span className="settings-dialog__field-label">名称</span>
+            <div className="pw-settings-name-box">
+              <ProjectIcon project={project ?? { icon: 'folder', color: null }} size={16} />
               <input
+                aria-label="项目名称"
                 required
                 autoFocus
-                aria-label="项目名称"
                 maxLength={120}
-                placeholder="项目名称"
+                placeholder="输入项目名称"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
               />
-            </span>
-          </label>
-          <div className="pw-settings-group">
-            <label className="pw-settings-line">
-              <BookOpen size={16} aria-hidden="true" />
-              记忆
-              <select
-                aria-label="记忆范围"
-                aria-describedby="project-memory-description"
-                value={mode ?? ''}
-                disabled={busy}
-                onChange={(e) => {
-                  setMode(
-                    e.target.value === 'default'
-                      ? 'default'
-                      : e.target.value === 'project_only'
-                        ? 'project_only'
-                        : null,
-                  );
-                  confirm(false);
-                }}
-              >
-                {project && !project.memoryMode && <option value="">旧版项目</option>}
-                <option value="default">默认记忆</option>
-                <option value="project_only">仅限项目</option>
-              </select>
-            </label>
-            <div
-              id="project-memory-description"
-              className="space-y-1 px-3 pb-2 text-xs leading-relaxed text-text-secondary"
-            >
-              <p>{rangeText(mode)}</p>
-              <EffectiveMemory mode={mode} legacy={useUserMemory} />
-              {project?.memoryMode === 'default' && mode === 'project_only' && (
-                <p role="status">
-                  保存后将停止与项目外的双向引用。已有消息、下载文件和单独保存的副本会保留。
-                </p>
-              )}
             </div>
-            {!mode && (
-              <label>
-                <input
-                  type="checkbox"
-                  checked={useUserMemory}
-                  onChange={(e) => setMemory(e.target.checked)}
-                />{' '}
-                允许读取个人记忆
-              </label>
-            )}
-            {expanding && (
-              <label className="text-sm">
-                <input
-                  type="checkbox"
-                  checked={confirmed}
-                  onChange={(e) => confirm(e.target.checked)}
-                />{' '}
-                我确认允许{mode === 'default' ? '普通聊天和其他默认项目' : '本项目的其他聊天'}
-                引用已有聊天和已发送的附件。
-              </label>
+          </label>
+          <div className="pw-settings-card">
+            <Select
+              variant="row"
+              align="end"
+              aria-label="记忆范围"
+              aria-describedby="project-memory-description"
+              leading={
+                <>
+                  <BookOpen size={16} aria-hidden="true" />
+                  <span>记忆</span>
+                </>
+              }
+              value={mode}
+              disabled={busy}
+              options={[
+                {
+                  value: 'default',
+                  label: '默认记忆',
+                  description:
+                    '开启历史引用后，可与普通聊天和其他默认项目双向引用聊天及已发送的附件。',
+                },
+                {
+                  value: 'project_only',
+                  label: '仅限项目',
+                  description: '仅引用本项目的聊天和附件，不读取个人记忆。',
+                },
+              ]}
+              onValueChange={(value) => {
+                setMode(value === 'project_only' ? 'project_only' : 'default');
+                confirm(false);
+              }}
+            />
+            <span id="project-memory-description" className="sr-only">
+              {mode === 'default'
+                ? '开启历史引用后，可与普通聊天和其他默认项目双向引用聊天及已发送的附件。'
+                : '仅引用本项目的聊天和附件，不读取个人记忆。'}
+            </span>
+            {((project?.memoryMode === 'default' && mode === 'project_only') || expanding) && (
+              <div className="pw-settings-row-note">
+                {project?.memoryMode === 'default' && mode === 'project_only' && (
+                  <p role="status">
+                    保存后将停止与项目外的双向引用。已有消息、下载文件和单独保存的副本会保留。
+                  </p>
+                )}
+                {expanding && (
+                  <label className="text-sm text-text-primary">
+                    <input
+                      type="checkbox"
+                      checked={confirmed}
+                      onChange={(e) => confirm(e.target.checked)}
+                    />{' '}
+                    我确认允许普通聊天和其他默认项目引用已有聊天和已发送的附件。
+                  </label>
+                )}
+              </div>
             )}
             <button
               type="button"
-              className="pw-settings-line"
+              className="pw-instructions-toggle"
               aria-expanded={expanded}
               onClick={() => setExpanded((v) => !v)}
             >
-              <TextSelect size={16} aria-hidden="true" />
-              指令
-              <span className="ml-auto flex items-center gap-2 text-text-secondary">
+              <span className="ui-select-trigger__leading">
+                <FileText size={16} aria-hidden="true" />
+                <span>指令</span>
+              </span>
+              <span className="ui-select-trigger__trailing">
                 {expanded ? (
-                  <ChevronUp size={16} />
+                  <ChevronUp size={15} aria-hidden="true" />
                 ) : (
                   <>
-                    编辑
-                    <Pencil size={14} />
+                    <span>{instructions ? '编辑' : '添加'}</span>
+                    {instructions ? (
+                      <Pencil size={14} aria-hidden="true" />
+                    ) : (
+                      <Plus size={14} aria-hidden="true" />
+                    )}
                   </>
                 )}
               </span>
             </button>
-            {expanded && project && (
-              <p className="px-3 text-xs text-text-secondary">
-                修改后的指令从下一次任务开始生效，正在运行的任务仍使用原指令。
-              </p>
-            )}
             {expanded && (
-              <textarea
-                aria-label="项目指令"
-                autoFocus
-                maxLength={8000}
-                rows={5}
-                value={instructions}
-                onChange={(e) => setInstructions(e.target.value)}
-                placeholder="例如，使用中文，先给结论，再列出要点。"
-              />
+              <div className="pw-instructions-panel">
+                <textarea
+                  className="settings-dialog__field-input settings-dialog__field-textarea pw-instructions-textarea"
+                  aria-label="项目指令"
+                  autoFocus
+                  maxLength={8000}
+                  rows={5}
+                  value={instructions}
+                  onChange={(e) => setInstructions(e.target.value)}
+                  placeholder="设置上下文，并自定义 pipishrimp 在此项目中的回复方式。例如，使用中文，先给结论，再列出要点。"
+                />
+              </div>
             )}
           </div>
           {project && (
-            <section aria-label="来源" onSubmit={(e) => e.stopPropagation()}>
-              <h3 className="mb-2 font-medium">来源</h3>
+            <section
+              className="settings-dialog__field"
+              aria-label="来源"
+              onSubmit={(e) => e.stopPropagation()}
+            >
+              <span className="settings-dialog__field-label">来源</span>
               <ProjectAssets id={project.id} compact />
             </section>
           )}
-          <DialogFooter>
+          <DialogFooter className="settings-dialog__form-footer">
             {project && onDelete && (
               <button type="button" className="pw-settings-delete" onClick={onDelete}>
                 删除
@@ -299,9 +309,9 @@ export function RenameProjectDialog({
         if (!open && !busy) close();
       }}
     >
-      <DialogContent className="pw-dialog">
+      <DialogContent variant="settings-form">
         <form
-          className="grid gap-4"
+          className="settings-dialog__form"
           onSubmit={async (e) => {
             e.preventDefault();
             if (!trimmed || trimmed === project.name) return;
@@ -318,9 +328,11 @@ export function RenameProjectDialog({
           }}
         >
           <DialogTitle>重命名项目</DialogTitle>
-          <label>
-            项目名称
+          <DialogDescription className="sr-only">输入新的项目名称</DialogDescription>
+          <label className="settings-dialog__field">
+            <span className="settings-dialog__field-label">项目名称</span>
             <input
+              className="settings-dialog__field-input"
               required
               autoFocus
               maxLength={120}
@@ -328,7 +340,7 @@ export function RenameProjectDialog({
               onChange={(e) => setName(e.target.value)}
             />
           </label>
-          <DialogFooter>
+          <DialogFooter className="settings-dialog__form-footer">
             <DialogCancel type="button" disabled={busy}>
               取消
             </DialogCancel>
@@ -342,7 +354,7 @@ export function RenameProjectDialog({
   );
 }
 
-function RenameProjectSessionDialog({
+export function RenameSessionDialog({
   session,
   close,
   onRename,
@@ -361,9 +373,9 @@ function RenameProjectSessionDialog({
         if (!open && !busy) close();
       }}
     >
-      <DialogContent className="pw-dialog">
+      <DialogContent variant="settings-form">
         <form
-          className="grid gap-4"
+          className="settings-dialog__form"
           onSubmit={async (e) => {
             e.preventDefault();
             if (
@@ -384,9 +396,11 @@ function RenameProjectSessionDialog({
           }}
         >
           <DialogTitle>编辑会话名称</DialogTitle>
-          <label>
-            会话名称
+          <DialogDescription className="sr-only">输入新的会话名称</DialogDescription>
+          <label className="settings-dialog__field">
+            <span className="settings-dialog__field-label">会话名称</span>
             <input
+              className="settings-dialog__field-input"
               required
               autoFocus
               maxLength={AGENT_PROTOCOL_LIMITS.sessionTitleMaxLength}
@@ -394,7 +408,7 @@ function RenameProjectSessionDialog({
               onChange={(e) => setTitle(e.target.value)}
             />
           </label>
-          <DialogFooter>
+          <DialogFooter className="settings-dialog__form-footer">
             <DialogCancel type="button" disabled={busy}>
               取消
             </DialogCancel>
@@ -457,30 +471,133 @@ export function DeleteProjectDialog({
   }
 
   return (
-    <Dialog
+    <AlertDialog
       open={open}
       onOpenChange={(v) => {
         if (!v && !busy) onOpenChange(false);
       }}
     >
-      <DialogContent className="pw-dialog">
-        <DialogTitle>
-          {step === 1
-            ? '删除项目「' + project.name + '」？'
-            : '确认永久删除「' + project.name + '」？'}
-        </DialogTitle>
-        <DialogDescription>
-          将删除 {info.sessionCount} 个会话、{info.fileCount}{' '}
-          份项目资料，以及所有相关附件、产物版本、报告和沙箱。分享链接将失效。此操作无法撤销。
-        </DialogDescription>
-        <DialogFooter>
-          <DialogCancel disabled={busy}>取消</DialogCancel>
-          <DialogAction disabled={busy} onClick={() => (step === 1 ? setStep(2) : void erase())}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>
+            {step === 1
+              ? '删除项目「' + project.name + '」？'
+              : '确认永久删除「' + project.name + '」？'}
+          </AlertDialogTitle>
+          <AlertDialogDescription>
+            将删除 {info.sessionCount} 个会话、{info.fileCount}{' '}
+            份项目资料，以及所有相关附件、产物版本、报告和沙箱。分享链接将失效。此操作无法撤销。
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel disabled={busy}>取消</AlertDialogCancel>
+          <AlertDialogAction
+            className="ui-dialog-action--destructive"
+            disabled={busy}
+            onClick={(event) => {
+              event.preventDefault();
+              if (step === 1) setStep(2);
+              else void erase();
+            }}
+          >
             {step === 1 ? '继续' : '永久删除'}
-          </DialogAction>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
+
+async function moveSessionDirect(sessionId: string, targetProjectId: string | null) {
+  try {
+    const result = await projects.move(sessionId, targetProjectId);
+    if (result.status === 'completed') {
+      toast.success(targetProjectId ? '已移至项目' : '已从项目中移除');
+      location.assign('/agent?session=' + encodeURIComponent(sessionId));
+    } else {
+      toast.error('旧环境清理失败，归属暂未改变，请稍后重试。');
+    }
+  } catch (error) {
+    failed(error);
+  }
+}
+
+export function MoveToProjectMenuItems({
+  session,
+  currentProjectId,
+  projectsList,
+  onCreateProject,
+}: {
+  session: SessionSummary;
+  currentProjectId?: string;
+  projectsList?: ProjectView[];
+  onCreateProject: (session: SessionSummary) => void;
+}) {
+  const [loadedList, setLoadedList] = useState<ProjectView[] | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  async function loadProjects() {
+    if (loading) return;
+    setLoading(true);
+    try {
+      let before: string | null = '';
+      const items: ProjectView[] = [];
+      do {
+        const page = await projects.list(false, before);
+        items.push(...page.projects);
+        before = page.nextBefore;
+      } while (before);
+      setLoadedList(items);
+    } catch (error) {
+      failed(error);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  const targets = (projectsList ?? loadedList ?? []).filter((p) => p.id !== currentProjectId);
+
+  return (
+    <>
+      <DropdownMenuSub
+        onOpenChange={(open) => {
+          if (open && !projectsList && loadedList === null) void loadProjects();
+        }}
+      >
+        <DropdownMenuSubTrigger>
+          <FolderInput size={15} />
+          <span>移至项目</span>
+        </DropdownMenuSubTrigger>
+        <DropdownMenuSubContent className="pw-project-menu">
+          {loading ? (
+            <DropdownMenuItem disabled>正在加载…</DropdownMenuItem>
+          ) : targets.length === 0 ? (
+            <DropdownMenuItem disabled>暂无其他项目</DropdownMenuItem>
+          ) : (
+            targets.map((target) => (
+              <DropdownMenuItem
+                key={target.id}
+                onSelect={() => void moveSessionDirect(session.id, target.id)}
+              >
+                <ProjectIcon project={target} size={15} />
+                <span className="truncate">{target.name}</span>
+              </DropdownMenuItem>
+            ))
+          )}
+          <DropdownMenuSeparator />
+          <DropdownMenuItem onSelect={() => onCreateProject(session)}>
+            <FolderPlus size={15} />
+            <span>新建项目</span>
+          </DropdownMenuItem>
+        </DropdownMenuSubContent>
+      </DropdownMenuSub>
+      {currentProjectId ? (
+        <DropdownMenuItem onSelect={() => void moveSessionDirect(session.id, null)}>
+          <FolderX size={15} />
+          <span>从项目中移除</span>
+        </DropdownMenuItem>
+      ) : null}
+    </>
   );
 }
 
@@ -532,6 +649,7 @@ export function ProjectNav({
   const [renamingProject, setRenamingProject] = useState<ProjectView>();
   const [deletingProject, setDeletingProject] = useState<ProjectView>();
   const [renamingSession, setRenamingSession] = useState<SessionSummary>();
+  const [creatingForSession, setCreatingForSession] = useState<SessionSummary>();
   const [dropId, setDropId] = useState<string>();
   const [movingSession, setMovingSession] = useState<{
     session: SessionSummary;
@@ -673,7 +791,7 @@ export function ProjectNav({
           className="session-group__heading"
           onClick={() => setSectionExpanded(!sectionExpanded)}
         >
-          {sectionExpanded ? <ChevronDown /> : <ChevronRight />}项目
+          <ChevronDown aria-hidden="true" />项目
         </button>
         <button
           type="button"
@@ -685,8 +803,13 @@ export function ProjectNav({
           <Plus />
         </button>
       </div>
-      {sectionExpanded && (
-        <>
+      <div
+        className="sidebar-collapse"
+        data-open={sectionExpanded ? 'true' : 'false'}
+        aria-hidden={!sectionExpanded}
+        inert={!sectionExpanded}
+      >
+        <div className="sidebar-collapse__inner">
           {error ? (
             <span className="pl-3 text-xs text-text-secondary">项目列表暂不可用</span>
           ) : (
@@ -798,8 +921,14 @@ export function ProjectNav({
                       </button>
                     </div>
                   </div>
-                  {isExpanded && (
-                    <div className="pw-project-sessions" role="group" aria-label={`${p.name} 会话`}>
+                  <div
+                    className="sidebar-collapse"
+                    data-open={isExpanded ? 'true' : 'false'}
+                    aria-hidden={!isExpanded}
+                    inert={!isExpanded}
+                  >
+                    <div className="sidebar-collapse__inner">
+                      <div className="pw-project-sessions" role="group" aria-label={`${p.name} 会话`}>
                       {cache?.error ? (
                         <div className="pw-project-sessions-hint">会话列表暂不可用</div>
                       ) : cache?.loading && !cache.sessions.length ? (
@@ -900,12 +1029,15 @@ export function ProjectNav({
                                       <Upload size={15} />
                                       <span>保存资料</span>
                                     </DropdownMenuItem>
-                                    <DropdownMenuItem
-                                      onSelect={() => setMovingSession({ session: s, from: p.id })}
-                                    >
-                                      <FolderInput size={15} />
-                                      <span>移动会话</span>
-                                    </DropdownMenuItem>
+                                    <DropdownMenuSeparator />
+                                    <MoveToProjectMenuItems
+                                      session={s}
+                                      currentProjectId={p.id}
+                                      projectsList={page?.projects}
+                                      onCreateProject={(targetSession) =>
+                                        setCreatingForSession(targetSession)
+                                      }
+                                    />
                                     <DropdownMenuSeparator />
                                     <DropdownMenuItem
                                       variant="destructive"
@@ -931,8 +1063,9 @@ export function ProjectNav({
                           加载更多会话
                         </button>
                       )}
+                      </div>
                     </div>
-                  )}
+                  </div>
                 </div>
               );
             })
@@ -953,14 +1086,23 @@ export function ProjectNav({
               加载更多项目
             </button>
           )}
-        </>
-      )}
+        </div>
+      </div>
       {creating && (
         <ProjectEditorDialog
           close={() => setCreating(false)}
           save={(p) => {
             setSectionExpanded(true);
             onNewSession(p);
+          }}
+        />
+      )}
+      {creatingForSession && (
+        <ProjectEditorDialog
+          close={() => setCreatingForSession(undefined)}
+          save={(created) => {
+            setSectionExpanded(true);
+            void moveSessionDirect(creatingForSession.id, created.id);
           }}
         />
       )}
@@ -1008,7 +1150,7 @@ export function ProjectNav({
         />
       )}
       {renamingSession && (
-        <RenameProjectSessionDialog
+        <RenameSessionDialog
           session={renamingSession}
           close={() => setRenamingSession(undefined)}
           onRename={onRenameSession}
@@ -1041,7 +1183,21 @@ export function ProjectNav({
   );
 }
 
-export function ProjectHeading({
+export function ProjectHeading({ project }: { project: ProjectView }) {
+  return (
+    <div className="pw-wrap pw-home-heading">
+      <h1>
+        <ProjectIcon project={project} size={24} />
+        <span className="truncate" title={project.name}>{project.name}</span>
+      </h1>
+      {project.description && (
+        <p className="mt-2 text-sm break-words text-text-secondary">{project.description}</p>
+      )}
+    </div>
+  );
+}
+
+export function ProjectHomeActions({
   project,
   save,
   userId,
@@ -1053,37 +1209,40 @@ export function ProjectHeading({
   const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState(false);
   return (
-    <div className="pw-wrap mt-10 mb-6">
-      <div className="pw-row pw-heading">
-        <ProjectIcon project={project} size={25} />
-        <h1 className="min-w-0 flex-1 truncate text-2xl font-semibold">{project.name}</h1>
-        <button type="button" className="pw-action" onClick={() => setEditing(true)}>
-          <Settings2 />
-          项目设置
-        </button>
-        <button
-          type="button"
-          className="pw-action"
-          onClick={() =>
-            void projects
-              .update(project.id, { isArchived: !project.isArchived })
-              .then(save)
-              .catch(failed)
-          }
-        >
-          <Archive />
-          {project.isArchived ? '恢复' : '归档'}
-        </button>
-        <DeleteProjectDialog
-          project={project}
-          userId={userId}
-          open={deleting}
-          onOpenChange={setDeleting}
-        />
-      </div>
-      {project.description && (
-        <p className="mt-2 text-sm break-words text-text-secondary">{project.description}</p>
-      )}
+    <div className="pw-home-actions">
+      <button
+        type="button"
+        className="icon-button"
+        aria-label="项目设置"
+        title="项目设置"
+        onClick={() => setEditing(true)}
+      >
+        <Settings2 size={17} strokeWidth={1.65} />
+      </button>
+      <DropdownMenu>
+        <DropdownMenuTrigger className="icon-button" aria-label="项目操作" title="项目操作">
+          <Ellipsis size={17} />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          <DropdownMenuItem
+            onSelect={() => {
+              void projects
+                .update(project.id, { isArchived: !project.isArchived })
+                .then(save)
+                .catch(failed);
+            }}
+          >
+            <Archive size={16} />
+            {project.isArchived ? '恢复' : '归档'}
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <DeleteProjectDialog
+        project={project}
+        userId={userId}
+        open={deleting}
+        onOpenChange={setDeleting}
+      />
       {editing && (
         <ProjectEditorDialog
           project={project}
@@ -1141,24 +1300,26 @@ function SessionPicker({
         if (!v) close();
       }}
     >
-      <DialogContent className="pw-dialog">
-        <DialogTitle>从会话中选择</DialogTitle>
-        <DialogDescription>选择本项目的会话，再选择附件或产物版本。</DialogDescription>
-        {!items
-          ? '正在加载…'
-          : items.length === 0
-            ? '暂无会话'
-            : items.map((item) => (
-                <button
-                  type="button"
-                  className="pw-link"
-                  key={item.id}
-                  onClick={() => choose(item)}
-                >
-                  <MessagesSquare />
-                  <span className="truncate">{item.title}</span>
-                </button>
-              ))}
+      <DialogContent variant="settings-form">
+        <div className="settings-dialog__form">
+          <DialogTitle>从会话中选择</DialogTitle>
+          <DialogDescription>选择本项目的会话，再选择附件或产物版本。</DialogDescription>
+          {!items
+            ? '正在加载…'
+            : items.length === 0
+              ? '暂无会话'
+              : items.map((item) => (
+                  <button
+                    type="button"
+                    className="pw-link"
+                    key={item.id}
+                    onClick={() => choose(item)}
+                  >
+                    <MessagesSquare />
+                    <span className="truncate">{item.title}</span>
+                  </button>
+                ))}
+        </div>
       </DialogContent>
     </Dialog>
   );
@@ -1166,36 +1327,27 @@ function SessionPicker({
 
 export function ProjectAssets({ id, compact = false }: { id: string; compact?: boolean }) {
   const [files, setFiles] = useState<ProjectFileView[]>([]);
-  const [tab, setTab] = useState<'files' | 'outputs'>('files');
+  const [tab, setTab] = useState<'files' | 'outputs' | null>(compact ? null : 'files');
+  const [artifactsPage, setArtifactsPage] =
+    useState<Awaited<ReturnType<typeof projects.artifacts>>>();
   const [revision, refresh] = useState(0);
   const [busy, setBusy] = useState(false);
   const [deleting, setDeleting] = useState<ProjectFileView>();
   const input = useRef<HTMLInputElement>(null);
   const [dialog, setDialog] = useState<'text' | 'sessions' | SessionSummary>();
-  const [query, setQuery] = useState('');
-  const [kind, setKind] = useState('');
-  const [status, setStatus] = useState('');
   const [draggingFiles, setDraggingFiles] = useState(false);
   const [duplicate, setDuplicate] = useState<{ name: string; resolve: (allow: boolean) => void }>();
-  const visible = files.filter(
-    (f) =>
-      (!kind || (f.sourceKind ?? 'upload') === kind) &&
-      (!status || f.status === status) &&
-      projectNameKey(f.fileName).includes(projectNameKey(query.trim())),
-  );
   function notifyAssetsChanged() {
     if (compact) window.dispatchEvent(new Event('project-assets:' + id));
   }
   function saved() {
     notifyAssetsChanged();
-    if (compact) setTab('files');
-    setKind('');
-    setStatus('');
-    setQuery('');
+    setTab('files');
     refresh((n) => n + 1);
   }
   function upload(items: File[]) {
     if (busy || !items.length) return;
+    setTab('files');
     void perform(async () => {
       const names = new Set(files.map((f) => projectNameKey(f.fileName)));
       const confirmName = (name: string) =>
@@ -1215,9 +1367,6 @@ export function ProjectAssets({ id, compact = false }: { id: string; compact?: b
           names.add(name);
           if (compact) toast.success('已添加 ' + item.name);
           notifyAssetsChanged();
-          setQuery('');
-          setKind('');
-          setStatus('');
         } catch (e) {
           toast.error(item.name + ' · ' + (e instanceof Error ? e.message : '上传失败'));
         }
@@ -1242,6 +1391,16 @@ export function ProjectAssets({ id, compact = false }: { id: string; compact?: b
     const reload = () => refresh((n) => n + 1);
     window.addEventListener('project-assets:' + id, reload);
     void load().catch(failed);
+    void projects
+      .artifacts(id)
+      .then((res) => {
+        if (!live) return;
+        setArtifactsPage({
+          artifacts: Array.isArray(res?.artifacts) ? res.artifacts : [],
+          nextBefore: res?.nextBefore ?? null,
+        });
+      })
+      .catch(() => {});
     return () => {
       window.removeEventListener('project-assets:' + id, reload);
       live = false;
@@ -1272,76 +1431,77 @@ export function ProjectAssets({ id, compact = false }: { id: string; compact?: b
         <SourceDialog id={id} session={dialog} close={() => setDialog(undefined)} saved={saved} />
       )}
       {duplicate && (
-        <Dialog
+        <AlertDialog
           open
           onOpenChange={(v) => {
             if (!v) decide(false);
           }}
         >
-          <DialogContent className="pw-dialog">
-            <DialogTitle>已有同名资料</DialogTitle>
-            <DialogDescription>
-              项目中已有「{duplicate.name}」。继续上传将保留两份文件。
-            </DialogDescription>
-            <DialogFooter>
-              <DialogCancel onClick={() => decide(false)}>跳过</DialogCancel>
-              <DialogAction onClick={() => decide(true)}>仍然上传</DialogAction>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>已有同名资料</AlertDialogTitle>
+              <AlertDialogDescription>
+                项目中已有「{duplicate.name}」。继续上传将保留两份文件。
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel onClick={() => decide(false)}>跳过</AlertDialogCancel>
+              <AlertDialogAction onClick={() => decide(true)}>仍然上传</AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       )}
     </>
   );
-  const menu = (
-    <>
-      {' '}
-      <DropdownMenu>
-        <DropdownMenuTrigger
-          type="button"
-          className={compact ? 'pw-settings-source' : 'pw-action'}
-          disabled={busy}
-        >
-          <Plus />
-          {busy ? '正在处理…' : compact ? '添加来源' : '添加资料'}
-          {!compact && <ChevronDown />}
-        </DropdownMenuTrigger>
-        <DropdownMenuContent>
-          <DropdownMenuItem onSelect={() => input.current?.click()}>
-            <Upload size={16} />
-            上传文件
-          </DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => setDialog('text')}>
-            <FileText size={16} />
-            粘贴文本
-          </DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => setDialog('sessions')}>
-            <MessagesSquare size={16} />
-            从会话中选择
-          </DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => setTab('outputs')}>
-            <Layers size={16} />
-            从项目产物中选择
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
-      <input
-        ref={input}
-        hidden
-        type="file"
-        multiple
-        aria-label="上传项目资料"
+  const addMenu = (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        type="button"
+        className={compact ? 'pw-settings-source' : 'pw-assets-add-row'}
         disabled={busy}
-        onChange={(e) => {
-          upload(Array.from(e.target.files ?? []));
-          e.target.value = '';
-        }}
-      />
-    </>
+      >
+        <Plus size={16} />
+        <span>{busy ? '正在处理…' : compact ? '添加来源' : '添加资料'}</span>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align={compact ? 'end' : 'start'} sideOffset={6}>
+        <DropdownMenuItem onSelect={() => input.current?.click()}>
+          <Upload size={16} />
+          上传文件
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => setDialog('text')}>
+          <FileText size={16} />
+          粘贴文本
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => setDialog('sessions')}>
+          <MessagesSquare size={16} />
+          从会话中选择
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => setTab('outputs')}>
+          <Layers size={16} />
+          从项目产物中选择
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+  const fileInput = (
+    <input
+      ref={input}
+      hidden
+      type="file"
+      multiple
+      aria-label="上传项目资料"
+      disabled={busy}
+      onChange={(e) => {
+        upload(Array.from(e.target.files ?? []));
+        e.target.value = '';
+      }}
+    />
   );
   if (compact)
     return (
       <>
-        {menu}
+        {addMenu}
+        {fileInput}
         {dialogs}
         {tab === 'outputs' && (
           <Dialog
@@ -1350,204 +1510,192 @@ export function ProjectAssets({ id, compact = false }: { id: string; compact?: b
               if (!v) setTab('files');
             }}
           >
-            <DialogContent className="pw-dialog" aria-describedby={undefined}>
-              <DialogTitle>从项目产物中选择</DialogTitle>
-              <Outputs id={id} saved={saved} />
+            <DialogContent variant="settings-form" aria-describedby={undefined}>
+              <div className="settings-dialog__form">
+                <DialogTitle>从项目产物中选择</DialogTitle>
+                <Outputs id={id} saved={saved} />
+              </div>
             </DialogContent>
           </Dialog>
         )}
       </>
     );
   return (
-    <div className="pw-wrap mt-7">
-      <div className="pw-row border-b border-border-subtle pb-2">
+    <div
+      className="pw-wrap pw-assets"
+      data-drop={draggingFiles}
+      onDragOver={(e) => {
+        if (!e.dataTransfer.types.includes('Files')) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = busy ? 'none' : 'copy';
+        setDraggingFiles(!busy);
+      }}
+      onDragLeave={(e) => {
+        if (!(e.relatedTarget instanceof Node) || !e.currentTarget.contains(e.relatedTarget))
+          setDraggingFiles(false);
+      }}
+      onDrop={(e) => {
+        setDraggingFiles(false);
+        e.preventDefault();
+        e.stopPropagation();
+        upload(Array.from(e.dataTransfer.files));
+      }}
+    >
+      <div className="pw-asset-controls">
         <button
           type="button"
-          className="pw-action"
-          aria-pressed={tab === 'files'}
+          className="pw-asset-tab"
+          aria-label={`项目资料 · ${files.length}`}
+          aria-expanded={tab === 'files'}
           onClick={() => setTab('files')}
         >
-          项目资料 · {files.length}
+          <Folder size={15} />
+          资料{files.length > 0 && ` ${files.length}`}
         </button>
         <button
           type="button"
-          className="pw-action"
-          aria-pressed={tab === 'outputs'}
+          className="pw-asset-tab"
+          aria-label="项目产物"
+          aria-expanded={tab === 'outputs'}
           onClick={() => setTab('outputs')}
         >
-          项目产物
+          <Layers size={15} />
+          产物
         </button>
       </div>
+      {fileInput}
       {dialogs}
-      {tab === 'outputs' ? (
-        <Outputs id={id} saved={saved} />
-      ) : (
+      {draggingFiles && <p className="pw-asset-hint">松开以上传</p>}
+      {tab === 'outputs' && (
+        <Outputs
+          id={id}
+          saved={saved}
+          initialPage={artifactsPage}
+          onPageChange={setArtifactsPage}
+        />
+      )}
+      {tab === 'files' && (
         <>
-          <div
-            className="pw-drop"
-            data-drop={draggingFiles}
-            onDragOver={(e) => {
-              if (!e.dataTransfer.types.includes('Files')) return;
-              e.preventDefault();
-              e.dataTransfer.dropEffect = busy ? 'none' : 'copy';
-              setDraggingFiles(!busy);
-            }}
-            onDragLeave={(e) => {
-              if (!(e.relatedTarget instanceof Node) || !e.currentTarget.contains(e.relatedTarget))
-                setDraggingFiles(false);
-            }}
-            onDrop={(e) => {
-              setDraggingFiles(false);
-              e.preventDefault();
-              e.stopPropagation();
-              upload(Array.from(e.dataTransfer.files));
-            }}
-          >
-            {menu}
-            <span>
-              {draggingFiles ? '松开以上传' : '或拖入文件'} · {files.length} / 50
-            </span>
-          </div>
-          {files.length > 0 && (
-            <div className="pw-row pw-filter">
-              <input
-                aria-label="搜索项目资料"
-                type="search"
-                placeholder="搜索标题或文件名"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-              />
-              <select aria-label="资料来源" value={kind} onChange={(e) => setKind(e.target.value)}>
-                <option value="">全部来源</option>
-                {Object.entries(sourceLabels).map(([k, label]) => (
-                  <option key={k} value={k}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-              <select
-                aria-label="资料状态"
-                value={status}
-                onChange={(e) => setStatus(e.target.value)}
-              >
-                <option value="">全部状态</option>
-                <option value="ready">可用</option>
-                <option value="processing">解析中</option>
-                <option value="failed">解析失败</option>
-                <option value="rejected">已拒绝</option>
-              </select>
-            </div>
-          )}
-          {files.length > 0 && !visible.length && (
-            <p className="py-4 text-text-secondary">未找到匹配的资料</p>
-          )}
-          {visible.map((f) => (
-            <div className="pw-row border-b border-border-subtle py-2" key={f.id}>
-              <FileText />
-              <span className="min-w-0 flex-1 truncate" title={f.fileName}>
-                {f.fileName}
-                <small className="block">
-                  {sourceLabels[f.sourceKind ?? 'upload']}
-                  {f.sourceAvailable === false
-                    ? ' · 原来源不可访问'
-                    : f.sourceSessionId && (
-                        <a
-                          className="underline"
-                          href={'/agent?session=' + encodeURIComponent(f.sourceSessionId)}
-                        >
-                          {' '}
-                          · 查看原会话
-                        </a>
+          <div className="pw-assets-card">
+            {files.map((f) => {
+              const statusNote =
+                f.status === 'processing'
+                  ? '解析中'
+                  : f.status === 'rejected'
+                    ? '已拒绝'
+                    : f.status !== 'ready'
+                      ? '解析失败'
+                      : !f.hasReadableText
+                        ? '无可读正文'
+                        : sourceLabels[f.sourceKind ?? 'upload'];
+              return (
+                <div className="pw-assets-row" key={f.id}>
+                  <FileText size={16} className="shrink-0 text-text-secondary" aria-hidden="true" />
+                  <span className="min-w-0 flex-1 truncate text-sm text-text-primary" title={f.fileName}>
+                    {f.fileName}
+                  </span>
+                  <span className="shrink-0 text-xs text-text-muted">{statusNote}</span>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <button
+                        type="button"
+                        className="icon-button icon-button--small shrink-0"
+                        aria-label={`更多操作 ${f.fileName}`}
+                        title="更多操作"
+                      >
+                        <Ellipsis size={16} />
+                      </button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" sideOffset={6}>
+                      {f.status === 'ready' && (
+                        <>
+                          <DropdownMenuItem
+                            onSelect={() =>
+                              window.open(projects.content(id, f.id, true), '_blank', 'noreferrer')
+                            }
+                          >
+                            <FileText size={15} />
+                            <span>预览</span>
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            onSelect={() => location.assign(projects.content(id, f.id, false))}
+                          >
+                            <Download size={15} />
+                            <span>下载</span>
+                          </DropdownMenuItem>
+                        </>
                       )}
-                </small>
-              </span>
-              {f.status === 'ready' ? (
-                <>
-                  {!f.hasReadableText && <small>无可读正文</small>}
-                  <a
-                    className="pw-action"
-                    href={projects.content(id, f.id, true)}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    预览
-                  </a>
-                  <a
-                    className="pw-action"
-                    aria-label={'下载 ' + f.fileName}
-                    href={projects.content(id, f.id, false)}
-                  >
-                    <Download />
-                  </a>
-                </>
-              ) : (
-                <span title={f.errorCode ?? ''}>
-                  {f.status === 'processing'
-                    ? '解析中'
-                    : f.status === 'rejected'
-                      ? '已拒绝'
-                      : '解析失败'}
-                </span>
-              )}
-              {f.retryable && (
-                <button
-                  type="button"
-                  className="pw-action"
-                  disabled={busy}
-                  onClick={() => void perform(() => projects.retry(id, f.id))}
-                >
-                  重试
-                </button>
-              )}
-              <button
-                type="button"
-                className="pw-action"
-                aria-label={'删除 ' + f.fileName}
-                onClick={() => setDeleting(f)}
-              >
-                <Trash2 />
-              </button>
-            </div>
-          ))}
-          <Dialog
+                      {f.sourceSessionId && f.sourceAvailable !== false && (
+                        <DropdownMenuItem
+                          onSelect={() =>
+                            location.assign('/agent?session=' + encodeURIComponent(f.sourceSessionId!))
+                          }
+                        >
+                          <MessagesSquare size={15} />
+                          <span>查看原会话</span>
+                        </DropdownMenuItem>
+                      )}
+                      {f.retryable && (
+                        <DropdownMenuItem
+                          disabled={busy}
+                          onSelect={() => void perform(() => projects.retry(id, f.id))}
+                        >
+                          <Plus size={15} />
+                          <span>重试</span>
+                        </DropdownMenuItem>
+                      )}
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem variant="destructive" onSelect={() => setDeleting(f)}>
+                        <Trash2 size={15} />
+                        <span>删除</span>
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </div>
+              );
+            })}
+            {addMenu}
+          </div>
+          <AlertDialog
             open={!!deleting}
             onOpenChange={(open) => {
               if (!open) setDeleting(undefined);
             }}
           >
-            <DialogContent>
-              <DialogTitle>删除项目资料？</DialogTitle>
-              <DialogDescription>
-                删除「{deleting?.fileName}
-                」后，工具将无法再次读取它。已经进入聊天历史的内容和下载副本会保留。
-              </DialogDescription>
-              <DialogFooter>
-                <DialogCancel>取消</DialogCancel>
-                <DialogAction
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>删除项目资料？</AlertDialogTitle>
+                <AlertDialogDescription>
+                  删除「{deleting?.fileName}
+                  」后，工具将无法再次读取它。已经进入聊天历史的内容和下载副本会保留。
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel>取消</AlertDialogCancel>
+                <AlertDialogAction
+                  className="ui-dialog-action--destructive"
                   onClick={() => {
                     if (deleting) void perform(() => projects.remove(id, deleting.id));
                     setDeleting(undefined);
                   }}
                 >
                   确认删除
-                </DialogAction>
-              </DialogFooter>
-            </DialogContent>
-          </Dialog>
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
         </>
       )}
     </div>
   );
 }
 
-export function ProjectCrumb({
+export function ProjectContextButton({
   project,
   sessionId,
-  open,
 }: {
   project: ProjectView;
   sessionId: string;
-  open: Open;
 }) {
   const [info, setInfo] = useState<{
     files: ProjectFileView[];
@@ -1555,14 +1703,11 @@ export function ProjectCrumb({
     current: ProjectView;
   }>();
   return (
-    <div className="pw-row max-w-full">
-      <button type="button" className="pw-action min-w-0" onClick={() => open(project)}>
-        <ProjectIcon project={project} />
-        <span className="truncate">{project.name}</span>
-      </button>
+    <div className="text-text-secondary">
       <button
         type="button"
-        className="pw-action"
+        className="icon-button"
+        title="查看项目上下文"
         aria-label="查看项目上下文"
         onClick={() =>
           void Promise.all([
@@ -1574,7 +1719,7 @@ export function ProjectCrumb({
             .catch(failed)
         }
       >
-        <Info />
+        <Info size={17} strokeWidth={1.65} />
       </button>
       <Dialog
         open={!!info}
@@ -1582,91 +1727,93 @@ export function ProjectCrumb({
           if (!v) setInfo(undefined);
         }}
       >
-        <DialogContent className="pw-dialog">
-          <DialogTitle>项目上下文</DialogTitle>
-          <DialogDescription>
-            {modeName(info?.current.memoryMode)}。{rangeText(info?.current.memoryMode)}
-          </DialogDescription>
-          {info && (
-            <EffectiveMemory mode={info.current.memoryMode} legacy={info.current.useUserMemory} />
-          )}
-          {info?.context.latest?.policyVersion && (
-            <div className="grid gap-1 text-sm">
-              <h3>
-                最近任务 · {modeName(info.context.latest.memoryMode)} · 策略版本{' '}
-                {info.context.latest.policyVersion}
-              </h3>
-              {info.context.latest.sources?.map((r, i) =>
-                r.available ? (
-                  <a
-                    key={i}
-                    className="underline"
-                    href={'/agent?session=' + encodeURIComponent(r.sessionId)}
-                    onClick={async (event) => {
-                      event.preventDefault();
-                      const href = event.currentTarget.href;
-                      try {
-                        const context = await projects.context(project.id, sessionId);
-                        setInfo((prev) => (prev ? { ...prev, context } : prev));
-                        if (
-                          context.latest?.sources?.some(
-                            (item) =>
-                              item.available &&
-                              item.messageId === r.messageId &&
-                              item.sessionId === r.sessionId &&
-                              item.title === r.title &&
-                              item.projectName === r.projectName,
-                          )
-                        ) {
-                          location.assign(href);
-                        } else toast.error('来源已不可用');
-                      } catch (error) {
-                        failed(error);
-                      }
-                    }}
-                  >
-                    {r.label} · {r.projectName ?? '普通会话'} · {r.title} ·{' '}
-                    {r.stage === 'history'
-                      ? r.role === 'user'
-                        ? '已参考用户消息'
-                        : '已参考助手回复'
-                      : r.stage === 'read'
-                        ? '正文已读取 · 第' + r.line + '行'
-                        : '附件已发现'}
-                    {r.cited ? ' · 答案已引用' : ''}
-                  </a>
-                ) : (
-                  <span key={i}>来源已不可用</span>
-                ),
-              )}
-            </div>
-          )}
-          <h3>当前指令 · 版本 {info?.current.contextVersion}</h3>
-          <p className="whitespace-pre-wrap text-text-secondary">
-            {info?.current.instructions || '未设置'}
-          </p>
-          <h3>项目资料 · {info?.files.length}</h3>
-          {info?.context.latest && (
-            <p>
-              最近一次任务使用版本 {info.context.latest.projectContextVersion ?? '待加载'}，可用{' '}
-              {info.context.latest.projectFileIds.length} 份，已读取{' '}
-              {new Set(info.context.latest.readProjectFileIds).size} 份，已加载到沙箱{' '}
-              {new Set(info.context.latest.stagedProjectFileIds).size} 份。加载不代表已分析。
+        <DialogContent variant="settings-form">
+          <div className="settings-dialog__form">
+            <DialogTitle>项目上下文</DialogTitle>
+            <DialogDescription>
+              {modeName(info?.current.memoryMode)}。{rangeText(info?.current.memoryMode)}
+            </DialogDescription>
+            {info && (
+              <EffectiveMemory mode={info.current.memoryMode} legacy={info.current.useUserMemory} />
+            )}
+            {info?.context.latest?.policyVersion && (
+              <div className="grid gap-1 text-sm">
+                <h3>
+                  最近任务 · {modeName(info.context.latest.memoryMode)} · 策略版本{' '}
+                  {info.context.latest.policyVersion}
+                </h3>
+                {info.context.latest.sources?.map((r, i) =>
+                  r.available ? (
+                    <a
+                      key={i}
+                      className="settings-dialog__link"
+                      href={'/agent?session=' + encodeURIComponent(r.sessionId)}
+                      onClick={async (event) => {
+                        event.preventDefault();
+                        const href = event.currentTarget.href;
+                        try {
+                          const context = await projects.context(project.id, sessionId);
+                          setInfo((prev) => (prev ? { ...prev, context } : prev));
+                          if (
+                            context.latest?.sources?.some(
+                              (item) =>
+                                item.available &&
+                                item.messageId === r.messageId &&
+                                item.sessionId === r.sessionId &&
+                                item.title === r.title &&
+                                item.projectName === r.projectName,
+                            )
+                          ) {
+                            location.assign(href);
+                          } else toast.error('来源已不可用');
+                        } catch (error) {
+                          failed(error);
+                        }
+                      }}
+                    >
+                      {r.label} · {r.projectName ?? '普通会话'} · {r.title} ·{' '}
+                      {r.stage === 'history'
+                        ? r.role === 'user'
+                          ? '已参考用户消息'
+                          : '已参考助手回复'
+                        : r.stage === 'read'
+                          ? '正文已读取 · 第' + r.line + '行'
+                          : '附件已发现'}
+                      {r.cited ? ' · 答案已引用' : ''}
+                    </a>
+                  ) : (
+                    <span key={i}>来源已不可用</span>
+                  ),
+                )}
+              </div>
+            )}
+            <h3>当前指令 · 版本 {info?.current.contextVersion}</h3>
+            <p className="whitespace-pre-wrap text-text-secondary">
+              {info?.current.instructions || '未设置'}
             </p>
-          )}
-          {info?.files.map((f) => (
-            <div key={f.id} className="pw-row">
-              <span className="flex-1 truncate">{f.fileName}</span>
-              <small>
-                {info.context.latest?.stagedProjectFileIds.includes(f.id) && '已加载 · '}
-                {info.context.latest?.readProjectFileIds.includes(f.id)
-                  ? '已读取'
-                  : info.context.latest?.projectFileIds.includes(f.id)
-                    ? '已列入目录'
-                    : '未列入任务'}
-              </small>
-            </div>
-          ))}
+            <h3>项目资料 · {info?.files.length}</h3>
+            {info?.context.latest && (
+              <p>
+                最近一次任务使用版本 {info.context.latest.projectContextVersion ?? '待加载'}，可用{' '}
+                {info.context.latest.projectFileIds.length} 份，已读取{' '}
+                {new Set(info.context.latest.readProjectFileIds).size} 份，已加载到沙箱{' '}
+                {new Set(info.context.latest.stagedProjectFileIds).size} 份。加载不代表已分析。
+              </p>
+            )}
+            {info?.files.map((f) => (
+              <div key={f.id} className="pw-row">
+                <span className="flex-1 truncate">{f.fileName}</span>
+                <small>
+                  {info.context.latest?.stagedProjectFileIds.includes(f.id) && '已加载 · '}
+                  {info.context.latest?.readProjectFileIds.includes(f.id)
+                    ? '已读取'
+                    : info.context.latest?.projectFileIds.includes(f.id)
+                      ? '已列入目录'
+                      : '未列入任务'}
+                </small>
+              </div>
+            ))}
+          </div>
         </DialogContent>
       </Dialog>
     </div>
@@ -1734,66 +1881,74 @@ export function MoveDialog({
         if (!v && !busy) close();
       }}
     >
-      <DialogContent className="pw-dialog">
-        <DialogTitle>移动「{title}」</DialogTitle>
-        <DialogDescription>从「{name}」移动到</DialogDescription>
-        <select
-          aria-label="目标项目"
-          disabled={busy || retry}
-          value={target}
-          onChange={(e) => setTarget(e.target.value)}
-        >
-          <option value="" disabled={!from}>
-            {from ? '普通会话' : '选择项目'}
-          </option>
-          {list.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
-            </option>
-          ))}
-        </select>
-        <p>历史消息、摘要、附件和产物会保留，原项目资料不随会话移动。旧沙箱和后台任务将被销毁。</p>
-        <p>
-          原范围 · {from ? (origin ? modeName(origin.memoryMode) : '加载中') : '普通聊天'}。目标范围
-          · {target ? (chosen ? modeName(chosen.memoryMode) : '加载中') : '普通聊天'}。
-        </p>
-        {(!target || chosen) && (
-          <p>
-            {chosen
-              ? rangeText(chosen.memoryMode)
-              : '移出后可与普通聊天和默认项目双向引用，恢复个人记忆读写策略。'}
-          </p>
-        )}
-        {origin?.memoryMode === 'project_only' && (!target || chosen?.memoryMode === 'default') && (
-          <p role="alert">
-            移动后，已有聊天和附件可能被项目外引用。若要保留隔离，请改为新建空白会话。
-          </p>
-        )}
-        {origin?.memoryMode === 'default' && (!target || chosen?.memoryMode === 'default') && (
-          <p>原项目仍可能引用这段历史。</p>
-        )}
-        {!target && from && (
-          <a className="underline" href="/agent">
-            新建普通会话
-          </a>
-        )}
-        {chosen && (
-          <a className="underline" href={'/agent?project=' + target}>
-            在目标项目新建会话
-          </a>
-        )}
-        {retry && (
-          <p role="alert">旧环境清理失败，归属暂未改变。系统将继续尝试，也可以立即重试。</p>
-        )}
-        <DialogFooter>
-          <DialogCancel disabled={busy}>{retry ? '关闭' : '取消'}</DialogCancel>
-          <DialogAction
-            disabled={busy || (!!from && !origin) || (target ? !chosen : !from)}
-            onClick={() => void move()}
-          >
-            {retry ? '重试迁移' : '确认移动'}
-          </DialogAction>
-        </DialogFooter>
+      <DialogContent variant="settings-form">
+        <div className="settings-dialog__form">
+          <DialogTitle>移动「{title}」</DialogTitle>
+          <DialogDescription>从「{name}」移动到</DialogDescription>
+          <div className="settings-dialog__field">
+            <span className="settings-dialog__field-label">目标项目</span>
+            <Select
+              aria-label="目标项目"
+              disabled={busy || retry}
+              value={target}
+              placeholder={from ? '普通会话' : '选择项目'}
+              options={[
+                ...(from ? [{ value: '', label: '普通会话' }] : []),
+                ...list.map((p) => ({ value: p.id, label: p.name })),
+              ]}
+              onValueChange={setTarget}
+            />
+          </div>
+          <div className="settings-dialog__hint-box">
+            <p>历史消息、摘要、附件和产物会保留，原项目资料不随会话移动。旧沙箱和后台任务将被销毁。</p>
+            <p>
+              原范围 · {from ? (origin ? modeName(origin.memoryMode) : '加载中') : '普通聊天'}。目标范围
+              · {target ? (chosen ? modeName(chosen.memoryMode) : '加载中') : '普通聊天'}。
+            </p>
+            {(!target || chosen) && (
+              <p>
+                {chosen
+                  ? rangeText(chosen.memoryMode)
+                  : '移出后可与普通聊天和默认项目双向引用，恢复个人记忆读写策略。'}
+              </p>
+            )}
+            {origin?.memoryMode === 'default' && (!target || chosen?.memoryMode === 'default') && (
+              <p>原项目仍可能引用这段历史。</p>
+            )}
+          </div>
+          {origin?.memoryMode === 'project_only' && (!target || chosen?.memoryMode === 'default') && (
+            <p className="settings-dialog__error-banner" role="alert">
+              移动后，已有聊天和附件可能被项目外引用。若要保留隔离，请改为新建空白会话。
+            </p>
+          )}
+          {!target && from && (
+            <a className="settings-dialog__link self-start text-xs" href="/agent">
+              新建普通会话
+            </a>
+          )}
+          {chosen && (
+            <a
+              className="settings-dialog__link self-start text-xs"
+              href={'/agent?project=' + target}
+            >
+              在目标项目新建会话
+            </a>
+          )}
+          {retry && (
+            <p className="settings-dialog__error-banner" role="alert">
+              旧环境清理失败，归属暂未改变。系统将继续尝试，也可以立即重试。
+            </p>
+          )}
+          <DialogFooter className="settings-dialog__form-footer">
+            <DialogCancel disabled={busy}>{retry ? '关闭' : '取消'}</DialogCancel>
+            <DialogAction
+              disabled={busy || (!!from && !origin) || (target ? !chosen : !from)}
+              onClick={() => void move()}
+            >
+              {retry ? '重试迁移' : '确认移动'}
+            </DialogAction>
+          </DialogFooter>
+        </div>
       </DialogContent>
     </Dialog>
   );
@@ -1809,9 +1964,9 @@ type FileChoice = {
 
 function SaveCopy({ id, item, saved }: { id: string; item: FileChoice; saved: () => void }) {
   const [key] = useState(() => crypto.randomUUID());
-  const [state, setState] = useState('保存为资料');
+  const [state, setState] = useState('保存');
   async function save() {
-    setState('保存中');
+    setState('保存中…');
     try {
       const result = await projects.saveFile(id, {
         sessionId: item.sessionId,
@@ -1828,14 +1983,15 @@ function SaveCopy({ id, item, saved }: { id: string; item: FileChoice; saved: ()
       saved();
     } catch (e) {
       failed(e);
-      setState('重试保存');
+      setState('重试');
     }
   }
   return (
     <button
       type="button"
-      className="pw-action"
-      disabled={state === '保存中' || state === '已保存'}
+      className="pw-source-save-btn"
+      data-saved={state === '已保存' ? 'true' : undefined}
+      disabled={state === '保存中…' || state === '已保存'}
       onClick={() => void save()}
     >
       {state}
@@ -1843,48 +1999,78 @@ function SaveCopy({ id, item, saved }: { id: string; item: FileChoice; saved: ()
   );
 }
 
-const copyNote = (
-  <p className="my-3 text-sm text-text-secondary">
-    保存独立副本，不继承分享链接。外部依赖不会复制，请先导出可独立使用的文件。
-  </p>
-);
+type ArtifactsPage = Awaited<ReturnType<typeof projects.artifacts>>;
 
-function Outputs({ id, saved }: { id: string; saved: () => void }) {
-  const [page, setPage] = useState<Awaited<ReturnType<typeof projects.artifacts>>>();
+function Outputs({
+  id,
+  saved,
+  initialPage,
+  onPageChange,
+}: {
+  id: string;
+  saved: () => void;
+  initialPage?: ArtifactsPage;
+  onPageChange?: (page: ArtifactsPage) => void;
+}) {
+  const [fetchedPage, setFetchedPage] = useState<ArtifactsPage>();
+  const page = initialPage ?? fetchedPage;
   useEffect(() => {
-    void projects.artifacts(id).then(setPage).catch(failed);
-  }, [id]);
+    if (initialPage !== undefined) return;
+    void projects
+      .artifacts(id)
+      .then((res) => {
+        const next = {
+          artifacts: Array.isArray(res?.artifacts) ? res.artifacts : [],
+          nextBefore: res?.nextBefore ?? null,
+        };
+        if (onPageChange) onPageChange(next);
+        else setFetchedPage(next);
+      })
+      .catch(failed);
+  }, [id, initialPage, onPageChange]);
+  const artifacts = page?.artifacts ?? [];
   return (
-    <>
-      {copyNote}
-      {page?.artifacts.length === 0 && <p>暂无可用产物</p>}
-      {page?.artifacts.map((a) => (
-        <div key={a.artifactId} className="pw-row border-b border-border-subtle py-2">
-          <a className="pw-link flex-1" href={'/agent?session=' + a.sessionId}>
-            <FileText />
-            <span className="flex-1 truncate">{a.title}</span>
-            <small>
+    <div className="pw-assets-card">
+      {page === undefined ? (
+        <p className="py-4 text-center text-xs text-text-muted">正在加载…</p>
+      ) : artifacts.length === 0 ? (
+        <p className="py-4 text-center text-xs text-text-muted">暂无可用产物</p>
+      ) : (
+        artifacts.map((a) => (
+          <div key={a.artifactId} className="pw-assets-row">
+            <FileText size={16} className="shrink-0 text-text-secondary" aria-hidden="true" />
+            <a
+              className="min-w-0 flex-1 truncate text-sm text-text-primary"
+              href={'/agent?session=' + a.sessionId}
+            >
+              {a.title}
+            </a>
+            <small className="shrink-0 text-xs text-text-muted">
               {a.reportId ? '报告 · ' : ''}v{a.versionNumber}
             </small>
-          </a>
-          <SaveCopy id={id} item={a} saved={saved} />
-        </div>
-      ))}
+            <SaveCopy id={id} item={a} saved={saved} />
+          </div>
+        ))
+      )}
       {page?.nextBefore && (
         <button
           type="button"
-          className="pw-action"
+          className="pw-assets-add-row justify-center text-xs"
           onClick={() =>
             void projects
               .artifacts(id, page.nextBefore!)
-              .then((p) => setPage({ ...p, artifacts: [...page.artifacts, ...p.artifacts] }))
+              .then((p) => {
+                const next = { ...p, artifacts: [...artifacts, ...p.artifacts] };
+                if (onPageChange) onPageChange(next);
+                else setFetchedPage(next);
+              })
               .catch(failed)
           }
         >
           加载更多产物
         </button>
       )}
-    </>
+    </div>
   );
 }
 
@@ -1910,18 +2096,29 @@ function SourceDialog({
         if (!v) close();
       }}
     >
-      <DialogContent className="pw-dialog">
-        <DialogTitle>从「{session.title}」保存资料</DialogTitle>
-        <DialogDescription>选择会话附件或具体产物版本。</DialogDescription>
-        {copyNote}
-        {rows?.length === 0 && <p>暂无可保存的文件</p>}
-        {rows?.map((f) => (
-          <div className="pw-row" key={f.fileId}>
-            <span className="flex-1 truncate">{f.fileName}</span>
-            <small>{f.versionNumber ? 'v' + f.versionNumber : '附件'}</small>
-            <SaveCopy id={id} item={{ ...f, sessionId: session.id }} saved={saved} />
-          </div>
-        ))}
+      <DialogContent variant="settings-form">
+        <div className="settings-dialog__form">
+          <DialogTitle>保存资料</DialogTitle>
+          <DialogDescription className="truncate">{session.title}</DialogDescription>
+          {rows === undefined ? (
+            <p className="py-3 text-center text-xs text-text-muted">正在加载…</p>
+          ) : rows.length === 0 ? (
+            <p className="py-3 text-center text-xs text-text-muted">暂无可保存的文件</p>
+          ) : (
+            <div className="pw-source-list">
+              {rows.map((f) => (
+                <div className="pw-source-row" key={f.fileId}>
+                  <FileText size={16} className="shrink-0 text-text-secondary" aria-hidden="true" />
+                  <span className="min-w-0 flex-1 truncate">{f.fileName}</span>
+                  <small className="shrink-0 text-xs text-text-muted">
+                    {f.versionNumber ? 'v' + f.versionNumber : '附件'}
+                  </small>
+                  <SaveCopy id={id} item={{ ...f, sessionId: session.id }} saved={saved} />
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       </DialogContent>
     </Dialog>
   );

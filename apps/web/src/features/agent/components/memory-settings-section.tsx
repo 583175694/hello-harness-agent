@@ -13,6 +13,7 @@ import {
   DialogCancel,
   DialogFooter,
 } from '../../../components/ui/dialog';
+import { Select } from '../../../components/ui/select';
 import { toast } from '../../../components/ui/toast';
 import {HistorySettings} from './history-settings';
 import { SettingsSwitch } from './mcp-settings-shared';
@@ -148,20 +149,15 @@ export function MemorySettingsSection({ authUser }: MemorySettingsSectionProps) 
         </button>
         <form className="settings-dialog__form" onSubmit={(e) => void handleSave(e)}>
           <h2 className="settings-dialog__page-heading">{editingId ? '编辑记忆' : '新增记忆'}</h2>
-          <label className="settings-dialog__field">
+          <div className="settings-dialog__field">
             <span className="settings-dialog__field-label">类型</span>
-            <select
-              className="settings-dialog__field-input settings-dialog__field-input--select"
+            <Select
+              aria-label="类型"
               value={form.kind}
-              onChange={(event) => setForm((current) => ({ ...current, kind: event.target.value }))}
-            >
-              {Object.entries(KIND_LABEL).map(([value, label]) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          </label>
+              options={Object.entries(KIND_LABEL).map(([value, label]) => ({ value, label }))}
+              onValueChange={(kind) => setForm((current) => ({ ...current, kind }))}
+            />
+          </div>
           <label className="settings-dialog__field">
             <span className="settings-dialog__field-label">标题</span>
             <input

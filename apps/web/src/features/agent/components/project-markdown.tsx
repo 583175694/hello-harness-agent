@@ -110,9 +110,9 @@ export function MarkdownDialog({
         if (!v && !busy) close();
       }}
     >
-      <DialogContent className="pw-dialog">
+      <DialogContent variant="settings-form" className="pw-markdown-dialog">
         <form
-          className="grid gap-4"
+          className="settings-dialog__form"
           onSubmit={(e) => {
             e.preventDefault();
             void submit();
@@ -123,9 +123,10 @@ export function MarkdownDialog({
             {reply ? '保存到「' + reply.name + '」。' : ''}生成独立的 Markdown
             副本，不复制附件和外部资源。
           </DialogDescription>
-          <label>
-            资料标题
+          <label className="settings-dialog__field">
+            <span className="settings-dialog__field-label">资料标题</span>
             <input
+              className="settings-dialog__field-input"
               autoFocus
               required
               maxLength={120}
@@ -137,9 +138,9 @@ export function MarkdownDialog({
               }}
             />
           </label>
-          <div>
+          <div className="settings-dialog__field">
             <div className="pw-row justify-between">
-              <span>正文</span>
+              <span className="settings-dialog__field-label">正文</span>
               {manual ? (
                 <button type="button" className="pw-action" onClick={() => setPreview(!preview)}>
                   {preview ? '继续编辑' : '预览'}
@@ -162,6 +163,7 @@ export function MarkdownDialog({
               <pre className="pw-text-preview">{text || '暂无内容'}</pre>
             ) : (
               <textarea
+                className="settings-dialog__field-input settings-dialog__field-textarea pw-markdown-textarea"
                 rows={9}
                 aria-label="正文"
                 required
@@ -174,14 +176,14 @@ export function MarkdownDialog({
                 }}
               />
             )}
-            <small>
+            <small className="text-xs text-text-secondary">
               {count.toLocaleString()} / 60,000 字符 · {(bytes / 1024).toFixed(1)} KiB（上限 1 MiB）
             </small>
           </div>
           {(tooLarge || error) && (
             <p role="alert">{tooLarge ? '正文过长，请缩短后保存。' : error}</p>
           )}
-          <DialogFooter>
+          <DialogFooter className="settings-dialog__form-footer">
             <DialogCancel type="button" disabled={busy}>
               取消
             </DialogCancel>

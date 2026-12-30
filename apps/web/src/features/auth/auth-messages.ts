@@ -3,10 +3,6 @@ import { AUTH_ERROR_CODES, type ProblemDetails } from '@harness/agent-protocol';
 /** 登录弹窗 / 表单顶部说明 */
 export const LOGIN_ACCOUNT_INTRO = '使用手机号接收验证码登录。邮箱登录与绑定功能后续开放。';
 
-/** 设置 → 账号区说明 */
-export const ACCOUNT_BINDING_INTRO =
-  '当前仅支持手机号登录。若手机号显示未绑定但您已用手机登录，属正常（登录即验证）。请勿用不同手机号重复注册多个账号。';
-
 const BIND_CONFLICT_EMAIL = `该邮箱已在其他账号注册，无法绑定到当前账号。
 若这是你的邮箱：请退出后改用邮箱登录那个账号，并在该账号的设置中绑定手机。
 若从未注册过：请检查是否输错地址。`;

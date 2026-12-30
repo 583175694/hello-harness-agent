@@ -485,6 +485,15 @@ struct ComposerStackView: View {
             } else if state.mode == "hitl", let approval = state.toolApproval {
                 toolApprovalPanel(approval)
             } else {
+                if !state.followUps.isEmpty {
+                    FollowUpQueuePanelView(items: state.followUps,
+                        onSend: { onPreviewAction(.sendFollowUp(id: $0)) },
+                        onDismiss: { onPreviewAction(.dismissFollowUp(id: $0)) })
+                }
+                ForEach(state.attachmentItems.filter { $0.status == "failed" }) { item in
+                    Button("重试上传 · " + item.fileName) { onPreviewAction(.retryAttachment(item.id)) }
+                        .lineLimit(1)
+                }
                 ComposerSkillChipsView(
                     skills: state.selectedSkills,
                     onRemove: { skill in onPreviewAction(.removeSkill(skill)) }
@@ -532,6 +541,8 @@ struct ComposerStackView: View {
         appToast.show("已将超长文本转为 \(fileName)")
     }
 
+    @State private var sending = false
+
     private func submitCurrentDraft(closeExpanded: Bool = false) {
         if state.attachmentItems.contains(where: { $0.status == "uploading" }) {
             appToast.show("附件上传中，请稍候再发送")
@@ -542,7 +553,9 @@ struct ComposerStackView: View {
             let effort = model?.reasoningOptions.contains(reasoningEffort) == true ? reasoningEffort : nil
             let sentText = draft
             let sentKey = sessionKey
+            sending = true
             onSendComposerText(sentText, model?.id, effort, state.selectedSkills) { accepted in
+                sending = false
                 guard accepted else { return }
                 if draftsBySession[sentKey] == sentText {
                     draftsBySession.removeValue(forKey: sentKey)
@@ -568,7 +581,7 @@ struct ComposerStackView: View {
 
     private var composerPlaceholder: String {
         let running = state.submitting || state.composerTextMode == "steer"
-        if running { return "正在回复，请稍候……" }
+        if running { return "输入后续消息…" }
         switch state.composerTextMode {
         case "clarification": return "回答确认问题以继续……"
         case "disabled": return "正在取消当前任务……"
@@ -576,10 +589,18 @@ struct ComposerStackView: View {
         }
     }
 
+    private var stopWhileTyping: some View {
+        Button { onPreviewAction(.stopRun) } label: {
+            RoundedRectangle(cornerRadius: 3).frame(width: 12, height: 12)
+                .frame(width: HarnessLayout.composerSendSize, height: HarnessLayout.composerSendSize)
+        }.accessibilityLabel("停止当前任务")
+    }
+
     private var expandedComposerOverlay: some View {
         let running = state.submitting || state.composerTextMode == "steer"
         let enabled = state.composerTextMode != "disabled" && state.mode != "hitl" && composerBlock == .none
-        let canSend = enabled && !running && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let stopOnly = running && draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let canSend = enabled && !sending && state.canSubmitText(draft)
         return NavigationStack {
             VStack(spacing: 0) {
                 HStack {
@@ -646,17 +667,18 @@ struct ComposerStackView: View {
                         .disabled(!enabled)
                     }
                     Spacer()
+                    if running && !stopOnly { stopWhileTyping }
                     Button {
-                        if running {
+                        if stopOnly {
                             onPreviewAction(.stopRun)
                         } else if canSend {
                             submitCurrentDraft(closeExpanded: true)
                         }
                     } label: {
-                        let canPress = enabled && (running || canSend)
+                        let canPress = enabled && (stopOnly || canSend)
                         let iconColor = canPress ? HarnessColors.primaryForeground : HarnessColors.muted
                         Group {
-                            if running {
+                            if stopOnly {
                                 RoundedRectangle(cornerRadius: 3)
                                     .fill(iconColor)
                                     .frame(width: 12, height: 12)
@@ -670,7 +692,7 @@ struct ComposerStackView: View {
                         .clipShape(Circle())
                     }
                     .buttonStyle(HarnessPressScaleButtonStyle())
-                    .disabled(!(enabled && (running || canSend)))
+                    .disabled(!(enabled && (stopOnly || canSend)))
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
@@ -683,10 +705,11 @@ struct ComposerStackView: View {
         let running = state.submitting || state.composerTextMode == "steer"
         let enabled = state.composerTextMode != "disabled" && state.mode != "hitl" && composerBlock == .none
         let showModel = state.composerTextMode != "clarification"
-        let canSend = enabled && !running && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let canPressSend = enabled && (running || canSend)
+        let stopOnly = running && draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let canSend = enabled && !sending && state.canSubmitText(draft)
+        let canPressSend = enabled && (stopOnly || canSend)
         let placeholder: String = {
-            if running { return "正在回复，请稍候……" }
+            if running { return "输入后续消息…" }
             switch state.composerTextMode {
             case "clarification": return "回答确认问题以继续……"
             case "disabled": return "正在取消当前任务……"
@@ -760,8 +783,9 @@ struct ComposerStackView: View {
                     .disabled(!enabled)
                 }
 
+                if running && !stopOnly { stopWhileTyping }
                 Button {
-                    if running {
+                    if stopOnly {
                         onPreviewAction(.stopRun)
                     } else if canSend {
                         submitCurrentDraft()
@@ -769,7 +793,7 @@ struct ComposerStackView: View {
                 } label: {
                     Group {
                         let iconColor = canPressSend ? HarnessColors.primaryForeground : HarnessColors.muted
-                        if running {
+                        if stopOnly {
                             RoundedRectangle(cornerRadius: 3)
                                 .fill(iconColor)
                                 .frame(width: 12, height: 12)
@@ -782,7 +806,7 @@ struct ComposerStackView: View {
                     .background(canPressSend ? HarnessColors.primary : HarnessColors.subtle)
                     .clipShape(Circle())
                 }
-                .accessibilityLabel(running ? "停止当前任务" : "发送任务")
+                .accessibilityLabel(running ? (stopOnly ? "停止当前任务" : "追加消息") : "发送任务")
                 .buttonStyle(HarnessPressScaleButtonStyle())
                 .disabled(!canPressSend)
             }

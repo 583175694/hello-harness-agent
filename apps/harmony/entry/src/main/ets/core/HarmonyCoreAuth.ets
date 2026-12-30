@@ -69,7 +69,7 @@ export class HarmonyCoreAuth {
             displayName: user['displayName'] || phone,
             phone: user['phone'] ?? phone,
           };
-          PreviewLocalPreferences.updateAuth(profile, token);
+          PreviewLocalPreferences.updateAuth(profile, token, user['id']);
           resetSharedHarmonySession();
           resolve(profile);
         } catch (_error) {

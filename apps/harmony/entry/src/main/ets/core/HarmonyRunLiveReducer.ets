@@ -38,6 +38,7 @@ export class HarmonyRunLiveReducer {
       userText: userMsg?.content ?? '',
       userAttachments: userMsg?.attachments ?? [],
       assistantText: assistantMsg?.content ?? '',
+      richBlocks: assistantMsg?.metadata?.['blocks'] as Array<Record<string, Object>> | undefined,
       reasoningText: assistantMsg?.reasoning ?? '',
       artifacts: HarmonyRunLiveReducer.artifactsFromMetadata(assistantMsg?.metadata),
       deliveryStatus: activeRun.status.length > 0 ? activeRun.status : 'streaming',
@@ -45,10 +46,22 @@ export class HarmonyRunLiveReducer {
     };
   }
 
+  private mergeRichBlocks(prior: Array<Record<string, Object>> | undefined,
+    incoming: Array<Record<string, Object>> | undefined): Array<Record<string, Object>> {
+    const blocks = new Map<string, Record<string, Object>>();
+    (prior ?? []).concat(incoming ?? []).forEach((block) => {
+      if (block['type'] !== 'tool_activity' || block['status'] !== 'completed') return;
+      const id = `${block['toolCallId'] ?? block['id'] ?? blocks.size}`;
+      if (block['market'] || block['widgets']) blocks.set(id, block);
+    });
+    return Array.from(blocks.values());
+  }
+
   applySnapshot(state: LiveRunStateRow, snapshot: RunSnapshotRow): LiveRunStateRow {
     const terminal = HarmonyRunLiveReducer.isTerminal(snapshot.status);
     let next: LiveRunStateRow = {
       ...state,
+      richBlocks: this.mergeRichBlocks(state.richBlocks, snapshot.blocks),
       assistantText: snapshot.assistantContent && snapshot.assistantContent.length > 0 ?
         snapshot.assistantContent : state.assistantText,
       reasoningText: HarmonyRunLiveReducer.reasoningFromBlocks(snapshot.blocks) || state.reasoningText,
@@ -106,6 +119,10 @@ export class HarmonyRunLiveReducer {
         next.plan = planFromEvent;
       }
       const blocks = payload?.['blocks'] as Array<Record<string, Object>> | undefined;
+      next.richBlocks = this.mergeRichBlocks(state.richBlocks, blocks);
+      if (typeof payload?.['assistantContent'] === 'string' && payload['assistantContent']) {
+        next.assistantText = payload['assistantContent'] as string;
+      }
       const reasoning = HarmonyRunLiveReducer.reasoningFromBlocks(blocks);
       if (reasoning.length > 0) {
         next.reasoningText = reasoning;
@@ -127,6 +144,11 @@ export class HarmonyRunLiveReducer {
     } else if (event.type === 'interrupt.resolved' || event.type === 'interrupt.cancelled') {
       next.composerClarification = undefined;
       next.composerToolApproval = undefined;
+    } else if (event.type === 'tool.completed' && event.payload) {
+      const result = event.payload['result'] as Record<string, Object>;
+      const block: Record<string, Object> = { ...event.payload, type: 'tool_activity', status: 'completed',
+        widgets: result?.['widgets'] ?? event.payload['widgets'], market: result?.['market'] ?? event.payload['market'] };
+      next.richBlocks = this.mergeRichBlocks(state.richBlocks, [block]);
     } else if (event.type === 'tool.started') {
       const toolCallId = event.payload ? `${event.payload['toolCallId'] ?? ''}` : '';
       if (toolCallId.length > 0) {

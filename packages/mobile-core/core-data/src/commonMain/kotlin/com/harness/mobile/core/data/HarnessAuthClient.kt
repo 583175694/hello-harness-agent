@@ -8,6 +8,7 @@ import com.harness.mobile.core.api.ProblemDetails
 import com.harness.mobile.core.auth.SessionCookie
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
+import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
@@ -52,7 +53,15 @@ class HarnessAuthClient internal constructor(
             extractSessionToken(response)
                 ?: error("verify succeeded but Set-Cookie ${SessionCookie.NAME} missing")
         val body: AuthLoginResponse = response.body()
+        check(body.user.id.isNotBlank() && body.user.status == "active") { "账号不可用" }
         return AuthVerifyResult(user = body.user, sessionToken = token)
+    }
+
+    suspend fun currentUser(): com.harness.mobile.core.api.AuthUserView {
+        val base = HarnessAgentHttpClient.normalizeBaseUrl(config.apiBaseUrlProvider())
+        val response = httpClient.get("$base/api/auth/me") { applyAuth() }
+        if (!response.status.isSuccess()) throwApiProblem(response)
+        return response.body<AuthLoginResponse>().user
     }
 
     suspend fun logout() {

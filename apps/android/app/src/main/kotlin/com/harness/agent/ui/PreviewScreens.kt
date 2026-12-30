@@ -285,6 +285,7 @@ fun PreviewChatShellScreen(
         onOpenDrawer = { viewModel.setDrawerOpen(true) },
         onCloseDrawer = { viewModel.setDrawerOpen(false) },
         onRefreshDrawer = { viewModel.refreshDrawerSessions() },
+        onReconnect = { viewModel.onNetworkRestored() },
         onNewConversation = {
             if (!viewModel.startNewConversation(state.sessionDrawer.draftTitle)) {
                 toast.show("已在新对话中")
@@ -321,6 +322,7 @@ fun PreviewChatShellScreen(
             }
             onOpenArtifactReader(target)
         },
+        onReply = if (viewModel.coreEngineActive) viewModel::replyAction else null,
         onPreviewAction = viewModel::applyPreviewAction,
         onRefreshWorkbench =
             if (viewModel.coreEngineActive) {
@@ -468,6 +470,7 @@ private fun PreviewChatShellLayout(
     onOpenDrawer: () -> Unit,
     onCloseDrawer: () -> Unit,
     onRefreshDrawer: () -> Unit,
+    onReconnect: () -> Unit = {},
     onNewConversation: () -> Unit = {},
     newConversationEnabled: Boolean = true,
     onSelectSession: (String) -> Unit,
@@ -482,6 +485,7 @@ private fun PreviewChatShellLayout(
     onLoadDemoFixture: () -> Unit = {},
     onOpenReportReader: (title: String, markdown: String) -> Unit,
     onOpenArtifactReader: (ReaderTarget) -> Unit,
+    onReply: ((String, String) -> Unit)? = null,
     onPreviewAction: (PreviewUiAction) -> Unit = {},
     onRefreshWorkbench: () -> Unit = {},
     onLoadOlderMessages: () -> Unit = {},
@@ -596,7 +600,7 @@ private fun PreviewChatShellLayout(
                     if (!serviceBannerDismissed && state.chrome.serviceState != "ready") {
                         ServiceBanner(
                             serviceState = state.chrome.serviceState,
-                            onRetry = { serviceBannerDismissed = false },
+                            onRetry = { serviceBannerDismissed = false; onReconnect() },
                             onDismiss = { serviceBannerDismissed = true },
                         )
                     }
@@ -637,6 +641,11 @@ private fun PreviewChatShellLayout(
                                         key = { item -> item.id },
                                     ) { item ->
                                         ConversationTurnRow(
+                                            richParts = state.richReplies[item.id].orEmpty(),
+                                            onReply = onReply?.takeIf { com.harness.agent.ui.chat.isPersistedReply(item.id) },
+                                            canRegenerate = onReply != null && com.harness.agent.ui.chat.canRegenerateReply(
+                                                item.id, conversation.lastOrNull()?.id, state.composer.submitting,
+                                            ),
                                             item = item,
                                             previewReduceMotion = previewReduceMotion,
                                             onOpenWorkbenchStep = onOpenWorkbenchFromProcess,

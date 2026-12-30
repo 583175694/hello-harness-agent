@@ -159,10 +159,11 @@ object SessionSnapshotProjector {
         return if (blocks.isNotEmpty()) {
             val presentation = AssistantPresentation.presentAssistantBlocks(blocks)
             val deliveryStatus = message.deliveryStatus ?: "completed"
+            val body = (presentation.pendingText + presentation.finalText).ifBlank { message.content }
             MobileConversationLine(
                 id = message.id,
                 kind = "assistant",
-                content = presentation.pendingText + presentation.finalText,
+                content = body,
                 deliveryStatus = deliveryStatus,
                 pendingText = presentation.pendingText.ifBlank { null },
                 finalText = presentation.finalText.ifBlank { null },
@@ -173,6 +174,7 @@ object SessionSnapshotProjector {
                         .joinToString("") { it.content }
                         .ifBlank { message.reasoning },
                 process = presentation.process,
+                richParts = RichMessageProjector.project(body, blocks, deliveryStatus == "streaming"),
                 artifacts = presentation.artifacts,
             )
         } else {
@@ -184,6 +186,7 @@ object SessionSnapshotProjector {
                 finalText = message.content.ifBlank { null },
                 reasoning = message.reasoning,
                 process = processBlocks(message.metadata),
+                richParts = RichMessageProjector.project(message.content, blocks, message.deliveryStatus == "streaming"),
                 artifacts = processArtifacts(message.metadata),
             )
         }

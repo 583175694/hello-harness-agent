@@ -13,6 +13,7 @@ export type PreviewUiActionKind =
   | 'rejectTools'
   | 'addSkill'
   | 'addAttachment'
+  | 'retryAttachment'
   | 'removeAttachment';
 
 export interface PreviewUiAction {

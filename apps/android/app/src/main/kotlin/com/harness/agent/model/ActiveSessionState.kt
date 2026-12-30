@@ -5,6 +5,7 @@ data class ActiveSessionState(
     val scenarioId: String = "empty-landing",
     val title: String = "新对话",
     val conversation: List<ConversationItem> = emptyList(),
+    val richReplies: Map<String, List<com.harness.mobile.core.api.MobileRichPart>> = emptyMap(),
     val composer: ComposerState = ComposerState(),
     val chrome: ChromeState = ChromeState(),
     val problemTitle: String? = null,

@@ -89,6 +89,8 @@ interface HarnessMobileEngine {
 
     suspend fun cancelActiveRun(): Result<Unit>
 
+    suspend fun replyAction(messageId: String, action: String, modelId: String?, reasoningEffort: String?): Result<Unit>
+
     suspend fun sendPendingInput(inputId: String): Result<Unit>
 
     /** Run 进行中：将队列项 promote 为 steer（`POST …/pending-inputs/:id/steer`）。 */

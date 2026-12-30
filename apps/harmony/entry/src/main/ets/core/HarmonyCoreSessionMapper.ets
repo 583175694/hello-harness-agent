@@ -1,3 +1,4 @@
+import { richParts } from './RichMessage';
 import { PreviewSessionState } from '../preview/PreviewFixtureLoader';
 import { ChatLine, SessionDrawerRow, UserAttachmentRow, emptyWorkbench, parseComposer } from '../preview/PreviewModels';
 import { FileRefRow, LiveRunStateRow, SessionSummaryRow } from './HarmonyCoreTypes';
@@ -61,6 +62,7 @@ export class HarmonyCoreSessionMapper {
       id: live.assistantMessageId.length > 0 ? `message:${live.assistantMessageId}` : `live:${live.runId}:assistant`,
       role: 'assistant',
       text: live.assistantText,
+      richParts: richParts(live.assistantText, live.richBlocks, !HarmonyRunLiveReducerIsTerminal(live.deliveryStatus)),
       process: live.reasoningText !== undefined && live.reasoningText.length > 0 ? [{
         kind: 'reasoning',
         id: `${live.runId}-reasoning`,

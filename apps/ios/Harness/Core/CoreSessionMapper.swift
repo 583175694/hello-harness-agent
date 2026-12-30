@@ -169,10 +169,21 @@ enum CoreSessionMapper {
                     : PlanFixture(explanation: corePlan.explanation, steps: steps, initialExpanded: false)
         }
 
+        var replies: [String: [ReplyPart]] = [:]
+        for line in snapshot?.conversation ?? [] where !line.richParts.isEmpty {
+            replies[line.id] = line.richParts.map { part in
+                let points = part.points.map { p in
+                    ReplyPoint(label: p.label, value: p.value, open: p.open, high: p.high, low: p.low, detail: p.detail)
+                }
+                return ReplyPart(text: part.text, title: part.title, detail: part.detail, toolID: part.toolCallId,
+                                 bars: part.bars, points: points)
+            }
+        }
         return ActiveSessionState(
             scenarioId: snapshot?.sessionId ?? "core-landing",
             title: snapshot?.title ?? "新对话",
             conversation: conversation,
+            richReplies: replies,
             chrome: chrome,
             problemTitle: problem?.title,
             problemDetail: problem?.detail,

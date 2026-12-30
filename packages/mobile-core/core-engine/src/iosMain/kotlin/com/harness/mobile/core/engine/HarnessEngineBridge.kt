@@ -57,6 +57,8 @@ class HarnessEngineBridge(
             }
     }
 
+    fun clearLastProblem() { engine.clearLastProblem() }
+
     fun refreshReadiness(onComplete: (Boolean, String?) -> Unit) {
         scope.launch {
             val result = engine.refreshReadiness()
@@ -288,6 +290,10 @@ class HarnessEngineBridge(
 
     fun cancelActiveRun() {
         scope.launch { engine.cancelActiveRun() }
+    }
+
+    fun replyAction(messageId: String, action: String, modelId: String?, reasoningEffort: String?, onComplete: (Boolean) -> Unit) {
+        scope.launch { onComplete(engine.replyAction(messageId, action, modelId, reasoningEffort).isSuccess) }
     }
 
     fun sendPendingInput(inputId: String) {

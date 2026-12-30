@@ -52,7 +52,13 @@ final class PreviewAppPreferences {
         didSet { persistAuth() }
     }
 
-    var isLoggedIn: Bool { authProfile != nil }
+    var isLoggedIn: Bool {
+        #if CORE_PORT
+        return authProfile != nil && CoreServices.cookieHeader() != nil
+        #else
+        return authProfile != nil
+        #endif
+    }
 
     var mcpServers: [PreviewMcpServer]
     var memoryEntries: [PreviewMemoryEntry]

@@ -162,7 +162,7 @@ export class CoreAgentSessionPort implements AgentSessionPort {
 
   async sendPendingInput(inputId: string): Promise<void> {
     const active = this.sessionState.sessionDrawer.sessions.find((s) => s.active);
-    if (active?.running) {
+    if (this.sessionState.composer.composerTextMode === 'steer' || active?.running) {
       await this.core.promotePendingInput(inputId);
       return;
     }

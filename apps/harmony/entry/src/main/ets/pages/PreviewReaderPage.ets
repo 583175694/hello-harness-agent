@@ -1,3 +1,5 @@
+import { webview } from '@kit.ArkWeb';
+import { readerUrl, isHtmlPreview, allowPreviewNavigation } from '../core/ReaderPreview';
 import { router } from '@kit.ArkUI';
 import { util } from '@kit.ArkTS';
 import { fileIo } from '@kit.CoreFileKit';
@@ -13,7 +15,7 @@ import { PreviewLocalPreferences } from '../preview/PreviewLocalPreferences';
 import { HarnessAgentHttp } from '../core/HarnessAgentHttp';
 import { getSharedHarmonyMobileEngine } from '../core/CoreAgentSessionPort';
 
-type ReaderStatus = 'loading' | 'empty' | 'error' | 'unsupported' | 'text' | 'image' | 'binary';
+type ReaderStatus = 'html' | 'loading' | 'empty' | 'error' | 'unsupported' | 'text' | 'image' | 'binary';
 
 interface ArtifactReaderContent {
   artifactId?: string;
@@ -44,6 +46,8 @@ struct PreviewReaderPage {
   @State imageScale: number = 1;
   @State imageOffsetX: number = 0;
   @State imageOffsetY: number = 0;
+  private webController: webview.WebviewController = new webview.WebviewController();
+  private htmlUrl: string = '';
   private gestureScale: number = 1;
   private gestureOffsetX: number = 0;
   private gestureOffsetY: number = 0;
@@ -78,7 +82,16 @@ struct PreviewReaderPage {
     this.themeDark = PreviewLocalPreferences.themeDark;
   }
 
+  private openHtml(): void {
+    this.htmlUrl = readerUrl(HarnessAgentHttp.baseUrl(), this.artifactId, this.fileId);
+    this.status = this.htmlUrl ? 'html' : 'unsupported';
+  }
+
   private async loadArtifact(): Promise<void> {
+    if (isHtmlPreview(this.fileName, this.fileKind, this.mediaType)) {
+      this.openHtml();
+      return;
+    }
     this.status = 'loading';
     const engine = getSharedHarmonyMobileEngine();
     try {
@@ -111,8 +124,8 @@ struct PreviewReaderPage {
       this.status = 'image';
       return;
     }
-    if (contentType.indexOf('html') >= 0 || kind === 'html') {
-      this.status = 'unsupported';
+    if (isHtmlPreview(this.title, kind, contentType)) {
+      this.openHtml();
       return;
     }
     if (contentType.startsWith('text/') || contentType.indexOf('json') >= 0 ||
@@ -256,6 +269,32 @@ struct PreviewReaderPage {
               this.statePanel('暂不支持内联预览', '可下载后用系统应用打开。', '下载并打开', () => {
                 void this.downloadAndShare();
               })
+            } else if (this.status === 'html') {
+              Web({ src: 'about:blank', controller: this.webController })
+                .width('100%')
+                .layoutWeight(1)
+                .javaScriptAccess(true)
+                .fileAccess(false)
+                .domStorageAccess(false)
+                .onControllerAttached(() => {
+                  const cookie = HarnessAgentHttp.cookieHeader();
+                  try {
+                    if (!cookie) { this.status = 'unsupported'; return; }
+                    this.webController.loadUrl(this.htmlUrl, [{ headerKey: 'Cookie', headerValue: cookie }]);
+                  } catch (_error) {
+                    this.status = 'unsupported';
+                  }
+                })
+                .onLoadIntercept((event) => {
+                  if (!event || !event.data.isMainFrame()) return false;
+                  return !allowPreviewNavigation(this.htmlUrl, event.data.getRequestUrl());
+                })
+                .onErrorReceive((event) => {
+                  if (event?.request.isMainFrame()) this.status = 'unsupported';
+                })
+                .onHttpErrorReceive((event) => {
+                  if (event?.request.isMainFrame()) this.status = 'unsupported';
+                })
             } else if (this.status === 'image') {
               Stack({ alignContent: Alignment.Center }) {
                 Image(this.payload)

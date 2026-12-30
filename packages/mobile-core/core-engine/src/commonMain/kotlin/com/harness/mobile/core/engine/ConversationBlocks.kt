@@ -224,6 +224,13 @@ internal object ConversationBlocks {
             return insertOrdered(blocks, block)
         }
 
+        val result = payload["result"] as? JsonObject
+        val widgets = result?.get("widgets") ?: payload["widgets"]
+        val market = result?.get("market") ?: payload["market"]
+        if (index < 0 && eventType == "tool.completed" && (widgets != null || market != null)) {
+            val started = applyToolActivityEvent(blocks, "tool.started", JsonObject(payload - "input"))
+            return applyToolActivityEvent(started, eventType, payload)
+        }
         if (index < 0) return blocks
 
         val status =
@@ -248,6 +255,10 @@ internal object ConversationBlocks {
                     block.forEach { (key, value) -> put(key, value) }
                     put("status", status)
                     put("summary", nextSummary)
+                    if (status == "completed") {
+                        widgets?.let { put("widgets", it) }
+                        market?.let { put("market", it) }
+                    }
                     payload["completedAt"]?.jsonPrimitive?.content?.let { put("completedAt", it) }
                     payload["durationMs"]?.jsonPrimitive?.longOrNull?.let { put("durationMs", it) }
                 }

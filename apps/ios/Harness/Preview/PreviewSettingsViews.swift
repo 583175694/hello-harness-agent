@@ -1038,8 +1038,10 @@ struct PreviewReportReaderView: View {
                     }
                 case .image(let data):
                     ZoomableReaderImage(data: data)
-                case .html(let html):
-                    ReaderHtmlWebView(html: html)
+                case .html(let url):
+                    ReaderHtmlWebView(url: url) {
+                        state = .error("网页加载失败，请下载后打开。")
+                    }.id(url)
                 }
             }
         }
@@ -1051,6 +1053,10 @@ struct PreviewReportReaderView: View {
     private func load() async {
         guard let target else {
             state = markdown.isEmpty ? .empty : .text(markdown)
+            return
+        }
+        if target.isHTML, let url = target.readerURL {
+            state = .html(url)
             return
         }
         guard let loadPreview else {
@@ -1125,7 +1131,7 @@ enum ReaderContentState: Equatable {
     case unsupported(String)
     case text(String)
     case image(Data)
-    case html(String)
+    case html(URL)
 }
 
 private extension ReaderPreviewContent {
@@ -1138,7 +1144,8 @@ private extension ReaderPreviewContent {
         }
         if type.hasPrefix("image/") || kind == "image" { return .image(bytes) }
         if type.contains("html") || kind == "html" {
-            return .html(String(data: bytes, encoding: .utf8) ?? "")
+            guard let url = target.readerURL else { return .unsupported("缺少预览地址，请下载后查看。") }
+            return .html(url)
         }
         if type.hasPrefix("text/") || type.contains("json") || ["markdown", "json", "text"].contains(kind) {
             return .text(String(data: bytes, encoding: .utf8) ?? "")
@@ -1147,28 +1154,80 @@ private extension ReaderPreviewContent {
     }
 }
 
-private struct ReaderHtmlWebView: UIViewRepresentable {
-    let html: String
-
-    final class Coordinator {
-        var lastLoadedHtml: String?
+extension ReaderTarget {
+    var isHTML: Bool {
+        fileKind.lowercased() == "html" || mediaType.lowercased().contains("html") ||
+            ["htm", "html"].contains((fileName as NSString).pathExtension.lowercased())
     }
 
-    func makeCoordinator() -> Coordinator { Coordinator() }
+    var readerURL: URL? {
+        let artifact = !(artifactId ?? "").isEmpty
+        guard let id = artifact ? artifactId : fileId, !id.isEmpty, id != ".", id != "..",
+              id.range(of: #"^[a-zA-Z0-9_.-]+$"#, options: .regularExpression) != nil,
+              let base = URL(string: HarnessAgentEndpoints.apiBaseURL) else { return nil }
+        return base.appendingPathComponent("api/agent").appendingPathComponent(artifact ? "artifacts" : "files")
+            .appendingPathComponent(id).appendingPathComponent("preview")
+    }
+}
+
+private struct ReaderHtmlWebView: UIViewRepresentable {
+    let url: URL
+    let failed: () -> Void
+
+    final class Coordinator: NSObject, WKNavigationDelegate {
+        let url: URL
+        let failed: () -> Void
+        init(url: URL, failed: @escaping () -> Void) {
+            self.url = url
+            self.failed = failed
+        }
+
+        func webView(_ view: WKWebView, decidePolicyFor action: WKNavigationAction,
+                     decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+            let destination = action.request.url?.absoluteString.components(separatedBy: "#").first
+            decisionHandler(destination == url.absoluteString && action.targetFrame?.isMainFrame == true ? .allow : .cancel)
+        }
+
+        func webView(_ view: WKWebView, decidePolicyFor response: WKNavigationResponse,
+                     decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+            guard let http = response.response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+                  response.canShowMIMEType else {
+                decisionHandler(.cancel)
+                failed()
+                return
+            }
+            decisionHandler(.allow)
+        }
+
+        func webView(_ view: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+            if (error as NSError).code != NSURLErrorCancelled { failed() }
+        }
+        func webView(_ view: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+            if (error as NSError).code != NSURLErrorCancelled { failed() }
+        }
+        func webViewWebContentProcessDidTerminate(_ view: WKWebView) { failed() }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(url: url, failed: failed) }
 
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
-        let webView = WKWebView(frame: .zero, configuration: config)
-        webView.isOpaque = false
-        webView.backgroundColor = .clear
-        webView.scrollView.backgroundColor = .clear
-        return webView
+        config.websiteDataStore = .nonPersistent()
+        config.preferences.javaScriptCanOpenWindowsAutomatically = false
+        let view = WKWebView(frame: .zero, configuration: config)
+        view.navigationDelegate = context.coordinator
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+        #if CORE_PORT
+        request.setValue(CoreServices.cookieHeader(), forHTTPHeaderField: "Cookie")
+        #endif
+        view.load(request)
+        return view
     }
 
-    func updateUIView(_ webView: WKWebView, context: Context) {
-        guard context.coordinator.lastLoadedHtml != html else { return }
-        context.coordinator.lastLoadedHtml = html
-        webView.loadHTMLString(html, baseURL: nil)
+    func updateUIView(_ view: WKWebView, context: Context) {}
+    static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) {
+        view.navigationDelegate = nil
+        view.stopLoading()
     }
 }
 

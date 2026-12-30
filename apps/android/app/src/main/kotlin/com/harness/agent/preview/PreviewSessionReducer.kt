@@ -29,6 +29,7 @@ object PreviewSessionReducer {
             is PreviewUiAction.AddSkill -> addSkill(state, action.skill)
             is PreviewUiAction.RemoveSkill -> removeSkill(state, action.skill)
             is PreviewUiAction.AddAttachment -> addAttachment(state, action.fileName)
+            is PreviewUiAction.RetryAttachment -> state
             is PreviewUiAction.RemoveAttachment -> removeAttachment(state, action.fileId)
         }
 

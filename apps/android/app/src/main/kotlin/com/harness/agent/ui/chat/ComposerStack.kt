@@ -13,6 +13,7 @@ import androidx.compose.foundation.content.hasMediaType
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -83,6 +84,7 @@ import com.harness.agent.model.ClarificationFixture
 import com.harness.agent.model.ComposerModelOption
 import com.harness.agent.model.ComposerSkillOption
 import com.harness.agent.model.ComposerState
+import com.harness.agent.model.canSubmitText
 import com.harness.agent.model.PREVIEW_COMPOSER_MODELS
 import com.harness.agent.model.ToolApprovalFixture
 import com.harness.agent.preview.PreviewComposerBlockKind
@@ -193,6 +195,18 @@ fun ComposerStack(
                             )
                         }
                     else -> {
+                        if (state.followUps.isNotEmpty()) {
+                            FollowUpQueuePanel(
+                                items = state.followUps,
+                                modifier = Modifier.heightIn(max = 144.dp).verticalScroll(rememberScrollState()),
+                                onSend = { onPreviewAction(PreviewUiAction.SendFollowUp(it)) },
+                                onDismiss = { onPreviewAction(PreviewUiAction.DismissFollowUp(it)) },
+                            )
+                        }
+                        state.attachmentItems.filter { it.status == "failed" }.forEach { item ->
+                            Text("重试上传 · ${item.fileName}", color = colors.primary, maxLines = 1,
+                                modifier = Modifier.clickable { onPreviewAction(PreviewUiAction.RetryAttachment(item.id)) })
+                        }
                         ComposerSkillChips(
                             skills = state.selectedSkills,
                             onRemoveSkill = { skill -> onPreviewAction(PreviewUiAction.RemoveSkill(skill)) },
@@ -496,7 +510,7 @@ private fun ComposerInputRow(
     val enabled = state.composerTextMode != "disabled" && state.mode != "hitl" && !inputBlocked
     val placeholder =
         if (running) {
-            "正在回复，请稍候……"
+            "输入后续消息…"
         } else {
             when (state.composerTextMode) {
                 "clarification" -> "回答确认问题以继续……"
@@ -565,14 +579,17 @@ private fun ComposerInputRow(
         }
 
     val currentText = textFieldState.text.toString()
-    val canSend = enabled && !running && currentText.isNotBlank()
-    val canPressSend = enabled && (running || canSend)
+    var sending by remember(sessionKey) { mutableStateOf(false) }
+    val canSend = enabled && !sending && state.canSubmitText(currentText)
+    val stopOnly = running && currentText.isBlank()
+    val canPressSend = enabled && (stopOnly || canSend)
 
     fun triggerSubmit(closeExpanded: Boolean = false) {
         when {
-            running -> onPreviewAction(PreviewUiAction.StopRun)
+            stopOnly -> onPreviewAction(PreviewUiAction.StopRun)
             canSend -> {
                 onDismissKeyboard()
+                sending = true
                 val submittedText = textFieldState.text.toString()
                 onPreviewAction(
                     PreviewUiAction.SendComposerText(
@@ -581,7 +598,8 @@ private fun ComposerInputRow(
                         reasoningEffort = reasoningEffort,
                         skillNames = state.selectedSkills,
                         onResult = { ok ->
-                            if (ok && textFieldState.text.toString() == submittedText) {
+                            sending = false
+                            if (ok && previousSessionKey == sessionKey && textFieldState.text.toString() == submittedText) {
                                 textFieldState.setTextAndPlaceCursorAtEnd("")
                                 draftsBySession = draftsBySession - sessionKey
                                 if (closeExpanded) {
@@ -683,8 +701,11 @@ private fun ComposerInputRow(
                             modifier = Modifier.defaultMinSize(minHeight = HarnessLayout.composerPlusSize),
                         )
                         Spacer(modifier = Modifier.weight(1f))
+                        if (running && !stopOnly) {
+                            ComposerSendButton(true, false, enabled, enabled) { onPreviewAction(PreviewUiAction.StopRun) }
+                        }
                         ComposerSendButton(
-                            running = running,
+                            running = stopOnly,
                             canSend = canSend,
                             canPressSend = canPressSend,
                             enabled = enabled,
@@ -785,8 +806,11 @@ private fun ComposerInputRow(
                     enabled = enabled,
                     modifier = Modifier.defaultMinSize(minHeight = HarnessLayout.composerPlusSize),
                 )
+                if (running && !stopOnly) {
+                    ComposerSendButton(true, false, enabled, enabled) { onPreviewAction(PreviewUiAction.StopRun) }
+                }
                 ComposerSendButton(
-                    running = running,
+                    running = stopOnly,
                     canSend = canSend,
                     canPressSend = canPressSend,
                     enabled = enabled,

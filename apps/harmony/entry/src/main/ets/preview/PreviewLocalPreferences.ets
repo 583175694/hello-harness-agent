@@ -51,7 +51,37 @@ export class PreviewLocalPreferences {
     return PreviewComposerBlockKind.NONE;
   }
 
-  static updateAuth(profile: PreviewAuthProfile | null, token: string = ''): void {
+  private static owner: string = '';
+  private static expiredOwner: string = '';
+  private static expiredDraft: string = '';
+
+  static expire(): void {
+    const owner = PreviewLocalPreferences.owner;
+    PreviewLocalPreferences.updateAuth(null);
+    PreviewLocalPreferences.expiredOwner = owner;
+  }
+
+  static saveExpiredDraft(text: string): void {
+    if (PreviewLocalPreferences.expiredOwner && !PreviewLocalPreferences.isLoggedIn) {
+      PreviewLocalPreferences.expiredDraft = text;
+    }
+  }
+
+  static takeRestoredDraft(): string {
+    if (!PreviewLocalPreferences.isLoggedIn) return '';
+    const text = PreviewLocalPreferences.expiredOwner === PreviewLocalPreferences.owner ?
+      PreviewLocalPreferences.expiredDraft : '';
+    PreviewLocalPreferences.expiredDraft = '';
+    PreviewLocalPreferences.expiredOwner = '';
+    return text;
+  }
+
+  static updateAuth(profile: PreviewAuthProfile | null, token: string = '', owner: string = ''): void {
+    if (!profile || owner !== PreviewLocalPreferences.expiredOwner) {
+      PreviewLocalPreferences.expiredOwner = '';
+      PreviewLocalPreferences.expiredDraft = '';
+    }
+    PreviewLocalPreferences.owner = owner;
     PreviewLocalPreferences.authGeneration++;
     PreviewLocalPreferences.sessionToken = profile === null ? '' : token;
     PreviewLocalPreferences.authProfile = profile;

@@ -107,15 +107,13 @@ fun PreviewReportReaderScreen(
         val artifactTarget = target ?: return@LaunchedEffect
         when (
             ArtifactPreviewCapability.resolve(
-                artifactTarget.fileKind,
+                if (isHtmlFile(artifactTarget.fileName)) "html" else artifactTarget.fileKind,
                 artifactTarget.mediaType,
                 artifactTarget.fileName,
             )
         ) {
             ArtifactPreviewMode.RemoteAuthenticatedUrl -> {
-                val url =
-                    artifactTarget.artifactId?.let { resolveArtifactPreviewUrl(preferences.apiBaseUrl, it) }
-                        ?: artifactTarget.fileId?.let { resolveAgentFilePreviewUrl(preferences.apiBaseUrl, it) }
+                val url = artifactTarget.readerUrl(preferences.apiBaseUrl)
                 state =
                     if (url.isNullOrBlank()) {
                         ReaderContentState.Unsupported("无法构造预览地址，请下载后查看。")
@@ -133,7 +131,12 @@ fun PreviewReportReaderScreen(
         val result = loadPreview(artifactTarget)
         state =
             result.fold(
-                onSuccess = { content -> content.toReaderState(artifactTarget) },
+                onSuccess = { content ->
+                    val url = artifactTarget.readerUrl(preferences.apiBaseUrl)
+                    if (content.contentType.contains("html", ignoreCase = true) && url != null) {
+                        ReaderContentState.AuthenticatedUrl(url)
+                    } else content.toReaderState(artifactTarget)
+                },
                 onFailure = { failure -> ReaderContentState.Error(failure.readerMessage()) },
             )
     }
@@ -222,6 +225,7 @@ fun PreviewReportReaderScreen(
                 is ReaderContentState.AuthenticatedUrl ->
                     AuthenticatedHtmlWebView(
                         url = current.url,
+                        onFailure = { state = ReaderContentState.Error("网页加载失败，请下载后打开。") },
                         cookieHeader = preferences.sessionCookieHeaderProvider(),
                         modifier = Modifier.fillMaxSize().padding(vertical = 8.dp),
                     )
@@ -234,10 +238,11 @@ fun PreviewReportReaderScreen(
 private fun AuthenticatedHtmlWebView(
     url: String,
     cookieHeader: String?,
+    onFailure: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val canvasColor = LocalHarnessColors.current.canvas
-    val baseUri = remember(url) { Uri.parse(url) }
+    val fail by androidx.compose.runtime.rememberUpdatedState(onFailure)
     var lastLoadedUrl by remember { mutableStateOf<String?>(null) }
     AndroidView(
         modifier = modifier,
@@ -257,7 +262,15 @@ private fun AuthenticatedHtmlWebView(
                             request: android.webkit.WebResourceRequest?,
                         ): Boolean {
                             val target = request?.url ?: return true
-                            return target.host != baseUri.host || target.scheme != baseUri.scheme
+                            return !allowsReaderNavigation(url, target.toString())
+                        }
+
+                        override fun onReceivedError(view: WebView, request: android.webkit.WebResourceRequest, error: android.webkit.WebResourceError) {
+                            if (request.isForMainFrame && request.url.toString() == url) fail()
+                        }
+
+                        override fun onReceivedHttpError(view: WebView, request: android.webkit.WebResourceRequest, response: android.webkit.WebResourceResponse) {
+                            if (request.isForMainFrame && request.url.toString() == url) fail()
                         }
                     }
             }
@@ -281,6 +294,18 @@ private fun AuthenticatedHtmlWebView(
         },
     )
 }
+
+internal fun ReaderTarget.readerUrl(base: String): String? {
+    val artifact = !artifactId.isNullOrBlank()
+    val id = (if (artifact) artifactId else fileId) ?: return null
+    if (id == "." || id == ".." || !id.matches(Regex("[A-Za-z0-9_.-]+"))) return null
+    return if (artifact) resolveArtifactPreviewUrl(base, id) else resolveAgentFilePreviewUrl(base, id)
+}
+
+internal fun isHtmlFile(name: String) = name.endsWith(".html", true) || name.endsWith(".htm", true)
+
+internal fun allowsReaderNavigation(preview: String, target: String): Boolean =
+    target.substringBefore('#') == preview.substringBefore('#')
 
 internal fun ArtifactPreviewPayload.toReaderState(target: ReaderTarget): ReaderContentState {
     val resolvedType = contentType.ifBlank { target.mediaType }

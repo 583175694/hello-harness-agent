@@ -156,6 +156,7 @@ export interface RunStreamEventRow {
 }
 
 export interface LiveRunStateRow {
+  richBlocks?: Array<Record<string, Object>>;
   sessionId: string;
   runId: string;
   userMessageId: string;

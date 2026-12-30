@@ -33,6 +33,7 @@ enum PreviewSessionReducer {
             return removeSkill(state: state, skill: skill)
         case .addAttachment(let fileName):
             return addAttachment(state: state, fileName: fileName)
+        case .retryAttachment: return state
         case .removeAttachment(let fileId):
             return removeAttachment(state: state, fileId: fileId)
         }

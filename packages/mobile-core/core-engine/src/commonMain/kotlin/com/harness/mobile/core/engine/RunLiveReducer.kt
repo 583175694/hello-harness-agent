@@ -260,6 +260,7 @@ class RunLiveReducer {
                 reasoning = reasoningFallback,
                 reasoningStreaming = streaming && presentation.process.any { it.kind == "reasoning" && it.streaming },
                 process = presentation.process,
+                richParts = RichMessageProjector.project(bodyText, state.blocks, inProgress),
                 artifacts = presentation.artifacts,
             ),
         )

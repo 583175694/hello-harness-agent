@@ -299,6 +299,10 @@ class PreviewSessionViewModel(
         const val MAX_ATTACHMENT_BYTES = 20L * 1024L * 1024L
     }
 
+    fun replyAction(id: String, action: String) {
+        viewModelScope.launch { port.replyAction(id, action) }
+    }
+
     fun applyPreviewAction(action: PreviewUiAction) {
         when {
             isCorePort && action is PreviewUiAction.AddSkill ->
@@ -340,6 +344,8 @@ class PreviewSessionViewModel(
                 viewModelScope.launch {
                     port.cancelPendingInput(action.id)
                 }
+            isCorePort && action is PreviewUiAction.RetryAttachment ->
+                viewModelScope.launch { port.retryComposerAttachment(action.id) }
             isCorePort && action is PreviewUiAction.RemoveAttachment ->
                 port.removeComposerAttachment(action.fileId)
             else -> {
@@ -447,23 +453,27 @@ class PreviewSessionViewModel(
             }
     }
 
+    private val recovery = RecoveryLifecycle()
+
     fun onAppBackground() {
-        if (previewPort != null) return
-        port.onAppBackground()
+        recovery.background()
+        if (previewPort == null) port.onAppBackground()
     }
 
     fun onAppForeground() {
-        if (previewPort != null) return
-        viewModelScope.launch {
-            port.onAppForeground()
-        }
+        recovery.foreground()
+        resumeSession(refreshReadiness = false)
     }
 
-    fun onNetworkRestored() {
+    fun onNetworkRestored() = resumeSession(refreshReadiness = true)
+
+    private fun resumeSession(refreshReadiness: Boolean) {
         if (previewPort != null) return
+        val epoch = recovery.activeEpoch ?: return
         viewModelScope.launch {
-            port.refreshReadiness()
+            if (epoch != recovery.activeEpoch) return@launch
             port.onAppForeground()
+            if (refreshReadiness && epoch == recovery.activeEpoch) port.refreshReadiness()
         }
     }
 
@@ -523,4 +533,14 @@ class PreviewSessionViewModel(
             }
         }
     }
+}
+
+// Reject network callbacks queued before an intervening background transition.
+internal class RecoveryLifecycle {
+    private var epoch = 0L
+    var activeEpoch: Long? = epoch
+        private set
+
+    fun background() { activeEpoch = null }
+    fun foreground() { activeEpoch = ++epoch }
 }

@@ -49,3 +49,9 @@ data class ToolApprovalItemFixture(
     val toolName: String,
     val command: String,
 )
+
+fun ComposerState.canSubmitText(text: String): Boolean {
+    if (text.isBlank() || attachmentItems.any { it.status != "ready" }) return false
+    if (composerTextMode == "steer") return selectedSkills.isEmpty() && attachmentItems.isEmpty()
+    return !submitting && composerTextMode == "new-run"
+}

@@ -12,6 +12,7 @@ import com.harness.mobile.core.api.RunDetailResponse
 import com.harness.mobile.core.api.RunSnapshot
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
+import io.ktor.client.request.delete
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
@@ -54,6 +55,27 @@ class HarnessRunsClient internal constructor(
                 applyAuth()
             }
         return parseOk(response)
+    }
+
+    suspend fun regenerate(sessionId: String, messageId: String, model: String, effort: String, key: String): CreateRunResponse {
+        val base = HarnessAgentHttpClient.normalizeBaseUrl(config.apiBaseUrlProvider())
+        return parseOk(httpClient.post("$base/api/agent/sessions/$sessionId/messages/$messageId/regenerate") {
+            contentType(ContentType.Application.Json)
+            setBody(mapOf("model" to model, "reasoningEffort" to effort, "idempotencyKey" to key))
+            applyAuth()
+        })
+    }
+
+    suspend fun feedback(sessionId: String, messageId: String, rating: String) {
+        val base = HarnessAgentHttpClient.normalizeBaseUrl(config.apiBaseUrlProvider())
+        val url = "$base/api/agent/sessions/$sessionId/messages/$messageId/feedback"
+        val response = if (rating == "clear") httpClient.delete(url) { applyAuth() }
+        else httpClient.post(url) {
+            contentType(ContentType.Application.Json)
+            setBody(mapOf("rating" to rating))
+            applyAuth()
+        }
+        if (!response.status.isSuccess()) HarnessAgentHttpClient.throwApiProblem(response)
     }
 
     suspend fun getRun(runId: String): RunSnapshot {

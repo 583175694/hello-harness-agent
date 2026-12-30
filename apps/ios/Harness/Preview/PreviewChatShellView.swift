@@ -475,6 +475,15 @@ private extension PreviewChatShellView {
     func conversationRow(_ item: ConversationItem) -> some View {
         ConversationTurnRowView(
             item: item,
+            richParts: store.session.richReplies[item.id] ?? [],
+            canRegenerate: store.coreEngineActive && canRegenerateReply(item.id, latest: store.session.conversation.last?.id,
+                                                                      submitting: store.session.composer.submitting),
+            onReply: store.coreEngineActive && isPersistedReply(item.id) ? { action in
+                Task {
+                    let ok = await store.replyAction(item.id, action)
+                    appToast.show(ok ? (action == "regenerate" ? "正在重新生成" : action == "clear" ? "已撤销反馈" : "已提交反馈") : "操作失败，请刷新后重试")
+                }
+            } : nil,
             waitingForUser: store.session.conversation.last?.id == item.id &&
                 (store.session.composer.clarification != nil || store.session.composer.toolApproval != nil),
             previewReduceMotion: preferences.reduceMotion,

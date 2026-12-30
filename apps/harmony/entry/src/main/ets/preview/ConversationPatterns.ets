@@ -1,3 +1,4 @@
+import { RichPart, chartFraction } from '../core/RichMessage';
 import { HarnessColors } from '../coreui/HarnessColors';
 import { HarnessLayout } from '../coreui/HarnessLayout';
 import { AppToast } from '../coreui/AppFeedback';
@@ -94,6 +95,8 @@ export struct AssistantTurnContent {
   @Prop reduceMotion: boolean = PreviewLocalPreferences.reduceMotion;
   onOpenWorkbenchStep: (toolCallId: string) => void = () => {
   };
+  @Prop canRegenerate: boolean = false;
+  onReply: (action: string) => void = () => {};
   onOpenArtifact: (artifact: ArtifactCardRow) => void = () => {
   };
 
@@ -157,7 +160,21 @@ export struct AssistantTurnContent {
           onOpenWorkbench: this.onOpenWorkbenchStep,
         })
       }
-      if (this.streaming) {
+      if ((this.line.richParts?.length ?? 0) > 0) {
+        ForEach(this.line.richParts ?? [], (part: RichPart) => {
+          if (part.title.length > 0) {
+            ReplyResultCard({ part: part, useDark: this.useDark, onTool: this.onOpenWorkbenchStep })
+          } else if (part.text.length > 0) {
+            if (this.streaming) {
+              StreamingChatMarkdown({ markdown: part.text, fontSize: this.fontSize, useDark: this.useDark,
+                followsProcessTimeline: this.hasProcess() })
+            } else {
+              ChatMarkdown({ markdown: part.text, fontSize: this.fontSize, useDark: this.useDark,
+                followsProcessTimeline: this.hasProcess() })
+            }
+          }
+        }, (part: RichPart, index: number) => `${index}:${part.title}:${part.text}:${part.points.length}`)
+      } else if (this.streaming) {
         if (this.hasVisibleOutput()) {
           Column({ space: HarnessLayout.CHAT_ASSISTANT_SECTION_GAP }) {
             this.deliveryBlocks(this.hasProcess(), this.trimmedPending(), this.trimmedFinal())
@@ -191,34 +208,43 @@ export struct AssistantTurnContent {
         }
         .width('100%')
       }
-      if (!this.streaming && this.line.text.trim().length > 0) {
+      if (!this.streaming && this.line.deliveryStatus !== 'streaming' && (this.line.text.trim().length > 0 || this.canRegenerate)) {
         Row({ space: 14 }) {
-          Row() {
-            HarnessRoundedCopyIcon({ color: HarnessColors.mutedText(this.useDark), size: 17 })
-          }
-          .padding(4)
-          .onClick(() => {
-            try {
-              const data = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, this.line.text);
-              pasteboard.getSystemPasteboard().setData(data);
-              AppToast.show('已复制到剪贴板');
-            } catch (_e) {
+          if (this.line.text.trim().length > 0) {
+            Row() {
+              HarnessRoundedCopyIcon({ color: HarnessColors.mutedText(this.useDark), size: 17 })
             }
-          })
-
-          Row() {
-            HarnessThumbUpIcon({ color: HarnessColors.mutedText(this.useDark), size: 17 })
+            .padding(4)
+            .onClick(() => {
+              try {
+                const data = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN,
+                this.line.richParts?.length ? this.line.richParts.map((part) => part.text || part.title).join('\n') : this.line.text);
+                pasteboard.getSystemPasteboard().setData(data);
+                AppToast.show('已复制到剪贴板');
+              } catch (_e) {
+              }
+            })
           }
-          .padding(4)
-          .onClick(() => {
-          })
+          if ((this.line.id ?? '').startsWith('message:')) {
+            Row() {
+              HarnessThumbUpIcon({ color: HarnessColors.mutedText(this.useDark), size: 17 })
+            }
+            .padding(4)
+            .onClick(() => this.onReply('up'))
 
-          Row() {
-            HarnessThumbDownIcon({ color: HarnessColors.mutedText(this.useDark), size: 17 })
+            Row() {
+              HarnessThumbDownIcon({ color: HarnessColors.mutedText(this.useDark), size: 17 })
+            }
+            .padding(4)
+            .onClick(() => this.onReply('down'))
+            Text('撤销反馈').fontSize(12).fontColor(HarnessColors.mutedText(this.useDark))
+              .onClick(() => this.onReply('clear'))
+            if (this.canRegenerate) {
+              Text(this.line.deliveryStatus === 'failed' ? '重试' : '重新生成').fontSize(13)
+                .fontColor(HarnessColors.primaryText(this.useDark))
+                .onClick(() => this.onReply('regenerate'))
+            }
           }
-          .padding(4)
-          .onClick(() => {
-          })
         }
         .alignItems(VerticalAlign.Center)
       }
@@ -242,6 +268,8 @@ export struct ConversationTurnRow {
   @Prop reduceMotion: boolean = PreviewLocalPreferences.reduceMotion;
   onOpenWorkbenchStep: (toolCallId: string) => void = () => {
   };
+  @Prop canRegenerate: boolean = false;
+  onReply: (action: string) => void = () => {};
   onOpenArtifact: (artifact: ArtifactCardRow) => void = () => {
   };
 
@@ -261,6 +289,8 @@ export struct ConversationTurnRow {
         useDark: this.useDark,
         reduceMotion: this.reduceMotion,
         onOpenWorkbenchStep: this.onOpenWorkbenchStep,
+        canRegenerate: this.canRegenerate,
+        onReply: this.onReply,
         onOpenArtifact: this.onOpenArtifact,
       })
     }
@@ -395,5 +425,110 @@ struct ArtifactCard {
     .borderRadius(12)
     .border({ width: 1, color: HarnessColors.composerBorder(this.useDark) })
     .onClick(() => this.onOpen(this.artifact))
+  }
+}
+
+@Component
+struct ReplyResultCard {
+  @Prop part: RichPart = { text: '', title: '', detail: '', tool: '', bars: false, points: [] };
+  @Prop useDark: boolean = false;
+  onTool: (id: string) => void = () => {};
+  @State expanded: boolean = false;
+  @State selected: number = 0;
+  private ctx: CanvasRenderingContext2D = new CanvasRenderingContext2D(new RenderingContextSettings(true));
+
+  aboutToAppear(): void {
+    this.selected = Math.max(this.part.points.length - 1, 0);
+  }
+
+  private line(x: number, y: number, toX: number, toY: number, color: string, width: number): void {
+    this.ctx.strokeStyle = color;
+    this.ctx.lineWidth = width;
+    this.ctx.beginPath();
+    this.ctx.moveTo(x, y);
+    this.ctx.lineTo(toX, toY);
+    this.ctx.stroke();
+  }
+
+  private draw(): void {
+    const points = this.part.points;
+    if (!points.length || this.ctx.width < 1) return;
+    const width = this.ctx.width;
+    const height = this.ctx.height;
+    this.ctx.clearRect(0, 0, width, height);
+    const dx = width / points.length;
+    const bars = this.part.bars;
+    const candle = points.some((p) => p.high !== p.low);
+    const low = Math.min(bars ? 0 : points[0].low, ...points.map((p) => p.low));
+    const high = Math.max(bars ? 0 : points[0].high, ...points.map((p) => p.high));
+    const x = (i: number): number => (i + 0.5) * dx;
+    const y = (value: number): number => height * (1 - chartFraction(value, low, high));
+    const base = bars ? y(0) : height;
+    this.line(0, base, width, base, '#50808080', 1);
+    points.forEach((point, i) => {
+      if (bars || candle) {
+        const color = point.value >= (bars ? 0 : point.open) ? '#DB554E' : '#159777';
+        if (candle) this.line(x(i), y(point.low), x(i), y(point.high), color, 1);
+        const from = bars ? base : y(point.open);
+        const end = y(point.value);
+        this.line(x(i), from, x(i), end === from ? from + 1 : end, color, Math.min(22, Math.max(1, dx * 0.66)));
+      } else if (i > 0) {
+        this.line(x(i - 1), y(points[i - 1].value), x(i), y(point.value), '#4285D4', 2);
+      }
+    });
+    this.line(x(this.selected), 0, x(this.selected), height, '#80808080', 1);
+    this.ctx.fillStyle = '#4285D4';
+    this.ctx.beginPath();
+    this.ctx.arc(x(this.selected), y(points[this.selected].value), 4, 0, Math.PI * 2);
+    this.ctx.fill();
+  }
+
+  private summary(): string {
+    const p = this.part.points[this.selected];
+    if (!p) return '';
+    return p.high === p.low ? `${p.label}   ${p.value}` :
+      `${p.label}   开 ${p.open}  高 ${p.high}  低 ${p.low}  收 ${p.value}`;
+  }
+
+  build() {
+    Column({ space: 9 }) {
+      Text(this.part.title).fontSize(15).fontWeight(FontWeight.Medium).fontColor(HarnessColors.primaryText(this.useDark))
+      if (this.part.text.length > 0) {
+        Text(this.part.text).fontSize(14).fontColor(HarnessColors.secondaryText(this.useDark))
+      }
+      if (this.part.points.length > 0) {
+        Text(this.summary()).fontSize(13).fontColor(HarnessColors.linkText(this.useDark))
+        Canvas(this.ctx).width('100%').height(130).onReady(() => this.draw())
+        if (this.part.points.length > 1) {
+          Slider({ value: this.selected, min: 0, max: this.part.points.length - 1, step: 1 })
+            .accessibilityText(this.part.title)
+            .onChange((value: number) => {
+              this.selected = Math.round(value);
+              this.draw();
+            })
+          Row() {
+            Text(this.part.points[0].label).fontSize(12).fontColor(HarnessColors.mutedText(this.useDark))
+            Blank()
+            Text(this.part.points[this.part.points.length - 1].label).fontSize(12).fontColor(HarnessColors.mutedText(this.useDark))
+          }.width('100%')
+        }
+      }
+      Row({ space: 18 }) {
+        Text(this.expanded ? '收起明细' : '查看明细').fontSize(14).fontColor(HarnessColors.linkText(this.useDark))
+          .onClick(() => { this.expanded = !this.expanded; })
+        if (this.part.tool.length > 0) {
+          Text('查看来源').fontSize(14).fontColor(HarnessColors.linkText(this.useDark))
+            .onClick(() => this.onTool(this.part.tool))
+        }
+      }
+      if (this.expanded) {
+        Text(this.part.points.length ? this.part.points.map((p) => `${p.label}  ${p.value}  ${p.detail}`).join('\n') :
+          this.part.detail).fontSize(13).fontColor(HarnessColors.secondaryText(this.useDark)).copyOption(CopyOptions.LocalDevice)
+      }
+    }
+    .alignItems(HorizontalAlign.Start)
+    .padding(14)
+    .width('100%')
+    .border({ width: 1, color: '#40808080', radius: 14 })
   }
 }

@@ -18,6 +18,8 @@ export interface HarnessBinaryResponse {
 
 /** B0～B1 文档允许的 ArkTS 薄 HTTP（REST + SSE；golden 仍在 JVM mobile-core）。 */
 export class HarnessAgentHttp {
+  static onUnauthorized: (() => void) | undefined = undefined;
+
   static normalizeBase(url: string): string {
     return url.trim().replace(/\/+$/, '');
   }
@@ -307,7 +309,7 @@ export class HarnessAgentHttp {
     onEvent: (event: RunStreamEventRow) => void,
     onDone: () => void,
     onError: (message: string) => void,
-    onClientReady?: (client: http.HttpRequest) => void,
+    onCancelReady?: (cancel: () => void) => void,
   ): Promise<void> {
     const base = HarnessAgentHttp.baseUrl();
     const headers: Record<string, string> = {
@@ -317,41 +319,38 @@ export class HarnessAgentHttp {
     if (cookie) {
       headers['Cookie'] = cookie;
     }
-    if (lastEventId !== undefined && lastEventId > 0) {
+    if (lastEventId !== undefined && lastEventId >= 0) {
       headers['Last-Event-ID'] = `${lastEventId}`;
     }
     const client = http.createHttp();
-    onClientReady?.(client);
     let buffer = '';
-    return new Promise((resolve) => {
+    const decoder = new util.TextDecoder('utf-8');
+    return new Promise<void>((resolve) => {
+      let closed = false;
+      const finish = (error: string = '', cancelled: boolean = false): void => {
+        if (closed) return;
+        closed = true;
+        client.destroy();
+        resolve();
+        if (cancelled) return;
+        if (error) onError(error);
+        else onDone();
+      };
+      onCancelReady?.(() => finish('', true));
       client.on('dataReceive', (data: ArrayBuffer) => {
-        const decoder = new util.TextDecoder('utf-8');
-        buffer += decoder.decodeWithStream(data);
-        buffer = HarnessAgentHttp.flushSseBuffer(buffer, onEvent);
+        if (closed) return;
+        buffer += decoder.decodeWithStream(new Uint8Array(data), { stream: true });
+        buffer = HarnessAgentHttp.flushSseBuffer(buffer.replace(/\r\n/g, '\n'), onEvent);
       });
-      client.on('headersReceive', (header: Object) => {
-        const code = (header as Record<string, number>)['responseCode'] ?? 0;
-        if (code < 200 || code >= 300) {
-          onError(`SSE HTTP ${code}`);
-          client.destroy();
-        }
-      });
-      client.request(`${base}/api/agent/runs/${runId}/events`, {
+      client.on('dataEnd', () => finish());
+      client.requestInStream(`${base}/api/agent/runs/${runId}/events`, {
         method: http.RequestMethod.GET,
         header: headers,
-        readTimeout: 120000,
-        connectTimeout: 30000,
-        expectDataType: http.HttpDataType.STRING,
-      }, (err, data) => {
-        client.destroy();
-        if (err) {
-          onError(`${err.code ?? ''} ${err.message ?? 'SSE error'}`);
-        } else if (data && typeof data.result === 'string') {
-          buffer += data.result as string;
-          HarnessAgentHttp.flushSseBuffer(buffer, onEvent);
-        }
-        onDone();
-        resolve();
+        readTimeout: 90000,
+        connectTimeout: 15000,
+      }, (err, code) => {
+        if (err) finish(err.message || 'SSE error');
+        else if (code < 200 || code >= 300) finish(`SSE HTTP ${code}`);
       });
     });
   }
@@ -410,6 +409,7 @@ export class HarnessAgentHttp {
         }
         const code = data?.responseCode ?? 0;
         const result = typeof data?.result === 'string' ? data.result as string : '';
+        if (code === 401 && cookie && !url.includes('/api/auth/')) HarnessAgentHttp.onUnauthorized?.();
         resolve({ code, body: result });
       });
     });

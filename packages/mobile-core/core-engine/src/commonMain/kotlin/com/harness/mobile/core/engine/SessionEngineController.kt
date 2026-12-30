@@ -47,6 +47,7 @@ internal class SessionEngineController(
     private val config: EngineConfig,
     private val scope: CoroutineScope,
     private val publicConfigProvider: () -> PublicAgentConfig?,
+    private val onAuthFailure: (ApiProblem) -> Unit = {},
     private val onConnectionState: (ConnectionState) -> Unit = {},
 ) {
     private companion object {
@@ -65,8 +66,22 @@ internal class SessionEngineController(
     // the server session for the current landing draft is not a switch.
     private var draftGeneration = 0L
 
-    private fun discardAttachmentDraft() {
+    private val submittingFiles = mutableSetOf<String>()
+
+    private fun deleteDraftFile(id: String) {
+        if (id in submittingFiles) return
+        scope.launch {
+            // Only draft-owned IDs reach this point. Local removal also works offline.
+            runCatching { filesClient.deleteFile(id) }
+        }
+    }
+
+    private fun discardAttachmentDraft(cleanRemote: Boolean = true) {
         draftGeneration++
+        if (cleanRemote) {
+            selectedSessionId?.let { pendingAttachments.fileIds(it).forEach(::deleteDraftFile) }
+            uploads.values.mapNotNull { it.fileId }.forEach(::deleteDraftFile)
+        }
         uploads.clear()
         pendingAttachments.clearAll()
     }
@@ -322,7 +337,7 @@ internal class SessionEngineController(
         liveRunBySession.clear()
         abandonedRunBySession.clear()
         pendingSessions.clear()
-        discardAttachmentDraft()
+        discardAttachmentDraft(cleanRemote = false)
         liveRun = null
         activeRunId = null
         cancelLiveUiCoalesce()
@@ -748,6 +763,7 @@ internal class SessionEngineController(
                 val existing = upload.fileId
                 if (existing == null) {
                     val file = filesClient.uploadFile(sessionId, upload.name, checkNotNull(upload.bytes), upload.mediaType)
+                    if (uploads[localId] !== upload) deleteDraftFile(file.fileId)
                     upload.fileId = file.fileId
                     upload.bytes = null
                 } else {
@@ -771,8 +787,11 @@ internal class SessionEngineController(
     fun removeComposerAttachment(fileId: String) {
         val trimmed = fileId.trim()
         if (trimmed.isEmpty()) return
-        uploads.remove(trimmed)
-        pendingAttachments.remove(trimmed)
+        uploads.remove(trimmed)?.fileId?.let(::deleteDraftFile)
+        if (selectedSessionId?.let { trimmed in pendingAttachments.fileIds(it) } == true) {
+            pendingAttachments.remove(trimmed)
+            deleteDraftFile(trimmed)
+        }
     }
 
     private suspend fun ensureSessionForComposer(titleHint: String): String {
@@ -794,6 +813,46 @@ internal class SessionEngineController(
         }
         return sessionId
     }
+
+    private val updatingReplies = mutableSetOf<String>()
+
+    suspend fun replyAction(messageId: String, action: String, modelId: String?, reasoningEffort: String?): Result<Unit> =
+        runCatching {
+            val sessionId = checkNotNull(selectedSessionId)
+            val messages = sessionMessages[sessionId].orEmpty()
+            val index = messages.indexOfFirst { it.id == messageId && it.role == "assistant" }
+            check(index >= 0) { "回复已失效，请刷新会话" }
+            check(updatingReplies.add(messageId)) { "正在处理" }
+            try {
+                if (action == "regenerate") {
+                    check(!runtimeActiveFor(sessionId)) { "请等待当前任务结束" }
+                    val (model, effort) = resolveComposerRunModel(checkNotNull(publicConfigProvider()), modelId, reasoningEffort)
+                    check(index == messages.lastIndex && index > 0 && messages[index - 1].role == "user") { "仅支持重新生成最新回复" }
+                    val prompt = messages[index - 1]
+                    pendingSessions.add(sessionId)
+                    try {
+                        val response = runsClient.regenerate(sessionId, messageId, model, effort, randomClientId())
+                        if (sessionId in pendingSessions) {
+                            // The server replaces both messages with new IDs.
+                            val replaced = setOf(prompt.id, messageId)
+                            sessionMessages[sessionId] = sessionMessages[sessionId].orEmpty().filterNot { it.id in replaced }
+                            _activeSnapshot.value?.takeIf { it.sessionId == sessionId }?.let { prior ->
+                                publishActive(prior.copy(conversation = prior.conversation.filterNot { it.id in replaced }))
+                            }
+                            startRunFromCreateResponse(sessionId, prompt.content, response, prompt.attachments.orEmpty())
+                        }
+                    } catch (error: Throwable) {
+                        pendingSessions.remove(sessionId)
+                        throw error
+                    }
+                } else {
+                    require(action in setOf("up", "down", "clear"))
+                    runsClient.feedback(sessionId, messageId, action)
+                }
+            } finally {
+                updatingReplies.remove(messageId)
+            }
+        }
 
     suspend fun submitComposer(
         text: String,
@@ -841,6 +900,7 @@ internal class SessionEngineController(
                 checkNotNull(refs[id]) { "附件已失效，请重新添加" }
             }
             pendingSessions.add(sessionId)
+            submittingFiles.addAll(attachments)
             publishLiveRun(null, submitting = true)
             val response =
                 try {
@@ -859,6 +919,8 @@ internal class SessionEngineController(
                     if (selectedSessionId == sessionId) publishCreateRunFailure(sessionId, trimmed, failure, optimisticUserAttachments)
                     runCatching { loadSessionDetail(sessionId, force = true) }
                     throw failure
+                } finally {
+                    submittingFiles.removeAll(attachments.toSet())
                 }
             pendingAttachments.clear(sessionId)
             composerRevisionContext = null
@@ -1258,6 +1320,7 @@ internal class SessionEngineController(
                 } catch (error: Throwable) {
                     if (!isActive) return@launch
                     if (error.isAuthFailure()) {
+                        onAuthFailure(error as ApiProblem)
                         abortRunObserversForAuth()
                     } else {
                         markRunAbandoned(sessionId, runId, error)

@@ -45,6 +45,7 @@ object CoreSessionMapper {
                 scenarioId = snapshot?.sessionId ?: "core-landing",
                 title = snapshot?.title ?: "新对话",
                 conversation = snapshot?.conversation.orEmpty().mapNotNull(::toConversationItem),
+                richReplies = snapshot?.conversation.orEmpty().filter { it.richParts.isNotEmpty() }.associate { it.id to it.richParts },
                 composer =
                     com.harness.agent.model.ComposerState(
                         mode = composerMode,

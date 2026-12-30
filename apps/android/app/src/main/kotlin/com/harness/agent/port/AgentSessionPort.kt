@@ -51,6 +51,7 @@ interface AgentSessionPort {
 
     suspend fun cancelActiveRun() {}
 
+    suspend fun replyAction(id: String, action: String) {}
     suspend fun sendPendingInput(inputId: String) {}
 
     suspend fun cancelPendingInput(inputId: String) {}
@@ -112,6 +113,8 @@ interface AgentSessionPort {
         mediaType: String,
         previewUri: String? = null,
     ) {}
+
+    suspend fun retryComposerAttachment(id: String) {}
 
     fun removeComposerAttachment(fileId: String) {}
 

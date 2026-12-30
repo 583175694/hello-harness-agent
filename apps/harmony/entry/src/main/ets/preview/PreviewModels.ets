@@ -1,3 +1,4 @@
+import { RichPart } from '../core/RichMessage';
 /** 与 Android ProcessBlock / fixture process[] 对齐 */
 export interface ProcessBlockRow {
   kind: string;
@@ -13,6 +14,7 @@ export interface ProcessBlockRow {
 }
 
 export interface ChatLine {
+  richParts?: RichPart[];
   id?: string;
   role: string;
   /** 完成态正文（markdownContent / blocks） */
@@ -188,6 +190,7 @@ export interface ComposerPreviewState {
   modelLabel: string;
   attachmentNames: string[];
   attachmentItems?: ComposerAttachmentRow[];
+  failedUploads?: ComposerAttachmentRow[];
   selectedSkills: string[];
   revisionDraftSeed?: string;
 }

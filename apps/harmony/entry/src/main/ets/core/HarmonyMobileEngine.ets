@@ -1,7 +1,7 @@
+import { richParts } from './RichMessage';
 import { PreviewLocalPreferences } from '../preview/PreviewLocalPreferences';
-import { http } from '@kit.NetworkKit';
 import { PreviewSessionState } from '../preview/PreviewFixtureLoader';
-import { parseComposer } from '../preview/PreviewModels';
+import { ComposerAttachmentRow, parseComposer } from '../preview/PreviewModels';
 import { HarnessAgentHttp } from './HarnessAgentHttp';
 import { HarmonyCoreSessionMapper } from './HarmonyCoreSessionMapper';
 import { HarmonyRunLiveReducer } from './HarmonyRunLiveReducer';
@@ -31,7 +31,20 @@ import {
 const MAX_IMAGE_ATTACHMENTS: number = 9;
 const MAX_FILE_ATTACHMENTS: number = 4;
 
+interface DraftUpload {
+  name: string;
+  mediaType: string;
+  bytes?: ArrayBuffer;
+  remote?: string;
+  busy: boolean;
+}
+
 export class HarmonyMobileEngine {
+  private uploads: Map<string, DraftUpload> = new Map();
+  private background: boolean = false;
+  private streamGeneration: number = 0;
+  private reconnectTimer: number = -1;
+  private retryIndex: number = 0;
   private summaries: SessionSummaryRow[] = [];
   private sessionListBefore: string | undefined = undefined;
   private sessionListHasMore: boolean = false;
@@ -57,7 +70,7 @@ export class HarmonyMobileEngine {
   private composerAttachmentNames: string[] = [];
   private composerAttachmentMediaTypes: string[] = [];
   private skillPickerNames: string[] = [];
-  private runSseClient: http.HttpRequest | undefined = undefined;
+  private cancelRunStream: (() => void) | undefined = undefined;
   private emitTimer: number = -1;
   private workbenchChrome: {
     open: boolean;
@@ -72,7 +85,54 @@ export class HarmonyMobileEngine {
 
   private disposed: boolean = false;
 
+  private checkingIdentity: boolean = false;
+  private readonly unauthorized = (): void => { void this.validateIdentity(); };
+
+  constructor() {
+    HarnessAgentHttp.onUnauthorized = this.unauthorized;
+  }
+
+  async validateIdentity(): Promise<boolean> {
+    if (this.disposed || this.checkingIdentity || !PreviewLocalPreferences.isLoggedIn) return false;
+    this.checkingIdentity = true;
+    const generation = PreviewLocalPreferences.authGeneration;
+    try {
+      const result = await HarnessAgentHttp.getJson<{ user: Record<string, string> }>('/api/auth/me');
+      if (this.disposed || generation !== PreviewLocalPreferences.authGeneration) return false;
+      if (result.user?.id && result.user.status === 'active') {
+        PreviewLocalPreferences.authProfile = {
+          displayName: result.user.displayName || result.user.phone || '',
+          phone: result.user.phone ?? PreviewLocalPreferences.authProfile?.phone ?? '',
+        };
+        return true;
+      }
+      if (!result.user?.id) return false;
+    } catch (error) {
+      if (this.disposed || generation !== PreviewLocalPreferences.authGeneration ||
+          !HarnessAgentHttp.isAuthRequiredFromError(error)) return false;
+    } finally {
+      this.checkingIdentity = false;
+    }
+    PreviewLocalPreferences.expire();
+    this.disconnect();
+    this.resetDraft();
+    this.liveRun = undefined;
+    this.selectedSessionId = undefined;
+    this.summaries = [];
+    this.pendingSessions.clear();
+    this.sessionMessages.clear();
+    this.sessionFollowUps.clear();
+    this.sessionArtifactSeries.clear();
+    this.snapshot = HarmonyCoreSessionMapper.emptyLanding();
+    this.lastProblemTitle = '登录已过期';
+    this.lastProblemDetail = '请重新登录';
+    this.emit(false);
+    this.dispose();
+    return false;
+  }
+
   dispose(): void {
+    if (HarnessAgentHttp.onUnauthorized === this.unauthorized) HarnessAgentHttp.onUnauthorized = undefined;
     this.disposed = true;
     this.resetDraft();
     this.onSnapshot = () => {};
@@ -92,11 +152,7 @@ export class HarmonyMobileEngine {
 
   /** E9：401 mid-run — 停止 SSE，保留会话 UI，提示重新登录。 */
   private abortRunObserversForAuth(): void {
-    this.flushCoalescedEmit();
-    this.runSseClient?.destroy();
-    this.runSseClient = undefined;
-    this.observingRunId = undefined;
-    this.sseBusy = false;
+    this.disconnect();
     this.pendingSessions.clear();
     if (this.liveRun !== undefined) {
       this.liveRun = { ...this.liveRun, deliveryStatus: 'failed' };
@@ -165,7 +221,7 @@ export class HarmonyMobileEngine {
         loading,
       ),
     );
-    this.onSnapshot(this.snapshot);
+    this.publishSnapshot();
   }
 
   private resetWorkbenchChrome(): void {
@@ -256,7 +312,7 @@ export class HarmonyMobileEngine {
     }
     this.loadingOlderSessionSummaries = true;
     this.snapshot = { ...this.snapshot, loadingOlderSessionSummaries: true };
-    this.onSnapshot(this.snapshot);
+    this.publishSnapshot();
     try {
       const response = await HarnessAgentHttp.getJson<{
         sessions: SessionSummaryRow[];
@@ -283,8 +339,19 @@ export class HarmonyMobileEngine {
     }
   }
 
+  private deleteDraftFile(id: string): void {
+    if (!this.disposed && PreviewLocalPreferences.isLoggedIn && !this.submittingFiles.has(id)) {
+      void HarnessAgentHttp.delete(`/api/agent/files/${id}`).catch(() => {});
+    }
+  }
+
+  private submittingFiles: Set<string> = new Set<string>();
+
   private resetDraft(): void {
+    this.composerAttachmentIds.forEach((id) => this.deleteDraftFile(id));
+    this.uploads.forEach((item) => { if (item.remote) this.deleteDraftFile(item.remote); });
     this.draftGeneration++;
+    this.uploads.clear();
     this.composerSkills = [];
     this.composerRevisionContext = undefined;
     this.composerRevisionSeed = undefined;
@@ -306,6 +373,8 @@ export class HarmonyMobileEngine {
       this.resetDraft();
     }
     this.selectedSessionId = sessionId;
+    // Only the observed run can be resumed from the in-memory cache.
+    if (this.liveRun?.sessionId !== sessionId) this.pendingSessions.delete(sessionId);
     if (this.pendingSessions.has(sessionId)) {
       this.refreshSnapshotShellFromSessionCache(sessionId);
       this.emit(false);
@@ -418,7 +487,7 @@ export class HarmonyMobileEngine {
     this.loadingOlderSessions.add(sessionId);
     if (this.selectedSessionId === sessionId) {
       this.snapshot = { ...this.snapshot, loadingOlderMessages: true };
-      this.onSnapshot(this.snapshot);
+      this.publishSnapshot();
     }
     try {
       const response = await HarnessAgentHttp.getJson<{ session: SessionDetailRow }>(
@@ -444,12 +513,13 @@ export class HarmonyMobileEngine {
       this.loadingOlderSessions.delete(sessionId);
       if (this.selectedSessionId === sessionId && this.snapshot.loadingOlderMessages === true) {
         this.snapshot = { ...this.snapshot, loadingOlderMessages: false };
-        this.onSnapshot(this.snapshot);
+        this.publishSnapshot();
       }
     }
   }
 
   async beginNewConversation(): Promise<void> {
+    this.disconnect();
     this.selectedSessionId = undefined;
     this.liveRun = undefined;
     this.workbenchRunId = undefined;
@@ -511,35 +581,74 @@ export class HarmonyMobileEngine {
       return;
     }
     if (this.disposed || !PreviewLocalPreferences.isLoggedIn) throw new Error('请先登录');
-    const generation = this.draftGeneration;
-    const sessionId = await this.ensureSessionForComposer(fileName.trim().substring(0, 28).trim() || '附件');
-    if (generation !== this.draftGeneration) throw new Error('会话已切换');
-    const uploaded = await HarnessAgentHttp.uploadSessionFile(sessionId, fileName, mediaType, fileData);
-    const ready = await this.awaitFileReady(uploaded.fileId, generation);
-    if (generation !== this.draftGeneration) throw new Error('会话已切换');
-    this.composerAttachmentIds.push(ready.fileId);
-    this.composerAttachmentNames.push(ready.fileName);
-    this.composerAttachmentMediaTypes.push(ready.mediaType);
-    this.snapshot = {
-      ...this.snapshot,
-      composer: {
-        ...this.snapshot.composer,
-        attachmentNames: this.composerAttachmentNames.slice(),
-        attachmentItems: this.composerAttachmentIds.map((fileId, index) => ({
-          fileId,
-          fileName: this.composerAttachmentNames[index] ?? fileId,
-          mediaType: this.composerAttachmentMediaTypes[index] ?? mediaType,
-        })),
-      },
-    };
+    const key = HarnessAgentHttp.randomClientId();
+    this.uploads.set(key, { name: fileName, mediaType, bytes: fileData, busy: false });
+    await this.retryAttachment(key);
+  }
+
+  private publishSnapshot(): void {
+    this.snapshot.composer.failedUploads = this.failedUploads();
     this.onSnapshot(this.snapshot);
   }
 
+  private failedUploads(): ComposerAttachmentRow[] {
+    const rows: ComposerAttachmentRow[] = [];
+    this.uploads.forEach((item, key) => {
+      if (!item.busy) rows.push({ fileName: item.name, fileId: key, mediaType: item.mediaType });
+    });
+    return rows;
+  }
+
+  async retryAttachment(key: string): Promise<void> {
+    const item = this.uploads.get(key);
+    if (!item || item.busy) return;
+    item.busy = true;
+    this.emit(false);
+    const generation = this.draftGeneration;
+    const check = (): void => {
+      if (this.uploads.get(key) !== item || this.disposed) throw new Error('会话已切换');
+    };
+    try {
+      const sessionId = await this.ensureSessionForComposer(item.name);
+      check();
+      if (item.remote === undefined) {
+        const uploaded = await HarnessAgentHttp.uploadSessionFile(sessionId, item.name, item.mediaType, item.bytes!);
+        if (this.uploads.get(key) !== item) this.deleteDraftFile(uploaded.fileId);
+        item.remote = uploaded.fileId;
+        item.bytes = undefined;
+      } else {
+        const ref = await HarnessAgentHttp.getJson<FileRefRow>(`/api/agent/files/${item.remote}`);
+        check();
+        if (ref.status === 'failed') {
+          await HarnessAgentHttp.postJson<FileRefRow>(`/api/agent/files/${item.remote}/retry`);
+        }
+      }
+      check();
+      const ready = await this.awaitFileReady(item.remote!, generation);
+      check();
+      this.uploads.delete(key);
+      this.composerAttachmentIds.push(ready.fileId);
+      this.composerAttachmentNames.push(ready.fileName);
+      this.composerAttachmentMediaTypes.push(ready.mediaType);
+      this.snapshot.composer.attachmentNames = this.composerAttachmentNames.slice();
+      this.snapshot.composer.attachmentItems = this.composerAttachmentIds.map((fileId, index) => ({
+        fileId, fileName: this.composerAttachmentNames[index], mediaType: this.composerAttachmentMediaTypes[index],
+      }));
+    } finally {
+      item.busy = false;
+      if (generation === this.draftGeneration) this.emit(false);
+    }
+  }
+
   removeComposerAttachment(fileId: string): void {
+    const remote = this.uploads.get(fileId)?.remote;
+    if (remote) this.deleteDraftFile(remote);
+    if (this.uploads.delete(fileId)) { this.emit(false); return; }
     const index = this.composerAttachmentIds.indexOf(fileId);
     if (index < 0) {
       return;
     }
+    this.deleteDraftFile(fileId);
     this.composerAttachmentIds.splice(index, 1);
     this.composerAttachmentNames.splice(index, 1);
     this.composerAttachmentMediaTypes.splice(index, 1);
@@ -571,19 +680,35 @@ export class HarmonyMobileEngine {
         selectedSkills: this.composerSkills.slice(),
       },
     };
-    this.onSnapshot(this.snapshot);
+    this.publishSnapshot();
   }
 
+  private sending: boolean = false;
+
   async submitComposer(text: string, modelId?: string, reasoningEffort?: string, skillNames?: string[]): Promise<boolean> {
+    if (this.sending) return false;
+    this.sending = true;
+    try {
+      return await this.sendDraft(text, modelId, reasoningEffort, skillNames);
+    } finally {
+      this.sending = false;
+    }
+  }
+
+  private async sendDraft(text: string, modelId?: string, reasoningEffort?: string, skillNames?: string[]): Promise<boolean> {
     if (this.disposed || !PreviewLocalPreferences.isLoggedIn) throw new Error('请先登录');
     const trimmed = text.trim();
     if (trimmed.length === 0) {
       return false;
     }
     const generation = this.draftGeneration;
+    if (this.uploads.size > 0) throw new Error('请等待附件就绪或重试失败的附件');
     const sessionId = await this.ensureSessionForComposer(trimmed);
     if (generation !== this.draftGeneration) return false;
     if (this.runtimeActiveFor(sessionId)) {
+      if (this.composerAttachmentIds.length || this.composerSkills.length || skillNames?.length || this.composerRevisionContext) {
+        throw new Error('运行中只能追加文字，请移除附件和技能或等待任务结束');
+      }
       const submitted = await HarnessAgentHttp.postJson<SubmitPendingInputRow>(
         `/api/agent/sessions/${sessionId}/pending-inputs`,
         {
@@ -591,12 +716,15 @@ export class HarmonyMobileEngine {
           idempotencyKey: HarnessAgentHttp.randomClientId(),
         },
       );
-      if (submitted.kind !== 'pending') {
-        // run 已结束：不得当作送达，否则 Composer 会清空草稿。
-        throw new Error('当前任务已结束，请重新发送。');
+      if (generation !== this.draftGeneration) return false;
+      if (submitted.kind === 'pending') {
+        await this.refreshPendingInputsUi(sessionId).catch(() => this.refreshSessionList().catch(() => {}));
+        return true;
       }
-      await this.refreshPendingInputsUi(sessionId);
-      return true;
+      if (submitted.kind !== 'run') return false;
+      this.disconnect();
+      this.pendingSessions.delete(sessionId);
+      this.liveRun = undefined;
     }
     const config = this.publicConfig;
     if (!config) {
@@ -622,6 +750,7 @@ export class HarmonyMobileEngine {
       composer: { ...this.snapshot.composer, submitting: true },
     };
     this.emit(true);
+    userAttachments.forEach((file) => this.submittingFiles.add(file.fileId));
     let response: CreateRunResponseRow;
     try {
       const skills = (skillNames !== undefined && skillNames.length > 0) ? skillNames : this.composerSkills;
@@ -656,6 +785,7 @@ export class HarmonyMobileEngine {
         ...this.snapshot,
         composer: {
           ...this.snapshot.composer,
+          selectedSkills: [],
           attachmentNames: [],
           attachmentItems: [],
         },
@@ -678,6 +808,8 @@ export class HarmonyMobileEngine {
         );
       }
       throw failure as Error;
+    } finally {
+      userAttachments.forEach((file) => this.submittingFiles.delete(file.fileId));
     }
     const live = this.reducer.fromCreateRun(sessionId, trimmed, response, userAttachments);
     this.liveRun = live;
@@ -749,10 +881,7 @@ export class HarmonyMobileEngine {
     this.sessionFollowUps.delete(sessionId);
     this.paginationBefore.delete(sessionId);
     if (this.liveRun?.sessionId === sessionId) {
-      this.runSseClient?.destroy();
-      this.runSseClient = undefined;
-      this.observingRunId = undefined;
-      this.sseBusy = false;
+      this.disconnect();
       this.liveRun = undefined;
     }
     if (this.selectedSessionId === sessionId) {
@@ -844,9 +973,17 @@ export class HarmonyMobileEngine {
   }
 
   onAppBackground(): void {
+    this.background = true;
+    this.disconnect();
+  }
+
+  private disconnect(): void {
+    this.streamGeneration++;
+    clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = -1;
     this.flushCoalescedEmit();
-    this.runSseClient?.destroy();
-    this.runSseClient = undefined;
+    this.cancelRunStream?.();
+    this.cancelRunStream = undefined;
     this.sseBusy = false;
     this.observingRunId = undefined;
   }
@@ -871,7 +1008,7 @@ export class HarmonyMobileEngine {
         revisionDraftSeed: this.composerRevisionSeed,
       },
     };
-    this.onSnapshot(this.snapshot);
+    this.publishSnapshot();
   }
 
   clearComposerRevisionSeed(): void {
@@ -883,7 +1020,7 @@ export class HarmonyMobileEngine {
         revisionDraftSeed: undefined,
       },
     };
-    this.onSnapshot(this.snapshot);
+    this.publishSnapshot();
   }
 
   async restoreArtifactVersion(artifactId: string, expectedCurrentArtifactId: string): Promise<void> {
@@ -912,17 +1049,17 @@ export class HarmonyMobileEngine {
   }
 
   async onAppForeground(): Promise<void> {
+    this.background = false;
     if (this.disposed || !PreviewLocalPreferences.isLoggedIn) return;
-    await this.refreshSessionList();
     const live = this.liveRun;
-    if (live !== undefined && !HarmonyRunLiveReducer.isTerminal(live.deliveryStatus)) {
-      this.attachRunObserver(live);
-      return;
+    if (live && !HarmonyRunLiveReducer.isTerminal(live.deliveryStatus)) {
+      this.disconnect();
+      this.retryIndex = 0;
+      await this.recover(live, this.streamGeneration);
+    } else if (this.selectedSessionId !== undefined) {
+      await this.loadSessionDetail(this.selectedSessionId, true);
     }
-    const sessionId = this.selectedSessionId;
-    if (sessionId !== undefined) {
-      await this.loadSessionDetail(sessionId, true);
-    }
+    await this.refreshSessionList();
   }
 
   private applyControlSnapshot(prior: LiveRunStateRow, snapshot: RunSnapshotRow): void {
@@ -934,6 +1071,44 @@ export class HarmonyMobileEngine {
     };
     this.liveRun = next;
     this.emit(false);
+  }
+
+  private updatingReplies: Set<string> = new Set<string>();
+
+  async replyAction(lineId: string, action: string, model: string, effort: string): Promise<void> {
+    const sessionId = this.selectedSessionId;
+    const lines = this.snapshot.lines;
+    const index = lines.findIndex((line) => line.id === lineId && line.role === 'assistant');
+    if (this.disposed || !sessionId || !lineId.startsWith('message:') || index < 0 ||
+        this.updatingReplies.has(lineId)) throw new Error('回复不可用或正在处理');
+    const path = `/api/agent/sessions/${sessionId}/messages/${lineId.substring(8)}`;
+    this.updatingReplies.add(lineId);
+    try {
+      if (action === 'clear') {
+        await HarnessAgentHttp.delete(`${path}/feedback`);
+      } else if (action === 'up' || action === 'down') {
+        await HarnessAgentHttp.postJson<Object>(`${path}/feedback`, { rating: action });
+      } else if (action === 'regenerate') {
+        if (this.sending || this.runtimeActiveFor(sessionId) || index !== lines.length - 1 ||
+            index < 1 || lines[index - 1].role !== 'user') throw new Error('仅支持重新生成最新的已结束回复');
+        const prompt = lines[index - 1];
+        const generation = this.draftGeneration;
+        this.sending = true;
+        try {
+          const response = await HarnessAgentHttp.postJson<CreateRunResponseRow>(`${path}/regenerate`, {
+            model: model || this.publicConfig?.defaultModel,
+            reasoningEffort: effort || 'off',
+            idempotencyKey: HarnessAgentHttp.randomClientId(),
+          });
+          if (this.disposed || generation !== this.draftGeneration) return;
+          const messages = this.sessionMessages.get(sessionId) ?? [];
+          const original = messages.find((m) => `message:${m.id}` === prompt.id);
+          this.sessionMessages.set(sessionId, messages.filter((m) =>
+            `message:${m.id}` !== prompt.id && `message:${m.id}` !== lineId));
+          this.attachRunObserver(this.reducer.fromCreateRun(sessionId, prompt.text, response, original?.attachments ?? []));
+        } finally { this.sending = false; }
+      } else throw new Error('不支持的操作');
+    } finally { this.updatingReplies.delete(lineId); }
   }
 
   async promotePendingInput(inputId: string): Promise<void> {
@@ -955,6 +1130,7 @@ export class HarmonyMobileEngine {
       `/api/agent/pending-inputs/${inputId}/send`,
       {},
     );
+    if (this.disposed || this.selectedSessionId !== sessionId) return;
     const live = this.reducer.fromCreateRun(sessionId, content, response);
     this.liveRun = live;
     this.attachRunObserver(live);
@@ -1087,7 +1263,7 @@ export class HarmonyMobileEngine {
     await this.refreshReadiness();
     if (this.disposed) return;
     await this.refreshPublicConfig();
-    await this.refreshSessionList();
+    if (await this.validateIdentity()) await this.refreshSessionList();
   }
 
   private syncFollowUpAfterTerminal(sessionId: string): void {
@@ -1095,7 +1271,7 @@ export class HarmonyMobileEngine {
     delaysMs.forEach((delayMs, index) => {
       setTimeout(() => {
         void (async () => {
-          if (this.disposed || this.pendingSessions.has(sessionId)) {
+          if (this.disposed || this.background || this.pendingSessions.has(sessionId)) {
             return;
           }
           try {
@@ -1123,6 +1299,7 @@ export class HarmonyMobileEngine {
     );
     const followUps = HarmonyMobileEngine.followUpsFromDetail(response.session);
     this.sessionFollowUps.set(sessionId, followUps);
+    if (sessionId !== this.selectedSessionId) return;
     this.snapshot = {
       ...this.snapshot,
       composer: {
@@ -1235,6 +1412,11 @@ export class HarmonyMobileEngine {
         process: m.role === 'assistant' ? HarmonyMobileEngine.processBlocksFromMetadata(m.metadata) : [],
       };
       if (m.role === 'assistant') {
+        line.deliveryStatus = m.deliveryStatus ?? 'completed';
+        const blocks = m.metadata?.['blocks'] as Array<Record<string, Object>> | undefined;
+        const finalText = blocks?.filter((block) => block['type'] === 'text' && block['phase'] === 'final')
+          .map((block) => `${block['content'] ?? ''}`).join('');
+        line.richParts = richParts(finalText || m.content, blocks, line.deliveryStatus === 'streaming');
         line.artifacts = HarmonyMobileEngine.artifactsFromMetadata(m.metadata, series);
       } else {
         line.attachments = (m.attachments ?? []).map((ref) => ({
@@ -1332,7 +1514,9 @@ export class HarmonyMobileEngine {
 
   private static followUpsFromDetail(detail: SessionDetailRow): import('../preview/PreviewModels').FollowUpRow[] {
     const rows: PendingUserInputRow[] = detail.pendingUserInputs ?? [];
-    return rows.map((p) => ({ id: p.id, content: p.content }));
+    return rows.filter((p) => p.status === 'pending')
+      .sort((a, b) => a.sequence - b.sequence)
+      .map((p) => ({ id: p.id, content: p.content }));
   }
 
   private static latestAssistantRunId(detail: SessionDetailRow): string | undefined {
@@ -1366,84 +1550,77 @@ export class HarmonyMobileEngine {
     return false;
   }
 
-  private attachRunObserver(initial: LiveRunStateRow): void {
-    if (this.disposed || (this.observingRunId === initial.runId && this.sseBusy)) {
+  private currentStream(epoch: number): boolean {
+    return !this.disposed && !this.background && epoch === this.streamGeneration;
+  }
+
+  private reconnect(live: LiveRunStateRow, epoch: number, message: string = ''): void {
+    if (!this.currentStream(epoch)) return;
+    this.disconnect();
+    if (HarnessAgentHttp.isAuthRequiredFromError(new Error(message))) {
+      void this.validateIdentity();
+      this.handleHttpFailure(new Error(message));
       return;
     }
-    this.runSseClient?.destroy();
-    this.runSseClient = undefined;
-    this.observingRunId = initial.runId;
+    const delays = [1000, 2000, 4000, 8000, 30000, 60000, 120000, 30000, 60000];
+    const delay = delays[this.retryIndex++];
+    this.snapshot.chrome.connectionState = delay === undefined ? 'offline' : 'reconnecting';
+    this.emit(false);
+    if (delay === undefined) return;
+    const next = this.streamGeneration;
+    this.reconnectTimer = setTimeout(() => { void this.recover(live, next); }, delay);
+  }
+
+  private async recover(live: LiveRunStateRow, epoch: number): Promise<void> {
+    if (!this.currentStream(epoch)) return;
+    try {
+      const snap = await HarnessAgentHttp.getJson<RunSnapshotRow>(`/api/agent/runs/${live.runId}`);
+      if (!this.currentStream(epoch)) return;
+      const next = this.reducer.applySnapshot(live, snap);
+      if (HarmonyRunLiveReducer.isTerminal(next.deliveryStatus)) this.finishRun(next);
+      else this.attachRunObserver(next);
+    } catch (error) {
+      this.reconnect(live, epoch, error instanceof Error ? error.message : '重连失败');
+    }
+  }
+
+  private finishRun(live: LiveRunStateRow): void {
+    this.disconnect();
+    this.pendingSessions.delete(live.sessionId);
+    this.liveRun = live;
+    this.snapshot.composer.submitting = false;
+    this.snapshot.chrome.connectionState = 'live';
+    this.emit(false);
+    this.syncFollowUpAfterTerminal(live.sessionId);
+    void this.refreshSessionList().catch(() => {});
+  }
+
+  private attachRunObserver(initial: LiveRunStateRow): void {
+    if (this.disposed || (this.observingRunId === initial.runId && this.sseBusy)) return;
+    if (initial.runId !== this.liveRun?.runId) this.retryIndex = 0;
+    this.disconnect();
+    const epoch = this.streamGeneration;
     this.liveRun = initial;
     this.pendingSessions.add(initial.sessionId);
-    this.emit(false);
+    if (this.background) return;
+    this.observingRunId = initial.runId;
     this.sseBusy = true;
-    const sessionId = initial.sessionId;
-    const runId = initial.runId;
+    this.snapshot.chrome.connectionState = 'live';
+    this.emit(false);
     let live = initial;
-    const finishTerminal = async (): Promise<void> => {
-      this.pendingSessions.delete(sessionId);
-      this.observingRunId = undefined;
-      this.sseBusy = false;
+    void HarnessAgentHttp.subscribeRunEvents(initial.runId, initial.cursor, (event) => {
+      if (!this.currentStream(epoch) || event.seq <= live.cursor) return;
+      if (event.seq > live.cursor + 1) {
+        this.reconnect(live, epoch);
+        return;
+      }
+      this.retryIndex = 0;
+      live = this.reducer.applyEvent(live, event);
       this.liveRun = live;
-      this.flushCoalescedEmit();
-      await this.refreshSessionList();
-      await this.loadSessionDetail(sessionId, true);
-      this.syncFollowUpAfterTerminal(sessionId);
-    };
-    HarnessAgentHttp.subscribeRunEvents(
-      runId,
-      live.cursor > 0 ? live.cursor : undefined,
-      (event) => {
-        if (this.disposed) return;
-        if (event.seq <= live.cursor) {
-          return;
-        }
-        if (event.seq > live.cursor + 1 && live.cursor > 0) {
-          void HarnessAgentHttp.getJson<RunSnapshotRow>(`/api/agent/runs/${runId}`)
-            .then((snap) => {
-              live = this.reducer.applySnapshot(live, snap);
-              this.liveRun = live;
-              this.emitCoalesced(false);
-              if (HarmonyRunLiveReducer.isTerminal(live.deliveryStatus)) {
-                void finishTerminal();
-              }
-            })
-            .catch((err) => {
-              this.handleHttpFailure(err);
-            });
-          return;
-        }
-        live = this.reducer.applyEvent(live, event);
-        this.liveRun = live;
-        this.emitCoalesced(false);
-      },
-      async () => {
-        if (this.disposed) return;
-        if (HarmonyRunLiveReducer.isTerminal(live.deliveryStatus)) {
-          await finishTerminal();
-          return;
-        }
-        try {
-          const snap = await HarnessAgentHttp.getJson<RunSnapshotRow>(`/api/agent/runs/${runId}`);
-          live = this.reducer.applySnapshot(live, snap);
-          this.liveRun = live;
-          this.emitCoalesced(false);
-          if (HarmonyRunLiveReducer.isTerminal(live.deliveryStatus)) {
-            await finishTerminal();
-          }
-        } catch (err) {
-          this.sseBusy = false;
-          this.handleHttpFailure(err);
-        }
-      },
-      (message) => {
-        this.sseBusy = false;
-        this.handleHttpFailure(new Error(message));
-      },
-      (client) => {
-        this.runSseClient = client;
-      },
-    );
+      if (HarmonyRunLiveReducer.isTerminal(live.deliveryStatus)) this.finishRun(live);
+      else this.emitCoalesced(false);
+    }, () => this.reconnect(live, epoch), (message) => this.reconnect(live, epoch, message),
+    (cancel) => { this.cancelRunStream = cancel; }).catch(() => this.reconnect(live, epoch));
   }
 
   private publishCreateRunFailure(sessionId: string, userText: string, detail: string): void {

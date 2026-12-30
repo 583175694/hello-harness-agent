@@ -3,8 +3,14 @@ import SwiftUI
 
 @main
 struct HarnessApp: App {
-    @State private var sessionStore = PreviewSessionStore()
-    @State private var preferences = PreviewAppPreferences()
+    @State private var sessionStore: PreviewSessionStore
+    @State private var preferences: PreviewAppPreferences
+
+    init() {
+        let shared = PreviewAppPreferences()
+        _preferences = State(initialValue: shared)
+        _sessionStore = State(initialValue: PreviewSessionStore(preferences: shared))
+    }
     @State private var networkWatcher = NetworkRecoveryWatcher()
     @Environment(\.scenePhase) private var scenePhase
 

@@ -12,6 +12,7 @@ struct ActiveSessionState: Equatable {
     var scenarioId: String = "empty-landing"
     var title: String = "新对话"
     var conversation: [ConversationItem] = []
+    var richReplies: [String: [ReplyPart]] = [:]
     var chrome: ChromeState = .init()
     var problemTitle: String?
     var problemDetail: String?

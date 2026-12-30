@@ -70,3 +70,11 @@ struct ToolApprovalItemFixture: Equatable, Identifiable {
     var command: String
     var id: String { itemId }
 }
+
+extension ComposerState {
+    func canSubmitText(_ text: String) -> Bool {
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, attachmentItems.readyAttachmentIds != nil else { return false }
+        if composerTextMode == "steer" { return selectedSkills.isEmpty && attachmentItems.isEmpty }
+        return !submitting && composerTextMode == "new-run"
+    }
+}

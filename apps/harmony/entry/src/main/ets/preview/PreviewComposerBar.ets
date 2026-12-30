@@ -159,6 +159,16 @@ export struct PreviewComposerBar {
 
   build() {
     Column({ space: 8 }) {
+      if (this.composer.followUps.length > 0) {
+        this.followUpQueueBlock()
+      }
+      ForEach(this.composer.failedUploads ?? [], (item: ComposerAttachmentRow) => {
+        Row() {
+          Text(item.fileName).maxLines(1).layoutWeight(1)
+          Button('重试').onClick(() => this.onPreviewAction({ kind: 'retryAttachment', id: item.fileId }))
+          Button('移除').onClick(() => this.onPreviewAction({ kind: 'removeAttachment', id: item.fileId }))
+        }
+      })
       ComposerBlockBanner({
         blockKind: this.composerBlock,
         useDark: this.useDark,
@@ -319,8 +329,11 @@ export struct PreviewComposerBar {
         })
         .onClick(() => this.onModelClick())
       }
+      if (this.runningState() && this.sendEnabled()) {
+        Button('停止').onClick(() => this.onPreviewAction({ kind: 'stopRun' }))
+      }
       Stack({ alignContent: Alignment.Center }) {
-        if (this.runningState()) {
+        if (this.runningState() && !this.sendEnabled()) {
           Row()
             .width(12)
             .height(12)
@@ -349,9 +362,9 @@ export struct PreviewComposerBar {
           this.sendPressed = false;
         }
       })
-      .accessibilityText(this.runningState() ? '停止当前任务' : '发送任务')
+      .accessibilityText(this.runningState() && !this.sendEnabled() ? '停止当前任务' : '发送任务')
       .onClick(() => {
-        if (this.runningState()) {
+        if (this.runningState() && !this.sendEnabled()) {
           this.onPreviewAction({ kind: 'stopRun' });
         } else if (this.sendEnabled()) {
           const text = this.draft;
@@ -361,7 +374,7 @@ export struct PreviewComposerBar {
             this.selectedReasoningEffort,
             this.composer.selectedSkills.slice(),
             (accepted: boolean) => {
-              if (accepted) {
+              if (accepted && this.draft === text) {
                 this.draft = '';
               }
             },
@@ -500,7 +513,7 @@ export struct PreviewComposerBar {
   }
 
   sendEnabled(): boolean {
-    return this.inputEnabled() && !this.runningState() && this.draft.trim().length > 0;
+    return this.inputEnabled() && (!this.runningState() || this.composer.composerTextMode === 'steer') && this.draft.trim().length > 0;
   }
 
   runningState(): boolean {

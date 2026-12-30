@@ -29,6 +29,7 @@ class DefaultHarnessMobileEngine(
             config = config,
             scope = scope,
             publicConfigProvider = { _publicConfig.value },
+            onAuthFailure = { _lastProblem.value = it.problem },
             onConnectionState = { state -> _connectionState.value = state },
         )
 
@@ -104,7 +105,7 @@ class DefaultHarnessMobileEngine(
             _serviceStatus.value = null
             refreshReadiness()
             refreshPublicConfig()
-            refreshSessionList()
+            if (!config.getSessionCookieHeader().isNullOrBlank()) refreshSessionList()
             sessions.beginNewConversation()
             Unit
         }.captureAuthAndProblem()
@@ -191,6 +192,9 @@ class DefaultHarnessMobileEngine(
 
     override suspend fun cancelActiveRun(): Result<Unit> =
         sessions.cancelActiveRun().captureAuthAndProblem()
+
+    override suspend fun replyAction(messageId: String, action: String, modelId: String?, reasoningEffort: String?): Result<Unit> =
+        sessions.replyAction(messageId, action, modelId, reasoningEffort).captureAuthAndProblem()
 
     override suspend fun sendPendingInput(inputId: String): Result<Unit> =
         sessions.sendPendingInput(inputId).captureAuthAndProblem()

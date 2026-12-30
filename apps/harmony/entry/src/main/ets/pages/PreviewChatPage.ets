@@ -177,7 +177,7 @@ struct PreviewChatPage {
 
   private applyCorePort(): void {
     this.authGeneration = PreviewLocalPreferences.authGeneration;
-    this.composerDraft = '';
+    this.composerDraft = PreviewLocalPreferences.takeRestoredDraft();
     this.composerExpanded = false;
     this.coreSkillRows = [];
     this.coreModelCatalog = [];
@@ -185,6 +185,11 @@ struct PreviewChatPage {
     this.replayController.stop();
     this.corePort = new CoreAgentSessionPort();
     this.corePort.onSessionStateChange = (loaded) => {
+      if (this.authGeneration !== PreviewLocalPreferences.authGeneration && !PreviewLocalPreferences.isLoggedIn) {
+        PreviewLocalPreferences.saveExpiredDraft(this.composerDraft);
+        this.composerDraft = '';
+        this.composerExpanded = false;
+      }
       const sessionKey = loaded.fileName;
       if (sessionKey.length > 0 && sessionKey !== this.lastSessionKey) {
         this.workbenchOpen = false;
@@ -373,6 +378,8 @@ struct PreviewChatPage {
     if (this.corePort !== null) {
       if (action.kind === 'addSkill' && action.text) {
         this.corePort.addComposerSkill(action.text);
+      } else if (action.kind === 'retryAttachment') {
+        void getSharedHarmonyMobileEngine().retryAttachment(action.id ?? '').catch(() => AppToast.show('重试失败'));
       } else if (action.kind === 'removeAttachment') {
         void this.corePort.removeComposerAttachment?.(action.id ?? '');
       } else if (action.kind === 'sendText' && action.text) {
@@ -392,9 +399,13 @@ struct PreviewChatPage {
       } else if (action.kind === 'cancelRun' || action.kind === 'stopRun') {
         void this.corePort.cancelActiveRun();
       } else if (action.kind === 'sendFollowUp') {
-        void this.corePort.sendPendingInput(action.id);
+        void this.corePort.sendPendingInput(action.id).catch((error: Object) => {
+          AppToast.show(error instanceof Error ? error.message : '操作失败，请重试');
+        });
       } else if (action.kind === 'dismissFollowUp') {
-        void this.corePort.cancelPendingInput(action.id);
+        void this.corePort.cancelPendingInput(action.id).catch((error: Object) => {
+          AppToast.show(error instanceof Error ? error.message : '操作失败，请重试');
+        });
       } else if (action.kind === 'submitClarification' && action.text) {
         void this.corePort.respondClarification?.(action.text);
       } else if (action.kind === 'approveTools') {
@@ -612,12 +623,18 @@ struct PreviewChatPage {
 
         Stack() {
           Column({ space: 8 }) {
+          if (s.chrome.connectionState === 'offline' && this.corePort !== null) {
+            Button('重新连接').onClick(() => {
+              void this.corePort?.onAppForeground().catch(() => AppToast.show('重连失败'));
+            })
+          }
           ServiceBanner({
             serviceState: s.chrome.serviceState,
             dismissed: this.serviceBannerDismissed,
             useDark: this.themeDark,
             onRetry: () => {
               this.serviceBannerDismissed = false;
+              void this.corePort?.onAppForeground().catch(() => AppToast.show('重连失败'));
             },
             onDismiss: () => {
               this.serviceBannerDismissed = true;
@@ -672,7 +689,16 @@ struct PreviewChatPage {
               ListItem() {
                 ConversationTurnRow({
                   line: line,
-                  streamingTail: s.replay !== null && line.role === 'assistant' &&
+                  canRegenerate: this.corePort !== null && index === this.lines.length - 1 &&
+                    !s.composer.submitting && (line.id ?? '').startsWith('message:'),
+                  onReply: (action: string) => {
+                    if (this.corePort === null) return;
+                    void getSharedHarmonyMobileEngine().replyAction(line.id ?? '', action, this.selectedModelId, this.reasoningEffort)
+                      .then(() => AppToast.show(action === 'regenerate' ? '正在重新生成' :
+                        action === 'clear' ? '已撤销反馈' : '已提交反馈'))
+                      .catch((error: Object) => AppToast.show(error instanceof Error ? error.message : '操作失败，请重试'));
+                  },
+                  streamingTail: (s.replay !== null || line.deliveryStatus === 'streaming' || line.deliveryStatus === 'running') && line.role === 'assistant' &&
                     index === this.lines.length - 1,
                   fontSize: this.contentFontSize,
                   useDark: this.themeDark,
@@ -691,7 +717,7 @@ struct PreviewChatPage {
                   },
                 })
               }
-            }, (line: ChatLine, index: number) => `${index}-${line.role}`)
+            }, (line: ChatLine, index: number) => `${line.id ?? index}-${line.role}-${line.deliveryStatus ?? ""}-${line.text.length}-${line.richParts?.length ?? 0}`)
             ListItem() {
               Row().width('100%').height(28)
             }
@@ -1053,7 +1079,7 @@ struct PreviewChatPage {
                   this.reasoningEffort,
                   s.composer.selectedSkills,
                 ).then((accepted: boolean) => {
-                  if (accepted) {
+                  if (accepted && this.composerDraft === text) {
                     this.composerDraft = '';
                     this.composerExpanded = false;
                   }

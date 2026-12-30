@@ -12,5 +12,6 @@ enum PreviewUiAction: Equatable {
     case addSkill(String)
     case removeSkill(String)
     case addAttachment(String)
+    case retryAttachment(String)
     case removeAttachment(String)
 }

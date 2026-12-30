@@ -116,6 +116,24 @@ data class MobileSessionDrawerRow(
     val running: Boolean = false,
 )
 
+data class MobileChartPoint(
+    val label: String,
+    val value: Double,
+    val open: Double = value,
+    val high: Double = value,
+    val low: Double = value,
+    val detail: String = "",
+)
+
+data class MobileRichPart(
+    val text: String = "",
+    val title: String = "",
+    val detail: String = "",
+    val points: List<MobileChartPoint> = emptyList(),
+    val bars: Boolean = false,
+    val toolCallId: String = "",
+)
+
 data class MobileConversationLine(
     val id: String = "",
     val kind: String,
@@ -128,6 +146,7 @@ data class MobileConversationLine(
     val reasoning: String? = null,
     val reasoningStreaming: Boolean = false,
     val process: List<MobileProcessBlock> = emptyList(),
+    val richParts: List<MobileRichPart> = emptyList(),
     val artifacts: List<ArtifactRef> = emptyList(),
 )
 

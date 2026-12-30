@@ -30,6 +30,7 @@ enum CoreAuthApi {
             throw URLError(.badURL)
         }
         var request = URLRequest(url: url)
+        request.httpShouldHandleCookies = false
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         if let cookie = CoreServices.cookieHeader() {
@@ -45,11 +46,10 @@ enum CoreAuthApi {
             let detail = String(data: data, encoding: .utf8) ?? "HTTP \(http.statusCode)"
             throw NSError(domain: "CoreAuthApi", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: detail])
         }
-        if let token = extractSessionToken(from: http) {
-            CoreServices.saveSessionCookie(token)
-        }
         let decoded = try JSONDecoder().decode(AuthLoginResponse.self, from: data)
         let user = decoded.user
+        guard !user.id.isEmpty, user.status == "active", let token = extractSessionToken(from: http),
+              CoreServices.saveSessionCookie(token) else { throw URLError(.userAuthenticationRequired) }
         let display = user.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
         let phoneValue = user.phone?.trimmingCharacters(in: .whitespacesAndNewlines) ?? phone
         return VerifyResult(
@@ -58,16 +58,46 @@ enum CoreAuthApi {
         )
     }
 
-    static func logout(preferences: PreviewAppPreferences) async {
-        let base = (try? baseURL(preferences: preferences)) ?? URL(string: "http://127.0.0.1")!
-        guard let url = URL(string: "/api/auth/logout", relativeTo: base) else { return }
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        if let cookie = CoreServices.cookieHeader() {
-            request.setValue(cookie, forHTTPHeaderField: "Cookie")
+    @MainActor static func restore(preferences: PreviewAppPreferences) async -> Bool {
+        guard let cookie = CoreServices.cookieHeader() else {
+            preferences.updateAuthProfile(nil)
+            return false
         }
-        _ = try? await URLSession.shared.data(for: request)
+        do {
+            let base = try baseURL(preferences: preferences)
+            guard let url = URL(string: "/api/auth/me", relativeTo: base) else { return false }
+            var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+            request.httpShouldHandleCookies = false
+            request.setValue(cookie, forHTTPHeaderField: "Cookie")
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard cookie == CoreServices.cookieHeader(), let http = response as? HTTPURLResponse else { return false }
+            if SessionCredential.shouldExpire(status: http.statusCode, currentCookie: CoreServices.cookieHeader(), requestCookie: cookie) {
+                CoreServices.saveSessionCookie(nil)
+                preferences.updateAuthProfile(nil)
+                return false
+            }
+            guard http.statusCode == 200 else { return false }
+            let user = try JSONDecoder().decode(AuthLoginResponse.self, from: data).user
+            guard !user.id.isEmpty, user.status == "active" else {
+                CoreServices.saveSessionCookie(nil)
+                preferences.updateAuthProfile(nil)
+                return false
+            }
+            preferences.updateAuthProfile(PreviewAuthProfile(displayName: user.displayName, phone: user.phone ?? ""))
+            return true
+        } catch { return false }
+    }
+
+    static func logout(preferences: PreviewAppPreferences) async {
+        let cookie = CoreServices.cookieHeader()
         CoreServices.saveSessionCookie(nil)
+        guard let cookie, let base = try? baseURL(preferences: preferences),
+              let url = URL(string: "/api/auth/logout", relativeTo: base) else { return }
+        var request = URLRequest(url: url)
+        request.httpShouldHandleCookies = false
+        request.httpMethod = "POST"
+        request.setValue(cookie, forHTTPHeaderField: "Cookie")
+        _ = try? await URLSession.shared.data(for: request)
     }
 
     private static func extractSessionToken(from response: HTTPURLResponse) -> String? {
@@ -79,7 +109,7 @@ enum CoreAuthApi {
                 cookieLines.append(line)
             }
         }
-        let pattern = /harness_session=([^;]+)/
+        let pattern = /(?:^|[,;]\s*)harness_session=([^;,\s]+)/
         for line in cookieLines {
             if let match = line.firstMatch(of: pattern) {
                 return String(match.1)
@@ -102,6 +132,7 @@ enum CoreAuthApi {
         let base = try baseURL(preferences: preferences)
         guard let url = URL(string: path, relativeTo: base) else { throw URLError(.badURL) }
         var request = URLRequest(url: url)
+        request.httpShouldHandleCookies = false
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         if let cookie = CoreServices.cookieHeader() {
@@ -125,6 +156,8 @@ enum CoreAuthApi {
     }
 
     private struct AuthUserResponse: Decodable {
+        var id: String
+        var status: String
         var displayName: String
         var phone: String?
     }

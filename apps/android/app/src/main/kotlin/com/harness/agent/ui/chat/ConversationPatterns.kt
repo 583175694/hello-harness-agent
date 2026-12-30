@@ -24,6 +24,13 @@ import androidx.compose.material.icons.rounded.ThumbUpOffAlt
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.foundation.Canvas
+import com.harness.mobile.core.api.MobileRichPart
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -53,8 +60,17 @@ import com.harness.agent.model.ConversationItem
 import com.harness.agent.model.toReaderTarget
 import com.harness.agent.model.UserAttachmentItem
 
+internal fun isPersistedReply(id: String) =
+    id.isNotBlank() && !id.startsWith("live:") && !id.startsWith("create-failure:")
+
+internal fun canRegenerateReply(id: String, latest: String?, submitting: Boolean) =
+    !submitting && id == latest && isPersistedReply(id)
+
 @Composable
 fun ConversationTurnRow(
+    onReply: ((String, String) -> Unit)? = null,
+    canRegenerate: Boolean = false,
+    richParts: List<MobileRichPart> = emptyList(),
     item: ConversationItem,
     modifier: Modifier = Modifier,
     onOpenWorkbenchStep: ((toolCallId: String) -> Unit)? = null,
@@ -74,6 +90,9 @@ fun ConversationTurnRow(
             AssistantMessageBubble(
                 item = item,
                 modifier = modifier,
+                onReply = onReply,
+                canRegenerate = canRegenerate,
+                richParts = richParts,
                 onOpenWorkbenchStep = onOpenWorkbenchStep,
                 onOpenArtifact = onOpenArtifact,
                 previewReduceMotion = previewReduceMotion,
@@ -243,6 +262,9 @@ private fun UserAttachmentItem.isImage(): Boolean =
 
 @Composable
 fun AssistantMessageBubble(
+    onReply: ((String, String) -> Unit)? = null,
+    canRegenerate: Boolean = false,
+    richParts: List<MobileRichPart> = emptyList(),
     item: ConversationItem.Assistant,
     modifier: Modifier = Modifier,
     onOpenWorkbenchStep: ((toolCallId: String) -> Unit)? = null,
@@ -269,6 +291,14 @@ fun AssistantMessageBubble(
             )
         }
         when {
+            richParts.isNotEmpty() -> richParts.forEach { part ->
+                when {
+                    part.title.isNotEmpty() -> ResultCard(part, onOpenWorkbenchStep)
+                    part.text.isBlank() -> Unit
+                    runInProgress -> StreamingChatMarkdown(markdown = part.text, modifier = Modifier.fillMaxWidth(), followsProcessTimeline = followsProcess)
+                    else -> ChatMarkdown(markdown = part.text, modifier = Modifier.fillMaxWidth(), followsProcessTimeline = followsProcess)
+                }
+            }
             runInProgress -> {
                 val hasVisibleProcess =
                     item.process.any {
@@ -321,8 +351,9 @@ fun AssistantMessageBubble(
         if (item.artifacts.isNotEmpty()) {
             AssistantArtifactCards(item.artifacts, onOpenArtifact)
         }
-        val copyBody = item.assistantBodyMarkdown()
-        if (!runInProgress && copyBody.isNotBlank()) {
+        val copyBody = if (richParts.isEmpty()) item.assistantBodyMarkdown()
+            else richParts.joinToString("\n") { it.text.ifBlank { it.title } }
+        if (!runInProgress && (copyBody.isNotBlank() || canRegenerate)) {
             val clipboard = LocalClipboardManager.current
             val toast = LocalAppToast.current
             val colors = LocalHarnessColors.current
@@ -333,7 +364,7 @@ fun AssistantMessageBubble(
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(
+                if (copyBody.isNotBlank()) Icon(
                     imageVector = RoundedCopyIcon,
                     contentDescription = "复制回复",
                     modifier =
@@ -349,32 +380,39 @@ fun AssistantMessageBubble(
                             .size(17.dp),
                     tint = colors.muted,
                 )
-                Icon(
-                    imageVector = Icons.Rounded.ThumbUpOffAlt,
-                    contentDescription = "点赞",
-                    modifier =
-                        Modifier
-                            .clickable(
-                                interactionSource = likeInteraction,
-                                indication = null,
-                            ) {}
-                            .padding(4.dp)
-                            .size(17.dp),
-                    tint = colors.muted,
-                )
-                Icon(
-                    imageVector = Icons.Rounded.ThumbDownOffAlt,
-                    contentDescription = "点踩",
-                    modifier =
-                        Modifier
-                            .clickable(
-                                interactionSource = dislikeInteraction,
-                                indication = null,
-                            ) {}
-                            .padding(4.dp)
-                            .size(17.dp),
-                    tint = colors.muted,
-                )
+                if (onReply != null) {
+                    Icon(
+                        imageVector = Icons.Rounded.ThumbUpOffAlt,
+                        contentDescription = "点赞",
+                        modifier =
+                            Modifier
+                                .clickable(
+                                    interactionSource = likeInteraction,
+                                    indication = null,
+                                ) { onReply(item.id, "up") }
+                                .padding(4.dp)
+                                .size(17.dp),
+                        tint = colors.muted,
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.ThumbDownOffAlt,
+                        contentDescription = "点踩",
+                        modifier =
+                            Modifier
+                                .clickable(
+                                    interactionSource = dislikeInteraction,
+                                    indication = null,
+                                ) { onReply(item.id, "down") }
+                                .padding(4.dp)
+                                .size(17.dp),
+                        tint = colors.muted,
+                    )
+                    Text("撤销反馈", modifier = Modifier.clickable { onReply(item.id, "clear") }.padding(4.dp), color = colors.muted)
+                    if (canRegenerate) {
+                        Text(if (item.deliveryStatus == "failed") "重试" else "重新生成",
+                            modifier = Modifier.clickable { onReply(item.id, "regenerate") }.padding(4.dp), color = colors.muted)
+                    }
+                }
             }
         }
     }
@@ -487,3 +525,70 @@ internal fun ConversationItem.Assistant.assistantFinalOutputVisible(): Boolean =
     pendingText?.isNotBlank() == true ||
         finalText?.isNotBlank() == true ||
         assistantBodyMarkdown().isNotBlank()
+
+internal fun chartFraction(value: Double, low: Double, high: Double): Float =
+    if (high <= low || !(high - low).isFinite()) 0.5f else ((value - low) / (high - low)).coerceIn(0.0, 1.0).toFloat()
+
+@Composable
+private fun ResultCard(part: MobileRichPart, onTool: ((String) -> Unit)?) {
+    val colors = LocalHarnessColors.current
+    val rows = part.points
+    var expanded by remember(part) { mutableStateOf(false) }
+    var selection by remember(part) { mutableStateOf(rows.lastIndex) }
+    Column(Modifier.fillMaxWidth().border(1.dp, colors.muted.copy(alpha = .26f), RoundedCornerShape(14.dp)).padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(part.title, fontSize = 15.sp)
+        if (part.text.isNotBlank()) Text(part.text, color = colors.muted)
+        if (rows.isNotEmpty()) {
+            val low = rows.minOf { it.low }.let { if (part.bars) minOf(0.0, it) else it }
+            val high = rows.maxOf { it.high }.let { if (part.bars) maxOf(0.0, it) else it }
+            val point = rows[selection]
+            val candle = rows.any { it.high != it.low }
+            val blue = Color(0xff4285d4)
+            Text("${point.label}   ${point.value}", fontSize = 16.sp, color = blue)
+            Canvas(Modifier.fillMaxWidth().height(130.dp)) {
+                val step = size.width / rows.size
+                fun x(i: Int) = (i + .5f) * step
+                fun y(v: Double) = size.height * (1f - chartFraction(v, low, high))
+                val muted = colors.muted.copy(alpha = .25f)
+                val base = if (part.bars) y(0.0) else size.height
+                drawLine(muted, Offset(0f, base), Offset(size.width, base))
+                rows.forEachIndexed { i, p ->
+                    val color = if (p.value >= (if (part.bars) 0.0 else p.open)) Color(0xffda514a) else Color(0xff159777)
+                    val width = (.66f * step).coerceIn(1f, 22.dp.toPx())
+                    if (part.bars || candle) {
+                        if (candle) drawLine(color, Offset(x(i), y(p.high)), Offset(x(i), y(p.low)), 1.dp.toPx())
+                        val start = if (part.bars) base else y(p.open)
+                        drawLine(color, Offset(x(i), start), Offset(x(i), if (start == y(p.value)) start + 1f else y(p.value)), width)
+                    } else if (i > 0) {
+                        drawLine(blue, Offset(x(i-1), y(rows[i-1].value)), Offset(x(i), y(p.value)), 2.dp.toPx())
+                    }
+                }
+                drawLine(muted, Offset(x(selection), 0f), Offset(x(selection), size.height), 1.dp.toPx())
+                drawCircle(blue, 4.dp.toPx(), Offset(x(selection), y(point.value)))
+            }
+            if (candle) Text("开 ${point.open}   高 ${point.high}   低 ${point.low}   收 ${point.value}", fontSize = 12.sp)
+            if (rows.size > 1) {
+                androidx.compose.material3.Slider(value = selection.toFloat(), valueRange = 0f..rows.lastIndex.toFloat(),
+                    onValueChange = { selection = (it + .5f).toInt().coerceIn(rows.indices) })
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(rows.first().label, fontSize = 12.sp, color = colors.muted)
+                    Text(rows.last().label, fontSize = 12.sp, color = colors.muted)
+                }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            if (rows.isNotEmpty() || part.detail.isNotBlank()) {
+                Text(if (expanded) "收起明细" else "查看明细", Modifier.clickable { expanded = !expanded }.padding(vertical = 6.dp))
+            }
+            if (onTool != null && part.toolCallId.isNotEmpty()) {
+                Text("查看来源", Modifier.clickable { onTool(part.toolCallId) }.padding(vertical = 6.dp))
+            }
+        }
+        if (expanded) {
+            androidx.compose.foundation.text.selection.SelectionContainer {
+                Text(if (rows.isEmpty()) part.detail else rows.joinToString("\n") { "${it.label}   ${it.value}   ${it.detail}" }, fontSize = 13.sp)
+            }
+        }
+    }
+}

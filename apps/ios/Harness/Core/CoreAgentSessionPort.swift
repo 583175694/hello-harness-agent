@@ -27,6 +27,11 @@ final class CoreAgentSessionPort: AgentSessionPort {
         bridge.startObserving { [weak self] viewState in
             Task { @MainActor in
                 guard let self else { return }
+                if viewState.problem?.status == 401 || viewState.problem?.code == "AUTH_REQUIRED" {
+                    self.bridge.clearLastProblem()
+                    if CoreServices.cookieHeader() != nil { _ = await self.validateIdentity() }
+                    return
+                }
                 let models = viewState.models.map {
                     ComposerModelOption(id: $0.id, label: $0.label, reasoningOptions: $0.reasoningOptions)
                 }
@@ -81,6 +86,19 @@ final class CoreAgentSessionPort: AgentSessionPort {
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             bridge.refreshPublicConfig { _, _ in cont.resume() }
         }
+    }
+
+    private var validating = false
+    func validateIdentity() async -> Bool {
+        guard !validating else { return false }
+        validating = true
+        defer { validating = false }
+        let hadCredential = CoreServices.cookieHeader() != nil
+        let authenticated = await CoreAuthApi.restore(preferences: preferences)
+        if hadCredential && !authenticated && CoreServices.cookieHeader() == nil {
+            await resetForAuthChange()
+        }
+        return authenticated
     }
 
     func refreshSessionList() async {
@@ -172,6 +190,24 @@ final class CoreAgentSessionPort: AgentSessionPort {
                 continuation.resume(returning: ok.boolValue ? (fileId, uploadedName) : (nil, nil))
             }
         }
+        try finishUpload(pendingId, result: result, mediaType: mediaType)
+    }
+
+    func retryAttachment(_ id: String) async {
+        guard let index = composerAttachments.firstIndex(where: { $0.id == id && $0.status == "failed" }) else { return }
+        let mediaType = composerAttachments[index].mediaType
+        composerAttachments[index].status = "uploading"
+        sessionState = mergeComposerState(sessionState)
+        onSessionStateChange?(sessionState)
+        let result = await withCheckedContinuation { (continuation: CheckedContinuation<(String?, String?), Never>) in
+            bridge.retryComposerAttachment(localId: id) { ok, _, fileId, name in
+                continuation.resume(returning: ok.boolValue ? (fileId, name) : (nil, nil))
+            }
+        }
+        try? finishUpload(id, result: result, mediaType: mediaType)
+    }
+
+    private func finishUpload(_ pendingId: String, result: (String?, String?), mediaType: String) throws {
         // Removal and session changes both discard the local upload placeholder.
         guard let index = composerAttachments.pendingUploadIndex(pendingId) else {
             if let fileId = result.0 { bridge.removeComposerAttachment(fileId: fileId) }
@@ -182,8 +218,7 @@ final class CoreAgentSessionPort: AgentSessionPort {
             onSessionStateChange?(sessionState)
         }
         guard let fileId = result.0, let uploadedName = result.1 else {
-            composerAttachments.remove(at: index)
-            bridge.removeComposerAttachment(fileId: pendingId)
+            composerAttachments[index].status = "failed"
             throw AttachmentError.uploadFailed
         }
         composerAttachments[index] = ComposerAttachmentItem(
@@ -203,10 +238,23 @@ final class CoreAgentSessionPort: AgentSessionPort {
         onSessionStateChange?(sessionState)
     }
 
+    private var lastModel: String?
+    private var lastEffort: String?
+
+    func replyAction(_ id: String, _ action: String) async -> Bool {
+        await withCheckedContinuation { cont in
+            bridge.replyAction(messageId: id, action: action, modelId: lastModel, reasoningEffort: lastEffort) {
+                cont.resume(returning: $0.boolValue)
+            }
+        }
+    }
+
     @discardableResult
     func submitComposerText(_ text: String, modelId: String?, reasoningEffort: String?, skillNames: [String]) async -> Bool {
         guard let attachmentIds = composerAttachments.readyAttachmentIds else { return false }
         let skills = skillNames.isEmpty ? composerSkills : skillNames
+        lastModel = modelId
+        lastEffort = reasoningEffort
         let submittedGeneration = draftGeneration
         let ok = await withCheckedContinuation { (cont: CheckedContinuation<Bool, Never>) in
             bridge.submitComposer(
@@ -231,6 +279,8 @@ final class CoreAgentSessionPort: AgentSessionPort {
     }
 
     func resetForAuthChange() async {
+        lastModel = nil
+        lastEffort = nil
         draftGeneration += 1
         skillPickerNames = []
         composerSkills.removeAll()

@@ -45,8 +45,8 @@ final class PreviewSessionStore {
         #endif
     }
 
-    init() {
-        port = AgentSessionPortModule.make(loader: loader)
+    init(preferences: PreviewAppPreferences = PreviewAppPreferences()) {
+        port = AgentSessionPortModule.make(loader: loader, preferences: preferences)
         fixtures = port.listPreviewFixtures()
         session = port.sessionState
         #if CORE_PORT
@@ -61,7 +61,7 @@ final class PreviewSessionStore {
                 await corePort.beginNewConversation()
                 await corePort.refreshReadiness()
                 await corePort.refreshPublicConfig()
-                await corePort.refreshSessionList()
+                if await corePort.validateIdentity() { await corePort.refreshSessionList() }
             }
         } else if let first = fixtures.first {
             load(fileName: first.fileName)
@@ -254,6 +254,15 @@ final class PreviewSessionStore {
         #endif
     }
 
+    func replyAction(_ id: String, _ action: String) async -> Bool {
+        #if CORE_PORT
+        if let core = port as? CoreAgentSessionPort {
+            return await core.replyAction(id, action)
+        }
+        #endif
+        return false
+    }
+
     func resetForAuthChange() async {
         #if CORE_PORT
         guard let corePort = port as? CoreAgentSessionPort else { return }
@@ -287,7 +296,10 @@ final class PreviewSessionStore {
         #endif
     }
 
+    private var recovery = RecoveryLifecycle()
+
     func onAppBackground() {
+        recovery.background()
         #if CORE_PORT
         guard port is CoreAgentSessionPort else { return }
         port.onAppBackground()
@@ -295,21 +307,23 @@ final class PreviewSessionStore {
     }
 
     func onAppForeground() {
-        #if CORE_PORT
-        guard port is CoreAgentSessionPort else { return }
-        Task {
-            await port.onAppForeground()
-            await port.refreshPublicConfig()
-        }
-        #endif
+        recovery.foreground()
+        resumeSession(refreshReadiness: false)
     }
 
     func onNetworkRestored() {
+        resumeSession(refreshReadiness: true)
+    }
+
+    private func resumeSession(refreshReadiness: Bool) {
         #if CORE_PORT
-        guard port is CoreAgentSessionPort else { return }
+        guard port is CoreAgentSessionPort, let epoch = recovery.activeEpoch else { return }
         Task {
-            await port.refreshReadiness()
+            guard recovery.activeEpoch == epoch else { return }
             await port.onAppForeground()
+            guard recovery.activeEpoch == epoch else { return }
+            if refreshReadiness { await port.refreshReadiness() }
+            guard recovery.activeEpoch == epoch else { return }
             await port.refreshPublicConfig()
         }
         #endif
@@ -398,6 +412,8 @@ final class PreviewSessionStore {
                     await port.sendPendingInput(inputId: id)
                 case .dismissFollowUp(let id):
                     await port.cancelPendingInput(inputId: id)
+                case .retryAttachment(let id):
+                    await (port as? CoreAgentSessionPort)?.retryAttachment(id)
                 case .removeAttachment(let fileId):
                     port.removeComposerAttachment(fileId: fileId)
                 default:
@@ -459,5 +475,17 @@ final class PreviewSessionStore {
             await port.refreshPublicConfig()
         }
         #endif
+    }
+}
+
+// Reject network callbacks queued before an intervening background transition.
+struct RecoveryLifecycle {
+    private var epoch = 0
+    private(set) var activeEpoch: Int? = 0
+
+    mutating func background() { activeEpoch = nil }
+    mutating func foreground() {
+        epoch += 1
+        activeEpoch = epoch
     }
 }

@@ -63,6 +63,10 @@ class CoreAgentSessionPort(
         scope.launch {
             engine.lastProblem.collect { problem ->
                     if (problem == null) return@collect
+                    if ((problem.status == 401 || problem.code == "AUTH_REQUIRED") && services.hasValidSession()) {
+                        services.validateIdentity()
+                        if (!services.hasValidSession()) resetForAuthChange()
+                    }
                     formatApiProblemToast(problem)?.let { message ->
                         _apiErrorToasts.emit(message)
                     }
@@ -226,7 +230,7 @@ class CoreAgentSessionPort(
             return
         }
         val generation = draftGeneration
-        val localId = "pending-${System.currentTimeMillis()}-${composerAttachmentItems.size}"
+        val localId = "pending-${java.util.UUID.randomUUID()}"
         composerAttachmentItems.add(
             ComposerAttachmentItem(
                 id = localId,
@@ -237,23 +241,32 @@ class CoreAgentSessionPort(
             ),
         )
         publishComposerAttachments()
-        val ready =
-            try {
-                engine.uploadComposerAttachment(fileName, bytes, mediaType).getOrThrow()
-            } catch (failure: Throwable) {
-                composerAttachmentItems.removeAll { it.id == localId }
-                publishComposerAttachments()
-                throw failure
-            }
-        if (generation != draftGeneration || composerAttachmentItems.none { it.id == localId }) {
-            engine.removeComposerAttachment(ready.fileId)
-            composerAttachmentItems.removeAll { it.id == localId }
-            publishComposerAttachments()
-            error("会话已切换，附件未加入当前草稿")
+        finishAttachment(localId, generation, engine.uploadComposerAttachment(fileName, bytes, mediaType, localId))
+    }
+
+    override suspend fun retryComposerAttachment(id: String) {
+        val index = composerAttachmentItems.indexOfFirst { it.id == id && it.status == "failed" }
+        if (index < 0) return
+        composerAttachmentItems[index] = composerAttachmentItems[index].copy(status = "processing")
+        publishComposerAttachments()
+        finishAttachment(id, draftGeneration, engine.retryComposerAttachment(id))
+    }
+
+    private fun finishAttachment(id: String, generation: Long, result: Result<FileRef>) {
+        val index = composerAttachmentItems.indexOfFirst { it.id == id }
+        val ready = result.getOrNull()
+        if (generation != draftGeneration || index < 0) {
+            if (ready != null) engine.removeComposerAttachment(ready.fileId)
+            return
         }
-        if (previewUri != null) composerAttachmentPreviewByFileId[ready.fileId] = previewUri
-        composerAttachmentItems.removeAll { it.id == localId }
-        composerAttachmentItems.add(ready.toComposerAttachmentItem(previewUri))
+        val local = composerAttachmentItems[index]
+        if (ready == null) {
+            composerAttachmentItems[index] = local.copy(status = "failed")
+            _apiErrorToasts.tryEmit("附件上传或解析失败，请重试或移除")
+        } else {
+            local.previewUri?.let { composerAttachmentPreviewByFileId[ready.fileId] = it }
+            composerAttachmentItems[index] = ready.toComposerAttachmentItem(local.previewUri)
+        }
         publishComposerAttachments()
     }
 
@@ -306,6 +319,22 @@ class CoreAgentSessionPort(
             )
     }
 
+    private var lastModel: String? = null
+    private var lastEffort: String? = null
+
+    override suspend fun replyAction(id: String, action: String) {
+        val result = engine.replyAction(id, action, lastModel, lastEffort)
+        if (result.isSuccess) {
+            _apiErrorToasts.emit(when (action) {
+                "regenerate" -> "正在重新生成"
+                "clear" -> "已撤销反馈"
+                else -> "已提交反馈"
+            })
+        } else if (result.exceptionOrNull() !is com.harness.mobile.core.api.ApiProblem) {
+            _apiErrorToasts.emit("操作失败，请刷新后重试")
+        }
+    }
+
     override suspend fun submitComposerText(
         text: String,
         modelId: String?,
@@ -313,7 +342,7 @@ class CoreAgentSessionPort(
         skillNames: List<String>,
     ): Boolean {
         if (composerAttachmentItems.any { it.status == "processing" || it.id.startsWith("pending-") }) {
-            _apiErrorToasts.tryEmit("附件仍在上传中，请稍候再发送")
+            _apiErrorToasts.tryEmit("请等待附件就绪，失败的附件可重试或移除")
             return false
         }
         val skills = skillNames.ifEmpty { composerSkills.toList() }
@@ -322,6 +351,8 @@ class CoreAgentSessionPort(
                 .map { it.id }
                 .filter { it.isNotBlank() && !it.startsWith("pending-") }
         val generation = draftGeneration
+        lastModel = modelId
+        lastEffort = reasoningEffort
         val submitted = engine.submitComposer(text, modelId, reasoningEffort, skills, attachmentIds)
         if (submitted.isSuccess) {
             if (generation != draftGeneration) return true
@@ -480,6 +511,8 @@ class CoreAgentSessionPort(
     }
 
     override suspend fun resetForAuthChange() {
+        lastModel = null
+        lastEffort = null
         clearComposerAttachments()
         clearComposerSkills()
         engine.resetForAuthChange()
@@ -499,7 +532,7 @@ class CoreAgentSessionPort(
         }
         refreshReadiness()
         refreshPublicConfig()
-        refreshSessionList()
+        if (services.validateIdentity()) refreshSessionList()
         beginNewConversation()
     }
 }

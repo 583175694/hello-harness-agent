@@ -30,5 +30,7 @@ sealed interface PreviewUiAction {
 
     data class AddAttachment(val fileName: String) : PreviewUiAction
 
+    data class RetryAttachment(val id: String) : PreviewUiAction
+
     data class RemoveAttachment(val fileId: String) : PreviewUiAction
 }

@@ -1,6 +1,8 @@
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { expect, it, vi } from 'vitest';
+import { SessionTitleService } from '../../src/sessions/session-title.service';
+import { AgentRuntimeService } from '../../src/agent-runtime/agent-runtime.service';
 import { AppModule } from '../../src/app.module';
 import { PrismaService } from '../../src/database/prisma.service';
 import { MemoryEmbeddingService } from '../../src/memory/memory.embedding.service';
@@ -17,9 +19,11 @@ it.runIf(process.env.TEST_PROJECT_E2E === 'true')(
     const mod = await Test.createTestingModule({ imports: [AppModule] }).compile();
     const app = mod.createNestApplication();
     const db = app.get(PrismaService);
+    let ordinaryId: string | undefined;
     let projectId: string | undefined;
     try {
       await app.init();
+      vi.spyOn(app.get(SessionTitleService), 'generate').mockResolvedValue('__test__ 会话');
       expect(app.get(MemoryConfigService).resolveEmbeddingMode()).toBe('gateway');
       const api = request(app.getHttpServer());
       const root = '/api/agent';
@@ -34,13 +38,38 @@ it.runIf(process.env.TEST_PROJECT_E2E === 'true')(
         name: crypto.randomUUID(),
         memoryMode: 'project_only',
         instructions:
-          '用户陈述事实时只回复“收到”。提问时根据项目历史直接简短作答并引用来源。不要追问或调用工具。',
+          '有问题时根据项目历史简短作答并引用来源。没有问题时只回复“收到”。不要追问或调用工具。',
       });
       projectId = project.id;
-      const chat = async (content: string) => {
-        const { session } = await post('/projects/' + project.id + '/sessions', {
-          title: '__test__ 会话',
-        });
+      const runtime = app.get(AgentRuntimeService);
+      const execute = runtime.run.bind(runtime);
+      type Sample = { firstTextMs?: number; prompt: number; cached: number; completion: number };
+      const measurements = new Map<string, Sample>();
+      let started = 0;
+      vi.spyOn(runtime, 'run').mockImplementation(async function* (input) {
+        const metrics: Sample = { prompt: 0, cached: 0, completion: 0 };
+        measurements.set(input.runId!, metrics);
+        for await (const event of execute(input)) {
+          if (event.type === 'text.delta' && event.delta.trim())
+            metrics.firstTextMs ??= Date.now() - started;
+          if (event.type === 'model.round.completed') {
+            metrics.prompt +=
+              event.observation.promptTokens ?? event.observation.estimatedPromptTokens;
+            metrics.cached += event.observation.cachedTokens ?? 0;
+            metrics.completion += event.observation.completionTokens ?? 0;
+          }
+          yield event;
+        }
+      });
+      const chat = async (content: string, ordinary = false) => {
+        const { session } = await post(
+          ordinary ? '/sessions' : '/projects/' + project.id + '/sessions',
+          {
+            title: '__test__ 会话',
+          },
+        );
+        if (ordinary) ordinaryId = session.id;
+        started = Date.now();
         const run = await post('/sessions/' + session.id + '/runs', {
           content,
           model: 'deepseek-flash',
@@ -57,16 +86,17 @@ it.runIf(process.env.TEST_PROJECT_E2E === 'true')(
           { timeout: 45000, interval: 250 },
         );
         expect(snapshot.status, snapshot.error?.code).toBe('completed');
-        await vi.waitFor(
-          async () => {
-            expect(
-              await db.projectMessageEmbedding.count({
-                where: { messageId: run.userMessageId, projectId: project.id },
-              }),
-            ).toBe(1);
-          },
-          { timeout: 10000 },
-        );
+        if (!ordinary)
+          await vi.waitFor(
+            async () => {
+              expect(
+                await db.projectMessageEmbedding.count({
+                  where: { messageId: run.userMessageId, projectId: project.id },
+                }),
+              ).toBe(1);
+            },
+            { timeout: 10000 },
+          );
         return { ...run, answer: snapshot.assistantContent as string };
       };
       const source = await chat('项目预算不超过10万元');
@@ -81,19 +111,47 @@ it.runIf(process.env.TEST_PROJECT_E2E === 'true')(
       expect(hit?.similarity).toBeGreaterThanOrEqual(0.55);
       expect(embed.mock.calls.filter(([text]) => text === query)).toHaveLength(1);
       const run = await db.agentRun.findUniqueOrThrow({ where: { id: result.runId } });
+      expect(result.answer).toMatch(/10\s*万|十万|100,?000/);
       expect(run.historySnapshot).toMatchObject({
         refs: expect.arrayContaining([
-          expect.objectContaining({ messageId: source.userMessageId }),
+          expect.objectContaining({ messageId: source.userMessageId, cited: true }),
         ]),
       });
-      expect(result.answer).toMatch(/10\s*万|十万|100,?000/);
       expect(await db.projectMessageEmbedding.count({ where: { projectId: project.id } })).toBe(2);
-      console.info('Live project retrieval', {
-        similarity: hit.similarity,
-        answer: result.answer.slice(0, 180),
+      // Remove the first question so it cannot become evidence for the paired measurement.
+      await db.session.delete({ where: { id: run.sessionId } });
+      const pairedQuery = '项目成本上限是多少？请查阅聊天历史直接回答，没有依据时答未知。';
+      const paired = await chat(pairedQuery);
+      const pairedRun = await db.agentRun.findUniqueOrThrow({ where: { id: paired.runId } });
+      expect(paired.answer).toMatch(/10\s*万|十万|100,?000/);
+      expect(pairedRun.historySnapshot).toMatchObject({
+        refs: expect.arrayContaining([
+          expect.objectContaining({ messageId: source.userMessageId, cited: true }),
+        ]),
       });
+      const control = await chat(pairedQuery, true);
+      const controlRun = await db.agentRun.findUniqueOrThrow({ where: { id: control.runId } });
+      expect(JSON.stringify(controlRun.historySnapshot)).not.toContain(source.userMessageId);
+      expect(control.answer).toContain('未知');
+      expect(control.answer).not.toMatch(/10\s*万|十万|100,?000/);
+      const ordinary = measurements.get(control.runId)!;
+      const isolated = measurements.get(paired.runId)!;
+      for (const sample of [ordinary, isolated]) {
+        expect(sample.firstTextMs).toBeGreaterThan(0);
+        expect(sample.prompt).toBeGreaterThan(0);
+      }
+      console.info(
+        'Live project retrieval',
+        JSON.stringify({
+          automatic: { similarity: hit.similarity, ...measurements.get(result.runId) },
+          ordinary,
+          isolated,
+          extraPrompt: isolated.prompt - ordinary.prompt,
+        }),
+      );
     } finally {
       vi.restoreAllMocks();
+      if (ordinaryId) await db.session.delete({ where: { id: ordinaryId } });
       if (projectId) await db.project.delete({ where: { id: projectId } });
       await app.close();
     }

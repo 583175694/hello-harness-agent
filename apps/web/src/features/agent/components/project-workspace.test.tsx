@@ -221,6 +221,7 @@ describe('Project workspace sidebar and settings', () => {
     );
 
     fireEvent.click(screen.getByRole('button', { name: '归档项目' }));
+    expect(screen.getByText(/仍可按记忆范围引用归档项目/)).toBeInTheDocument();
     expect(await screen.findByText('旧项目')).toBeInTheDocument();
     expect(screen.getByText('2 个会话 · 3 份资料')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '恢复' }));
@@ -310,6 +311,28 @@ describe('Project source actions', () => {
     vi.restoreAllMocks();
   });
 
+  it('explains both directions before creation and shows effective settings', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        jsonResponse({
+          historyEnabled: false,
+          attachmentEnabled: true,
+          settingsVersion: 1,
+          historyAvailable: true,
+          attachmentAvailable: true,
+          memoryAvailable: false,
+        }),
+      ),
+    );
+    render(<ProjectEditorDialog save={vi.fn()} close={vi.fn()} />);
+    expect(screen.getByLabelText('记忆范围')).toHaveAccessibleDescription(/双向引用/);
+    expect(await screen.findByText(/历史引用已关闭.*个人记忆已关闭/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('记忆范围'), { target: { value: 'project_only' } });
+    expect(screen.getByText(/项目禁止读取个人记忆/)).toBeInTheDocument();
+    expect(screen.queryByText(/双向引用/)).toBeNull();
+  });
+
   it('requires explicit confirmation before widening an isolated project', async () => {
     const save = vi.fn();
     const project = makeProject({ memoryMode: 'project_only', policyVersion: 6 });
@@ -368,8 +391,10 @@ describe('Project source actions', () => {
     );
     render(<ProjectEditorDialog project={project} save={save} close={close} />);
     fireEvent.click(screen.getByRole('button', { name: /指令/ }));
+    expect(screen.getByText(/下一次任务开始生效/)).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('项目指令'), { target: { value: '草稿' } });
     fireEvent.change(screen.getByLabelText('记忆范围'), { target: { value: 'project_only' } });
+    expect(screen.getByText(/单独保存的副本会保留/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '保存' }));
     await waitFor(() => expect(save).toHaveBeenCalledWith(latest));
     expect(close).not.toHaveBeenCalled();
@@ -389,7 +414,9 @@ describe('Project source actions', () => {
       description: '原简介',
     });
     const update = vi.fn(async (_url: string, opts: RequestInit) =>
-      jsonResponse({ ...project, ...JSON.parse(String(opts.body)) }),
+      opts.method === 'PATCH'
+        ? jsonResponse({ ...project, ...JSON.parse(String(opts.body)) })
+        : jsonResponse({}),
     );
     vi.stubGlobal('fetch', update);
     render(
@@ -405,7 +432,9 @@ describe('Project source actions', () => {
     fireEvent.click(toggle);
     fireEvent.click(screen.getByRole('button', { name: '保存' }));
     await waitFor(() => expect(save).toHaveBeenCalledWith({ ...project, instructions: '新指令' }));
-    const body = JSON.parse(String(update.mock.calls[0]?.[1].body));
+    const body = JSON.parse(
+      String(update.mock.calls.find(([, opts]) => opts.method === 'PATCH')?.[1].body),
+    );
     for (const key of ['icon', 'color', 'description', 'memoryMode', 'expectedPolicyVersion'])
       expect(body).not.toHaveProperty(key);
   });

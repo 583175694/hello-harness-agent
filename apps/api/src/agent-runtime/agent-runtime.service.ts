@@ -311,7 +311,9 @@ export class AgentRuntimeService {
     let frozenMemories: MemoryContextInput[] | undefined;
     const memoryQueryEmbedCache = history?.queryEmbedCache ?? new Map<string, Promise<number[]>>();
     let userMemoryEnabled =
-      (history && !history.policy.allowUserMemory) || (project && !project.useUserMemory)
+      // Ordinary chats check the personal switch here. Service read and write flags are independent.
+      (history && history.policy.mode !== 'ordinary' && !history.policy.allowUserMemory) ||
+      (project && !project.useUserMemory)
         ? false
         : this.memoryRetriever?.isUserMemoryEnabled
           ? await this.memoryRetriever.isUserMemoryEnabled(input.userId)

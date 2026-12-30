@@ -166,7 +166,7 @@ export function ProjectEditorDialog({
               记忆
               <select
                 aria-label="记忆范围"
-                title={rangeText(mode)}
+                aria-describedby="project-memory-description"
                 value={mode ?? ''}
                 disabled={busy}
                 onChange={(e) => {
@@ -185,6 +185,18 @@ export function ProjectEditorDialog({
                 <option value="project_only">仅限项目</option>
               </select>
             </label>
+            <div
+              id="project-memory-description"
+              className="space-y-1 px-3 pb-2 text-xs leading-relaxed text-text-secondary"
+            >
+              <p>{rangeText(mode)}</p>
+              <EffectiveMemory mode={mode} legacy={useUserMemory} />
+              {project?.memoryMode === 'default' && mode === 'project_only' && (
+                <p role="status">
+                  保存后将停止与项目外的双向引用。已有消息、下载文件和单独保存的副本会保留。
+                </p>
+              )}
+            </div>
             {!mode && (
               <label>
                 <input
@@ -225,6 +237,11 @@ export function ProjectEditorDialog({
                 )}
               </span>
             </button>
+            {expanded && project && (
+              <p className="px-3 text-xs text-text-secondary">
+                修改后的指令从下一次任务开始生效，正在运行的任务仍使用原指令。
+              </p>
+            )}
             {expanded && (
               <textarea
                 aria-label="项目指令"

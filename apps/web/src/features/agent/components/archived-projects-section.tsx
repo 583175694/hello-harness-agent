@@ -81,6 +81,9 @@ export function ArchivedProjectsSection({
       <div className="settings-dialog__mcp-toolbar">
         <div>
           <h2 className="settings-dialog__page-heading">归档项目</h2>
+          <p className="settings-dialog__page-intro">
+            归档只隐藏侧边栏入口。其他聊天仍可按记忆范围引用归档项目的聊天和附件。
+          </p>
         </div>
       </div>
       <ul className="settings-dialog__mcp-cards">

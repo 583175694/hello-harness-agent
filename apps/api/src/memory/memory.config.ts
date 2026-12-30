@@ -9,11 +9,11 @@ export class MemoryConfigService {
   constructor(@Inject(ConfigService) private readonly config: ConfigService) {}
 
   get readEnabled(): boolean {
-    return true;
+    return this.parseBool(this.config.get<string>('MEMORY_READ_ENABLED'), true);
   }
 
   get writeEnabled(): boolean {
-    return true;
+    return this.parseBool(this.config.get<string>('MEMORY_WRITE_ENABLED'), true);
   }
 
   get minSimilarity(): number {

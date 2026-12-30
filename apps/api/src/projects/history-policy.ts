@@ -14,6 +14,7 @@ import { updateRetrievalSettingsSchema } from '@harness/agent-protocol';
 import type { Prisma } from '@prisma/client';
 import { CurrentUser } from '../auth/current-user.decorator';
 import type { RequestUser } from '../auth/auth.types';
+import { MemoryConfigService } from '../memory/memory.config';
 import { PrismaService } from '../database/prisma.service';
 
 export const searchBudgetMs = 600;
@@ -40,6 +41,7 @@ export function sourcesFor(p: Policy): Prisma.SessionWhereInput {
 export class HistoryPolicy {
   constructor(
     @Inject(PrismaService) readonly db: PrismaService,
+    @Inject(MemoryConfigService) private memoryConfig: MemoryConfigService,
     @Inject(ConfigService) private config: ConfigService,
   ) {}
   // Bound candidate scans in PostgreSQL as well as the caller. Never change a pooled
@@ -66,7 +68,7 @@ export class HistoryPolicy {
       settingsVersion: row?.settingsVersion ?? 1,
       historyAvailable: this.config.get('HISTORY_RETRIEVAL_ENABLED') !== 'false',
       attachmentAvailable: this.config.get('ATTACHMENT_RETRIEVAL_ENABLED') !== 'false',
-      memoryAvailable: memory?.allowAgentWrite ?? true,
+      memoryAvailable: this.memoryConfig.readEnabled && (memory?.allowAgentWrite ?? true),
     };
   }
   async resolve(userId: string, sessionId: string) {

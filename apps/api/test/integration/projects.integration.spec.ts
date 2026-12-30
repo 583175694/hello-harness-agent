@@ -5,6 +5,7 @@ import {ProjectMessageSearch} from '../../src/projects/project-message-search';
 import {RunRepository} from '../../src/runs/run.repository';
 import {HistoryRetrieval} from '../../src/projects/history-retrieval';
 import {ProjectsService} from '../../src/projects/projects.service';
+import { OpenSandboxSession } from '../../src/sandbox/opensandbox.provider';
 import {SandboxManagerService} from '../../src/sandbox/sandbox-manager.service';
 import {StageProjectFilesTool} from '../../src/tools/stage-project-files.tool';
 import {ProjectLifecycleService} from '../../src/projects/project-lifecycle.service';
@@ -570,6 +571,7 @@ describe('project workspace', () => {
    await db.agentRun.update({where:{id:rid},data:{status:'completed'}});
    const manager=app.get(SandboxManagerService);
    const old=await manager.withSession(sid,async box=>box);
+   if (process.env.TEST_PROJECT_SANDBOX === 'true') expect(old).toBeInstanceOf(OpenSandboxSession);
    await old.upload({path:'/workspace/copied',data:Buffer.from('old')});
    vi.spyOn(old,'destroy').mockRejectedValueOnce(new Error('offline'));
    expect((await move(sid,b).expect(200)).body).toMatchObject({projectId:a,status:'retry'});
@@ -598,6 +600,19 @@ describe('project workspace', () => {
    expect(await stage(large)).toMatchObject({status:'failed',error:{detail:expect.stringContaining('剩余')}});
    const manager=app.get(SandboxManagerService);
    const box=await manager.withSession(sid,async s=>s);
+   if (process.env.TEST_PROJECT_SANDBOX === 'true') {
+     expect(box).toBeInstanceOf(OpenSandboxSession);
+     expect(box.mountId).toBeTruthy();
+     const probe = await box.execute({
+       cwd: '/workspace',
+       timeoutMs: 5000,
+       env: { PROJECT_INPUT: '/workspace/project/' + first + '/facts.txt' },
+       command: 'cat "$PROJECT_INPUT" && ! (printf changed > "$PROJECT_INPUT")',
+     });
+     expect(probe.exitCode, probe.stderr).toBe(0);
+     expect(probe.stdout.trim()).toBe('Mercury 2026');
+     expect(probe.stderr).toMatch(/read-only file system/i);
+   }
    for(const id of [first,second]){
      const path='/workspace/project/'+id+'/facts.txt';
      expect(Buffer.from(await box.download({path})).toString()).toBe('Mercury 2026');
@@ -797,6 +812,26 @@ describe('project workspace', () => {
     });
   });
   afterAll(() => vi.restoreAllMocks());
+
+  it('keeps project history available when C7 reads and writes are disabled', async () => {
+    const config = app.get(MemoryConfigService);
+    const read = vi.spyOn(config, 'readEnabled', 'get').mockReturnValue(false);
+    const write = vi.spyOn(config, 'writeEnabled', 'get').mockReturnValue(false);
+    try {
+      expect((await api().get(settings).expect(200)).body.memoryAvailable).toBe(false);
+      expect(app.get(MemoryWriteTool).isAvailable()).toBe(false);
+      const id = await create('default');
+      const source = await session(id);
+      const target = await session(id);
+      await say(source, '内部编号 CSEV7654');
+      const {turn, prompt} = await ask(target, '查询 CSEV7654');
+      expect(turn.policy.allowUserMemory).toBe(false);
+      expect(prompt).toContain('CSEV7654');
+    } finally {
+      read.mockRestore();
+      write.mockRestore();
+    }
+  });
 
   it('retrieves paraphrases by source id outside the pending window', async () => {
     const id = await create('project_only'), a = await session(id), b = await session(id);
@@ -1074,6 +1109,13 @@ describe('project workspace', () => {
     const {turn,prompt}=await ask(b,query);
     expect(prompt).toContain(code);
     expect(prompt).toContain('印尼好搭子.docx');
+    const offline = vi.spyOn(app.get(MemoryConfigService), 'resolveEmbeddingMode')
+      .mockReturnValue('deterministic_dev');
+    try {
+      expect((await ask(b, query)).prompt).toContain(code);
+    } finally {
+      offline.mockRestore();
+    }
     expect(await db.file.count({where:{projectId:id}})).toBe(0);
     await expect(app.get(FilesService).findReadyForSession(userId,b,file.fileId)).rejects.toThrow();
     await db.file.update({where:{id:file.fileId},data:{removingAt:new Date()}});

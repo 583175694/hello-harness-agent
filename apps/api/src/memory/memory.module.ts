@@ -26,6 +26,7 @@ import { MemoryWriteTool } from './memory_write.tool';
     MemoryWriteTool,
   ],
   exports: [
+    MemoryEmbeddingService,
     MemoryConfigService,
     MemoryRetrieverService,
     MemoryService,

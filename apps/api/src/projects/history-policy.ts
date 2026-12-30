@@ -16,6 +16,7 @@ import { CurrentUser } from '../auth/current-user.decorator';
 import type { RequestUser } from '../auth/auth.types';
 import { PrismaService } from '../database/prisma.service';
 
+export const searchBudgetMs = 600;
 export const revoked = () => new ConflictException('记忆范围或参考来源已变化，请重新提问。');
 export type Policy = Awaited<ReturnType<HistoryPolicy['resolve']>>;
 export function sourcesFor(p: Policy): Prisma.SessionWhereInput {
@@ -41,6 +42,19 @@ export class HistoryPolicy {
     @Inject(PrismaService) readonly db: PrismaService,
     @Inject(ConfigService) private config: ConfigService,
   ) {}
+  // Bound candidate scans in PostgreSQL as well as the caller. Never change a pooled
+  // connection's session defaults or apply the search timeout to revocation checks.
+  async bounded<T>(deadline: number, query: (tx: Prisma.TransactionClient) => Promise<T>) {
+    return this.db.$transaction(
+      async (tx) => {
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) throw new Error('History search deadline exceeded');
+        await tx.$queryRaw`SELECT set_config('statement_timeout', ${String(remaining)}, true)`;
+        return query(tx);
+      },
+      { maxWait: Math.max(1, deadline - Date.now()), timeout: searchBudgetMs },
+    );
+  }
   async settings(userId: string) {
     const [row, memory] = await Promise.all([
       this.db.retrievalSettings.findUnique({ where: { userId } }),

@@ -1,3 +1,8 @@
+import {MemoryEmbeddingService} from '../../src/memory/memory.embedding.service';
+import {MemoryRepository} from '../../src/memory/memory.repository';
+import {MemoryConfigService} from '../../src/memory/memory.config';
+import {ProjectMessageSearch} from '../../src/projects/project-message-search';
+import {RunRepository} from '../../src/runs/run.repository';
 import {HistoryRetrieval} from '../../src/projects/history-retrieval';
 import {ProjectsService} from '../../src/projects/projects.service';
 import {SandboxManagerService} from '../../src/sandbox/sandbox-manager.service';
@@ -157,7 +162,7 @@ describe('project workspace', () => {
     await save().expect(404);
     await db.agentRun.update({ where: { id: runId }, data: { status: 'completed' } });
     const { body: file } = await save().expect(201);
-    expect(file).toMatchObject({ fileName: '文档.md', sourceKind: 'message', status: 'ready' });
+    expect(file).toMatchObject({ fileName: '文档.md', sourceKind: 'message', status: 'ready', sourceAvailable: true, sourceSessionId: sessionId });
     expect(
       (
         await api()
@@ -774,6 +779,184 @@ describe('project workspace', () => {
   let original:{historyEnabled:boolean;attachmentEnabled:boolean};
   beforeAll(async()=>{original=(await api().get(settings).expect(200)).body;await toggle(true)});
   afterAll(async()=>{if(original)await toggle(original.historyEnabled,original.attachmentEnabled)});
+  const liveEmbedding = process.env.TEST_PROJECT_EMBEDDING === 'true';
+  beforeAll(() => {
+    if (liveEmbedding) return;
+    const config = app.get(MemoryConfigService);
+    vi.spyOn(config, 'embeddingApiKey', 'get').mockReturnValue('test');
+    vi.spyOn(config, 'embeddingBaseUrl', 'get').mockReturnValue('http://test.invalid');
+    vi.spyOn(app.get(MemoryEmbeddingService), 'embedText').mockImplementation(async (text) => {
+      const examples = [
+        ['项目预算不超过10万元', '成本上限是多少？'],
+        ['订单库最终定了 PostgreSQL', '上次确定的持久化技术方案是什么'],
+      ];
+      const index = examples.findIndex(group => group.includes(text));
+      const vector = Array(config.embeddingDimensions).fill(0);
+      vector[index < 0 ? 2 : index] = 1;
+      return vector;
+    });
+  });
+  afterAll(() => vi.restoreAllMocks());
+
+  it('retrieves paraphrases by source id outside the pending window', async () => {
+    const id = await create('project_only'), a = await session(id), b = await session(id);
+    const messages = ['明天天气很好', '项目预算不超过10万元', '订单库最终定了 PostgreSQL', '会议定在周四', '印尼的行程是五天'];
+    const ids: string[] = [];
+    for (const content of messages) {
+      const messageId = await say(a, content);
+      ids.push(messageId);
+      app.get(ProjectMessageSearch).schedule(userId, id, messageId);
+      await vi.waitFor(async () => expect(await db.projectMessageEmbedding.count({
+        where: { messageId },
+      })).toBe(1), { timeout: 10000 });
+    }
+    for (const [index, query] of ['成本上限是多少？', '上次确定的持久化技术方案是什么'].entries()) {
+      const {turn} = await ask(b, query);
+      const row = await db.agentRun.findUniqueOrThrow({where:{id:turn.runId}});
+      expect(row.historySnapshot).toMatchObject({refs:[{messageId:ids[index + 1]}]});
+    }
+    expect((await ask(await session(await create('default')), '成本上限是多少？')).prompt).toBe('');
+    await db.message.delete({where:{id:ids[1]!}});
+    expect(await db.projectMessageEmbedding.count({where:{messageId:ids[1]!}})).toBe(0);
+    expect((await ask(b, '成本上限是多少？')).prompt).toBe('');
+  });
+
+  it('indexes committed messages once and shares the Run query with C7', async () => {
+    const id = await create('default'), a = await session(id), b = await session(id);
+    const userMessageId = crypto.randomUUID();
+    const input = {userId,sessionId:a,runId:crypto.randomUUID(), userMessageId,assistantMessageId:crypto.randomUUID(),
+      content:'项目预算不超过10万元',idempotencyKey:crypto.randomUUID(),payloadHash:'test',
+      provider:getDefaultModel().provider,model:getDefaultModel().id,reasoningEffort:'high'};
+    const runs = app.get(RunRepository);
+    const schedule = vi.spyOn(app.get(ProjectMessageSearch), 'schedule');
+    expect((await runs.create(input)).kind).toBe('created');
+    expect((await runs.create(input)).kind).toBe('existing');
+    expect(schedule).toHaveBeenCalledTimes(1);
+    schedule.mockRestore();
+    await vi.waitFor(async()=>expect(await db.projectMessageEmbedding.count({where:{messageId:userMessageId}})).toBe(1),{timeout:10000});
+    const query = '成本上限是多少？';
+    const runId = await run(b);
+    const turn = await retrieval().begin(userId,b,runId);
+    const cache = new Map<string, Promise<number[]>>();
+    const count = vi.spyOn(app.get(MemoryRepository),'countActive').mockResolvedValue(1);
+    const spy = vi.spyOn(app.get(MemoryEmbeddingService),'embedQuery');
+    try {
+      await Promise.all([turn.search(query,cache), app.get(MemoryRetrieverService).retrieve({
+        userId, sessionId:b, runId, query, queryEmbedCache:cache,
+      })]);
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(await turn.block(1500)).toContain('10万元');
+      spy.mockImplementationOnce(() => new Promise<number[]>(()=>{}));
+      expect((await ask(b,'项目预算多少')).prompt).toContain('10万元');
+    } finally {
+      count.mockRestore();
+      spy.mockRestore();
+    }
+  });
+  it('shares one embedding across committed input, project retrieval and C7', async () => {
+    const id = await create('default'), a = await session(id), b = await session(id);
+    const search = app.get(ProjectMessageSearch);
+    const source = await say(a, '项目预算不超过10万元');
+    search.schedule(userId, id, source);
+    const cached = (messageId: string) => db.projectMessageEmbedding.count({where:{messageId}});
+    await vi.waitFor(async () => expect(await cached(source)).toBe(1));
+    const runId = crypto.randomUUID(), userMessageId = crypto.randomUUID();
+    const query = '成本上限是多少？';
+    const gateway = vi.spyOn(app.get(MemoryEmbeddingService), 'embedText');
+    const count = vi.spyOn(app.get(MemoryRepository), 'countActive').mockResolvedValue(1);
+    gateway.mockClear();
+    try {
+      await app.get(RunRepository).create({
+        userId, sessionId:b, runId, userMessageId, assistantMessageId:crypto.randomUUID(),
+        content:query, idempotencyKey:crypto.randomUUID(), payloadHash:'test',
+        provider:getDefaultModel().provider, model:getDefaultModel().id, reasoningEffort:'high',
+      });
+      const turn = await retrieval().begin(userId,b,runId);
+      await Promise.all([turn.search(query), app.get(MemoryRetrieverService).retrieve({
+        userId, sessionId:b, runId, query, queryEmbedCache:turn.queryEmbedCache,
+      })]);
+      await vi.waitFor(async () => expect(await cached(userMessageId)).toBe(1));
+      expect(await turn.block(1500)).toContain('10万元');
+      expect(gateway.mock.calls.filter(([text]) => text === query)).toHaveLength(1);
+    } finally {
+      count.mockRestore();
+      if (liveEmbedding) gateway.mockRestore();
+    }
+  });
+
+  it('prunes concurrent writes to 200 per project and 100 per session by message time', async () => {
+    const id = await create('project_only'), a = await session(id), b = await session(id), c = await session(id);
+    const rows = Array.from({length:200}, (_,i) => ({
+      id:crypto.randomUUID(), userId, sessionId:i===0 ? c : i<100 ? b : a,
+      createdAt:new Date(i*1000), role:'user' as const, kind:'user_message' as const, content:'seed',
+    }));
+    await db.message.createMany({data:rows});
+    await db.$executeRaw`
+      INSERT INTO project_message_embeddings
+        (message_id, project_id, scope_version, content_hash, model, dimensions, embedding)
+      SELECT m.id, s.project_id, s.scope_version, 'seed', 'seed', 2560,
+             array_fill(1::real, ARRAY[2560])::vector
+      FROM messages m JOIN sessions s ON m.session_id=s.id WHERE s.project_id=${id}`;
+    const added = await Promise.all([a,b,c].map(sid => say(sid,'new')));
+    for (const msg of added) app.get(ProjectMessageSearch).schedule(userId,id,msg);
+    const all = () => db.projectMessageEmbedding.findMany({where:{projectId:id},select:{messageId:true}});
+    await vi.waitFor(async () => {
+      const ids = (await all()).map(row => row.messageId);
+      expect(ids).toEqual(expect.arrayContaining(added));
+      expect(ids).toHaveLength(200);
+      for (const i of [0,1,100]) expect(ids).not.toContain(rows[i]!.id);
+    }, {timeout:10000});
+    expect(await db.message.count({where:{session:{projectId:id}}})).toBe(203);
+  });
+
+  it('does not reuse moved vectors or fetch them through disabled history', async () => {
+    const id = await create('default'), a = await session(id), b = await session(id);
+    const msg = await say(a, '项目预算不超过10万元');
+    app.get(ProjectMessageSearch).schedule(userId, id, msg);
+    const cached = () => db.projectMessageEmbedding.findUnique({where:{messageId:msg}});
+    await vi.waitFor(async()=>expect(await cached()).toBeTruthy());
+    const spy = vi.spyOn(app.get(MemoryEmbeddingService), 'embedQuery');
+    const enabled = vi.spyOn(app.get(MemoryConfigService), 'resolveEmbeddingMode');
+    try {
+      enabled.mockReturnValue('deterministic_dev');
+      expect((await ask(b, '成本上限是多少？')).prompt).toBe('');
+      expect((await ask(b, '预算多少')).prompt).toContain('10万元');
+      enabled.mockReturnValue('gateway');
+      await toggle(false);
+      expect((await ask(b, '成本上限是多少？')).prompt).toBe('');
+      await toggle(true);
+      const old = await cached();
+      await move(a,null).expect(200);
+      expect(await cached()).toBeNull();
+      await move(a,id).expect(200);
+      await ask(b, '成本上限是多少？');
+      expect(spy).not.toHaveBeenCalled();
+      await vi.waitFor(async()=>expect((await cached())?.scopeVersion).toBeGreaterThan(old!.scopeVersion));
+      expect((await ask(b, '成本上限是多少？')).prompt).toContain('10万元');
+      expect(spy).toHaveBeenCalledTimes(1);
+    } finally {
+      enabled.mockRestore();
+      spy.mockRestore();
+      await toggle(true);
+    }
+  });
+
+  it('limits immediate context to two recent pending statements in the same project', async () => {
+    const id = await create('project_only'), a = await session(id), b = await session(id);
+    for (const [i,text] of ['oldest','newer','newest'].entries()) {
+      const messageId = await say(a,text);
+      await db.message.update({where:{id:messageId},data:{createdAt:new Date(1000*i)}});
+    }
+    await say(await session(await create('project_only')), 'external');
+    const spy = vi.spyOn(app.get(MemoryEmbeddingService),'embedQuery');
+    try {
+      const {prompt} = await ask(b, 'continue');
+      expect(prompt).toContain('newest');
+      expect(prompt).toContain('newer');
+      expect(prompt).not.toMatch(/oldest|external/);
+      expect(spy).not.toHaveBeenCalled();
+    } finally { spy.mockRestore(); }
+  });
   it('keeps legacy clients isolated, checks concurrent changes and rejects field conflicts',async()=>{
     const id=await project(),url=root+'/'+id;
     const old=(await api().patch(url).send({useUserMemory:true}).expect(200)).body;
@@ -896,6 +1079,69 @@ describe('project workspace', () => {
     await db.file.update({where:{id:file.fileId},data:{removingAt:new Date()}});
     await expect(turn.check()).rejects.toThrow();
     expect((await ask(b,query)).prompt).not.toContain(code);
+  });
+  it('hides memory_write on the first ordinary round and propagates stream revocation', async () => {
+    const a = await session(await create('default'));
+    const b = await session(await project());
+    await move(b, null).expect(200);
+    const runId = await run(b);
+    await say(a, '工程代号 COPPER73');
+    const memory = app.get(MemoryRetrieverService);
+    const enabled = vi.spyOn(memory, 'isUserMemoryEnabled').mockResolvedValue(true);
+    const retrieve = vi.spyOn(memory, 'retrieve').mockResolvedValue({ cards: [], trace: {} } as never);
+    const stream = vi.spyOn(app.get(ModelAdapter), 'streamRound').mockImplementationOnce(async function* () {
+      await toggle(false);
+      await new Promise((resolve) => setTimeout(resolve, 1050));
+      yield { type: 'text.delta' as const, blockSequence: 0, delta: 'late' };
+    });
+    try {
+      const execute = async () => {
+        for await (const event of app.get(AgentRuntimeService).run({
+          userId, sessionId: b, runId, messageId: 'm', model: getDefaultModel().id, systemPrompt: 'test',
+          messages: [{ role: 'user', content: '工程代号是什么' }],
+        })) expect(event.type).not.toBe('text.delta');
+      };
+      await expect(execute()).rejects.toMatchObject({status: 409});
+      const first = stream.mock.calls[0]![0];
+      expect(JSON.stringify(first.messages)).toContain('COPPER73');
+      expect(first.tools?.map(t => t.name)).not.toContain('memory_write');
+    } finally {
+      stream.mockRestore();
+      enabled.mockRestore();
+      retrieve.mockRestore();
+      await toggle(true);
+      await db.session.deleteMany({where: {id: b}});
+    }
+  });
+  it('keeps citations stable across follow-ups and resumes within a long line', async () => {
+    const id = await create('project_only'), a = await session(id), b = await session(id);
+    const contents = 'a'.repeat(799) + '🌊尾部标记';
+    await say(a, '印尼攻略', await sourceFile(a, contents));
+    const {turn, prompt} = await ask(b, '介绍一下我的印尼攻略');
+    const ref = JSON.parse(prompt.split('\n')[1]!).ref;
+    const page = await turn.excerpt(ref, 1, 1);
+    expect(page).toMatchObject({nextLine: 1, nextOffset: 799});
+    expect(await turn.excerpt(ref, 1, 1, undefined, page.nextOffset)).toMatchObject({nextLine: null});
+    await turn.search('看看新项目里的印尼攻略');
+    const followup = await turn.block(1500);
+    expect(followup).toContain('🌊尾部标记');
+    expect(followup).toContain(ref);
+    const runRow = await db.agentRun.findUniqueOrThrow({where:{id:turn.runId}});
+    const refs = (runRow.historySnapshot as {refs: {ref:string}[]}).refs;
+    expect(refs.filter(r => r.ref === ref)).toHaveLength(1);
+    expect(refs).toHaveLength(2);
+  });
+  it('keeps authorized message titles when attachment access is disabled', async () => {
+    const id = await create('project_only'), a = await session(id), b = await session(id);
+    await say(a, '季度支出', await sourceFile(a, '核对支出'));
+    const {turn} = await ask(b, '季度支出附件');
+    const row = await db.agentRun.findUniqueOrThrow({where:{id:turn.runId}});
+    await toggle(true, false);
+    try {
+      const result = await app.get(HistoryRetrieval).describe(userId, b, row.historySnapshot);
+      expect(result.sources).toEqual([expect.objectContaining({stage:'history', sessionId:a}), {available:false}]);
+      await expect(turn.check()).rejects.toThrow();
+    } finally { await toggle(true); }
   });
   it('reads only bound normalized text, revokes references and hides unavailable names',async()=>{
    const id=await create('project_only'),a=await session(id),b=await session(id);

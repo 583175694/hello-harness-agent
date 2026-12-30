@@ -5,7 +5,7 @@
 
 ## 1. 项目一句话定位与能力边界
 
-基于 pnpm workspace 的多用户、多端 Agent 工作台（Web React/Vite + Native Android/iOS/Harmony + NestJS + PostgreSQL/pgvector + 腾讯云 COS）。已落地能力包括：多用户认证（手机/邮箱验证码 + AdminGuard）、持久化对话与 DeepSeek V4 reasoning 适配、Chat Completions + Responses API 双协议、Model-led Function Calling（`40+3` Turn 分池 + 只读 4 并发）、`web_search`/`web_fetch`、Connection-Durable Run（含中断保留 partial text）、Context Engineering（160k 增量压缩 / 85% 预压缩 / 128k 步进折叠 / Responses 原生 `tool_search`）、K3 Runtime Control/HITL/Steer/Follow-up、K4 `update_plan`、C1 文件与多模态（9 图 / 4 文件）、C2 Artifact/Report/公开版本锁定 HTML 分享与 AI PPT v2、C5 Workbench 双 Tab/Slider/HTML 安全预览、C3 OpenSandbox（`bash`/`job_*`/`agent-browser`/404 自动重建）、C4 HTTP MCP + `deferred_search`、C6 Skills（`ai-ppt-html`）、C7 跨 Session 用户记忆、`image_search`（多源降级 + 同源缓存）、Token 用量账本及 OTel + Arize Phoenix 轨迹追踪。
+基于 pnpm workspace 的多用户、多端 Agent 工作台（Web React/Vite + Native Android/iOS/Harmony + NestJS + PostgreSQL/pgvector + 腾讯云 COS）。已落地能力包括：多用户认证（手机/邮箱验证码 + AdminGuard）、持久化对话与 DeepSeek V4 reasoning 适配、Chat Completions + Responses API 双协议、Model-led Function Calling（`40+3` Turn 分池 + 只读 4 并发）、`web_search`/`web_fetch`、Connection-Durable Run（含中断保留 partial text）、Context Engineering（160k 增量压缩 / 85% 预压缩 / 128k 步进折叠 / Responses 原生 `tool_search`）、K3 Runtime Control/HITL/Steer/Follow-up、K4 `update_plan`、C1 文件与多模态（9 图 / 4 文件）、C2 Artifact/Report/公开版本锁定 HTML 分享与 AI PPT v2、C5 Workbench 双 Tab/Slider/HTML 安全预览、C3 OpenSandbox（`bash`/`job_*`/`agent-browser`/404 自动重建）、C4 HTTP MCP + `deferred_search`、C6 Skills（`ai-ppt-html`）、C7 跨 Session 用户记忆、项目工作空间（跨会话引用与项目隔离）、`image_search`（多源降级 + 同源缓存）、Token 用量账本及 OTel + Arize Phoenix 轨迹追踪。
 
 ## 2. DeepSeek V4 Thinking + Tool Calling 协议坑与请求前硬校验
 
@@ -162,7 +162,20 @@ Pause/Clarification/Approval 不由 SSE 消费者猜测时机，而是挂在 Run
 - **HTML Artifact 公开分享安全隔离（[31-c2-artifact-and-report-generation.md](./31-c2-artifact-and-report-generation.md)）**：`PublicArtifactSharesController` 对不可变 `artifactId` 提供公开只读链接，并通过 `buildPublicArtifactHtmlShareCsp` 在响应头强制注入 `sandbox allow-scripts allow-popups`（**显式剥离 `allow-same-origin`** 形成 opaque origin），阻断匿名页访问同源 Cookie/API，同时放行 `/api/media/images/...` 缓存配图。
 - **中断 Run 保留部分正文 & Token 用量账本（[52-token-usage-ledger.md](./52-token-usage-ledger.md)）**：`run.repository.ts`（`closeOrRollbackActiveTranscript`）在 `cancelled` 与有进展 `failed` 终态保留已流出正文与已完成工具链，为未闭合 `tool_call` 补齐合成 `tool_result` 提交至长期 `ModelTranscriptItem`；`TokenUsageRecord` 按用户与请求维度记账供个人与 Admin 查询。
 
-## 14. 追加规则
+## 14. 复盘：项目工作空间如何跨会话复用资料，又不串项目（2026-12）
+
+用户在会话 A 上传《印尼好搭子.docx》，没有保存为项目资料，在会话 B 直接问“我的印尼攻略里，核验编号是多少？”这里要分清两件事：**能复述行程，可能只看过旧回复。要核对原文，必须找到有权读取的附件正文。**
+
+1. **先定范围，再做检索**。[HistoryPolicy](../apps/api/src/projects/history-policy.ts) 根据登录用户、会话归属和个人开关，同时约束提问方和来源方。默认项目优先参考本项目，也可引用同一用户的普通聊天和其他默认项目。仅限项目只查本项目，不读 C7 个人记忆，外部也查不到它。附件仍归原会话，跨会话只授权读取正文片段，不授予原件下载权限。
+2. **重复提问挤掉原件，同名攻略又容易混用**。实测两份同名 DOCX 时，模型答出了指定项目的编号，还附带另一项目的编号。[HistoryRetrieval](../apps/api/src/projects/history-retrieval.ts) 为附件单独预留候选，识别到指定项目就限定来源，未指定时优先本项目，同名同分则先澄清。首版直接查 PostgreSQL，按关键词和文件名排序，每轮最多注入 6 条、1,500 Token。词项检索仍可能漏掉同义改写，项目内另有语义检索。
+3. **检索后权限仍可能变化**。会话移出项目再移回，最终 `projectId` 相同，旧授权却应失效。Run 用 `historySnapshot` 记录来源和版本，模型请求与工具执行前复核会话 `scopeVersion`、项目 `policyVersion` 和用户设置。为防止旧回答转述已撤销的资料，首版还排除曾引用跨会话证据的会话中的助手回复，代价是部分无关回复也无法复用。
+4. **读到正文后仍发起网页搜索**。真实模型曾把测试核验编号交给 `web_search`。[Runtime](../apps/api/src/agent-runtime/agent-runtime.service.ts) 对识别为本地核对的请求，在工具列表和执行入口同时限制网页搜索、网页读取和图片搜索。该规则只覆盖这三类工具，不能当作通用外发防护。
+
+5. **项目内换个说法也能续聊**。[项目语义检索](../apps/api/src/projects/project-message-search.ts) 只缓存项目用户消息。写入、项目查询和 C7 在同一 Run 内对相同输入复用一次 Embedding 请求。先排除当前会话，再从最近 100 条有权查看的消息中筛出有效缓存，由 pgvector 精确计算余弦相似度，最多返回 3 个命中。写入时先按会话保留最新 100 条，再按项目保留最新 200 条，防止单个长会话挤掉其他会话的缓存。清理向量不影响原文和关键词检索。
+
+[项目集成测试](../apps/api/test/integration/projects.integration.spec.ts) 将随机编号只写入 DOCX 正文，验证发送前不可见、发送后跨会话可读、删除后旧引用失效。另用 62 条后续提问复现原件被挤出候选窗口的问题。完整设计见 [59-project-workspace.md](./59-project-workspace.md)。
+
+## 15. 追加规则
 
 每个阶段只追加四类内容：
 1. 实际使用的技术和边界。

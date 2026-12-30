@@ -248,7 +248,7 @@ export class ProjectFilesService implements OnModuleInit, OnModuleDestroy {
       });
       return { row, file };
     });
-    if (!file) return view(row);
+    if (!file) return this.get(userId, projectId, row.id);
     try {
       const original = await this.storage.putOriginal({
         projectId,
@@ -256,11 +256,13 @@ export class ProjectFilesService implements OnModuleInit, OnModuleDestroy {
         content: file.buffer,
         contentType: file.mimetype,
       });
-      return view(await this.process(row, file, original.objectKey));
-    } catch {
+      await this.process(row, file, original.objectKey);
+    } catch (error) {
       await this.abortCopy(row);
+      if (error instanceof NotFoundException || error instanceof ConflictException) throw error;
       throw new BadRequestException('来源已失效或保存失败，请重试。');
     }
+    return this.get(userId, projectId, row.id);
   }
   async upload(userId: string, projectId: string, file: Upload, rejectDuplicate = false) {
     await this.projects.get(userId, projectId);
@@ -460,13 +462,15 @@ export class ProjectFilesService implements OnModuleInit, OnModuleDestroy {
     }
   }
   async abortCopy(row: File) {
-    await this.db.$transaction(async (tx) => {
+    const removed = await this.db.$transaction(async (tx) => {
       await tx.file.deleteMany({
         where: { id: row.id, status: 'processing', copyKey: row.copyKey },
       });
-      if (!(await tx.file.count({ where: { id: row.id } })))
-        await this.enqueue(tx, row.projectId!, row.id);
+      if (await tx.file.count({ where: { id: row.id } })) return false;
+      await this.enqueue(tx, row.projectId!, row.id);
+      return true;
     });
+    if (removed) await this.clean(row.projectId!, row.id);
   }
   private enqueue(tx: Prisma.TransactionClient, scopeId: string, fileId: string) {
     const key = { scopeKind: 'project', scopeId, fileId };

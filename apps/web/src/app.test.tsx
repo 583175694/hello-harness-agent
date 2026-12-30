@@ -2262,6 +2262,12 @@ describe('R1 workbench shell', () => {
       expect(screen.getByRole('button', { name: '原会话名称' })).toBeInTheDocument(),
     );
     expect(screen.queryByRole('menuitem', { name: '删除' })).not.toBeInTheDocument();
+    const recent = screen.getByRole('button', { name: '最近' });
+    fireEvent.click(recent);
+    expect(recent).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('button', { name: '原会话名称' })).not.toBeInTheDocument();
+    fireEvent.click(recent);
+    expect(recent).toHaveAttribute('aria-expanded', 'true');
     fireEvent.click(screen.getByRole('button', { name: '更多操作 原会话名称' }));
     fireEvent.click(screen.getByRole('menuitem', { name: '重命名' }));
     fireEvent.change(screen.getByRole('textbox', { name: '会话名称' }), {

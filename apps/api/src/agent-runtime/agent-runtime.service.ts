@@ -2,6 +2,7 @@ import { HistoryRetrieval } from '../projects/history-retrieval';
 import { ProjectsRepository } from '../projects/projects.repository';
 import {
   BadGatewayException,
+  ConflictException,
   Inject,
   Injectable,
   Optional,
@@ -308,7 +309,7 @@ export class AgentRuntimeService {
     let lastMemoryTrace: MemoryInjectionTrace | undefined;
     let frozenMemoryQuery: string | undefined;
     let frozenMemories: MemoryContextInput[] | undefined;
-    const memoryQueryEmbedCache = new Map<string, number[]>();
+    const memoryQueryEmbedCache = history?.queryEmbedCache ?? new Map<string, Promise<number[]>>();
     let userMemoryEnabled =
       (history && !history.policy.allowUserMemory) || (project && !project.useUserMemory)
         ? false
@@ -388,7 +389,7 @@ export class AgentRuntimeService {
             '已进行多轮调查。请停止重复搜索，基于已有材料用精炼 create_report 或较短最终回答完成交付；不要在思考中复述全部原始数据。',
         });
       }
-      await history?.search(initialUserTurnMessage ?? '');
+      await history?.search(initialUserTurnMessage ?? '', memoryQueryEmbedCache);
       toolRegistryContext = {
         userId: input.userId,
         mcpSnapshot: input.mcpSnapshot,
@@ -410,7 +411,7 @@ export class AgentRuntimeService {
       );
       // 最终回答阶段从请求参数层面移除工具，不能只依赖 Prompt 约束模型。
       // 最终回答阶段主动撤掉所有工具，防止模型在收尾时再次发起调用。
-      const definitions = finalResponseOnly
+      let definitions = finalResponseOnly
         ? undefined
         : filterToolDefinitionsForPhase(
             [
@@ -578,6 +579,10 @@ export class AgentRuntimeService {
         ? 1500
         : compiled.promptBudget - compiled.estimatedInputTokens - 64;
       const reference = await history?.block(remaining);
+      // block() commits references only after the actual prompt budget is known.
+      if (history?.used) {
+        definitions = definitions?.filter((tool) => tool.name !== AGENT_TOOL_NAMES.memoryWrite);
+      }
       const modelInput = reference
         ? [...roundMessages, { role: 'system' as const, content: reference }]
         : roundMessages;
@@ -774,6 +779,7 @@ export class AgentRuntimeService {
               code: AGENT_ERROR_CODES.modelRoundTimeout,
               detail: '模型本轮响应超时，本次回答未完成。',
             });
+          if (error instanceof ConflictException) throw error;
           if (error instanceof ModelProviderResponseError) {
             this.logger.warn(
               `模型供应商失败 | 会话=${shortLogId(input.sessionId)} | 轮次=${modelRounds} | 原因=${describeLogError(error)} | 耗时=${formatLogDuration(roundTrace.elapsedMs())}`,

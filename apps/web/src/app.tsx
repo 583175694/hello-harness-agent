@@ -33,7 +33,9 @@ import {
   Pencil,
   Pin,
   PinOff,
-  Plus,
+  ChevronDown,
+  ChevronRight,
+  SquarePen,
   Search,
   Trash2,
   X,
@@ -4053,6 +4055,7 @@ function Sidebar({
   const [editingSession, setEditingSession] = useState<SessionSummary | null>(null);
   const [editTitle, setEditTitle] = useState('');
   const [savingTitle, setSavingTitle] = useState(false);
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const sortedSessions = sessions ? sortSessionSummaries(sessions) : [];
   const pinnedSessions = sortedSessions.filter((session) => session.isPinned);
   const recentSessions = sortedSessions.filter((session) => !session.isPinned);
@@ -4149,15 +4152,37 @@ function Sidebar({
         inert={!sidebarOpen && !mobileNavOpen}
         className={`session-sidebar flex h-screen min-h-screen min-w-0 flex-col overflow-hidden bg-sidebar max-[720px]:fixed max-[720px]:inset-y-0 max-[720px]:left-0 max-[720px]:z-20 max-[720px]:w-[min(286px,86vw)] max-[720px]:-translate-x-[102%] max-[720px]:transition-transform ${mobileNavOpen ? 'session-sidebar--open max-[720px]:translate-x-0' : ''}`}
       >
-        <div className="session-sidebar__inner flex h-full min-h-0 w-[252px] min-w-[252px] flex-col p-[22px_0_16px_14px]">
-        <div className="brand-row flex items-center gap-2.5 px-2 pb-7 pr-[22px]">
+        <div className="session-sidebar__inner flex h-full min-h-0 w-[252px] min-w-[252px] flex-col p-[0_0_16px_10px]">
+        <div className="brand-row">
           <img
-            className="brand-logo h-12 w-auto max-w-[min(240px,calc(100%-36px))] shrink object-contain object-left"
+            className="brand-logo"
             src={theme === 'dark' ? APP_BRAND.logoDarkSrc : APP_BRAND.logoLightSrc}
             alt={APP_BRAND.name}
             height={48}
             decoding="async"
           />
+          <div className="sidebar-heading__actions">
+            {onOpenSearch ? (
+              <button
+                className="icon-button"
+                type="button"
+                aria-label="搜索会话与消息"
+                title="搜索会话与消息 (⌘K)"
+                onClick={onOpenSearch}
+              >
+                <Search size={16} strokeWidth={1.6} />
+              </button>
+            ) : null}
+            <button
+              className="icon-button"
+              type="button"
+              aria-label="新建会话"
+              title="新建会话 (⌘⇧O)"
+              onClick={onNew}
+            >
+              <SquarePen size={16} strokeWidth={1.6} />
+            </button>
+          </div>
           <button
             className="icon-button close-mobile-nav"
             type="button"
@@ -4168,41 +4193,16 @@ function Sidebar({
             <X size={18} />
           </button>
         </div>
-        <div className="sidebar-heading flex items-center justify-between px-2 pb-2 pr-[22px] text-ui-xs font-medium uppercase tracking-[0.05em] text-text-muted">
-          <span>会话</span>
-          <div className="sidebar-heading__actions">
-            {onOpenSearch ? (
-              <button
-                className="icon-button"
-                type="button"
-                aria-label="搜索会话与消息"
-                title="搜索会话与消息 (⌘K)"
-                onClick={onOpenSearch}
-              >
-                <Search size={17} />
-              </button>
-            ) : null}
-            <button
-              className="icon-button"
-              type="button"
-              aria-label="新建会话"
-              title="新建会话 (⌘⇧O)"
-              onClick={onNew}
-            >
-              <Plus size={18} />
-            </button>
-          </div>
-        </div>
         <div
-          className="session-list min-h-0 flex-1 overflow-y-auto pr-1.5 pb-[140px]"
+          className="session-list"
           onMouseEnter={(event) => event.currentTarget.classList.add('is-scroll-active')}
           onMouseLeave={(event) => event.currentTarget.classList.remove('is-scroll-active')}
         >
             {projectNav}
           {sessions && selectedSessionId === null ? (
             <div className="session-row">
-              <button className="session-item is-active mb-0.5 flex min-h-9 w-full items-center gap-2 rounded-control border border-transparent bg-surface-hover px-2.5 py-2 pr-12 text-left text-text-primary transition-colors hover:bg-surface-hover">
-                <span className="session-item__title min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap text-content font-normal">
+              <button className="session-item is-active">
+                <span className="session-item__title min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap">
                   {AGENT_UI_COPY.defaultSessionTitle}
                 </span>
               </button>
@@ -4211,8 +4211,19 @@ function Sidebar({
           {sessions ? (
             sessionGroups.map((group) => (
               <section className="session-group" key={group.id} aria-label={group.label}>
-                <div className="session-group__heading">{group.label}</div>
-                {group.sessions.map((session) => {
+                <button
+                  type="button"
+                  className="session-group__heading"
+                  aria-expanded={!collapsedGroups[group.id]}
+                  onClick={() => setCollapsedGroups((current) => ({
+                    ...current,
+                    [group.id]: !current[group.id],
+                  }))}
+                >
+                  {collapsedGroups[group.id] ? <ChevronRight /> : <ChevronDown />}
+                  {group.label}
+                </button>
+                {!collapsedGroups[group.id] && group.sessions.map((session) => {
                   const status =
                     sessionStatuses?.[session.id] ??
                     (pendingSessions?.[session.id] ? 'running' : undefined);
@@ -4230,7 +4241,7 @@ function Sidebar({
                   <div className="session-row" key={session.id}>
                     <button
                       {...sessionDrag(session)}
-                      className={`session-item mb-0.5 flex min-h-9 w-full items-center gap-2 rounded-control border border-transparent px-2.5 py-2 pr-12 text-left text-text-primary transition-colors hover:bg-surface-hover ${selectedSessionId === session.id ? 'is-active bg-surface-hover' : ''}`}
+                      className={`session-item ${selectedSessionId === session.id ? 'is-active' : ''}`}
                       type="button"
                       onClick={() => onSelect?.(session.id)}
                       aria-label={statusLabel}
@@ -4257,7 +4268,7 @@ function Sidebar({
                           aria-hidden="true"
                         />
                       ) : null}
-                      <span className="session-item__title min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap text-content font-normal">
+                      <span className="session-item__title min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap">
                         {session.title}
                       </span>
                     </button>
@@ -4282,14 +4293,14 @@ function Sidebar({
           ) : (
             <>
               <button
-                className="session-item is-active mb-0.5 flex min-h-9 w-full items-center gap-2 rounded-control border border-transparent bg-surface-hover px-2.5 py-2 pr-12 text-left text-text-primary transition-colors hover:bg-surface-hover"
+                className="session-item is-active"
                 type="button"
               >
-                <span className="session-item__title min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap text-content font-normal">
+                <span className="session-item__title min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap">
                   {AGENT_UI_COPY.defaultSessionTitle}
                 </span>
               </button>
-              <div className="sidebar-section mt-6 flex items-center justify-between px-2 pb-2 pr-[22px] text-ui-xs font-medium uppercase tracking-[0.05em] text-text-muted">
+              <div className="session-group__heading">
                 <span>最近</span>
               </div>
               <div className="sessions-empty">

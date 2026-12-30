@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import type { ProjectView, RetrievalSettings } from '@harness/agent-protocol';
 import { retrievalSettings } from '../../../api/projects';
 import { SettingsSwitch } from './mcp-settings-shared';
@@ -58,26 +58,37 @@ export function HistorySettings() {
   const [current, set] = useState<RetrievalSettings>();
   const [busy, wait] = useState(false);
   const [error, fail] = useState('');
-  async function load() {
+  const request = useRef<symbol | null>(null);
+  async function load(id: symbol) {
     try {
-      set(await retrievalSettings());
+      const settings = await retrievalSettings();
+      if (id === request.current) set(settings);
     } catch {
-      fail('无法加载历史引用设置。');
+      if (id === request.current) fail('无法加载历史引用设置。');
     }
   }
   useEffect(() => {
-    void load();
+    const id = Symbol();
+    request.current = id;
+    void load(id);
+    return () => {
+      request.current = null;
+    };
   }, []);
   async function change(next: RetrievalSettings) {
+    const id = Symbol();
+    request.current = id;
     wait(true);
     fail('');
     try {
-      set(await retrievalSettings(next));
+      const settings = await retrievalSettings(next);
+      if (id === request.current) set(settings);
     } catch (e) {
+      if (id !== request.current) return;
       fail(e instanceof Error ? e.message : '更新失败');
-      await load();
+      await load(id);
     } finally {
-      wait(false);
+      if (id === request.current) wait(false);
     }
   }
   return (

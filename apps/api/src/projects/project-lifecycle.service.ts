@@ -66,6 +66,7 @@ export class ProjectLifecycleService implements OnModuleInit,OnModuleDestroy{
         return current;
       }
       if(s.projectId===projectId)return current;
+      if(s.projectId)await tx.projectMessageEmbedding.deleteMany({where:{projectId:s.projectId,message:{sessionId}}});
       return tx.session.update({where:{id:sessionId},data:{scopeVersion:{increment:1},moveId:crypto.randomUUID(),moveTargetId:projectId}});
     });
     const done=!moving.moveId||await this.finishMove(moving);

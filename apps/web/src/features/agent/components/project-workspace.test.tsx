@@ -353,6 +353,31 @@ describe('Project source actions', () => {
     expect(patch.mock.calls[0]?.[0]).not.toHaveProperty('useUserMemory');
   });
 
+  it('retains the draft and refreshes the policy on a concurrent change', async () => {
+    const project = makeProject({ memoryMode: 'default', policyVersion: 6 });
+    const latest = { ...project, memoryMode: 'project_only', policyVersion: 7 };
+    const close = vi.fn();
+    const save = vi.fn();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, opts: RequestInit) =>
+        opts.method === 'PATCH'
+          ? jsonResponse({ detail: '设置已变化' }, 409)
+          : jsonResponse(latest),
+      ),
+    );
+    render(<ProjectEditorDialog project={project} save={save} close={close} />);
+    fireEvent.click(screen.getByRole('button', { name: /指令/ }));
+    fireEvent.change(screen.getByLabelText('项目指令'), { target: { value: '草稿' } });
+    fireEvent.change(screen.getByLabelText('记忆范围'), { target: { value: 'project_only' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    await waitFor(() => expect(save).toHaveBeenCalledWith(latest));
+    expect(close).not.toHaveBeenCalled();
+    expect(screen.getByLabelText('项目指令')).toHaveValue('草稿');
+    fireEvent.change(screen.getByLabelText('记忆范围'), { target: { value: 'default' } });
+    expect(screen.getByRole('button', { name: '保存' })).toBeDisabled();
+  });
+
   it('keeps settings compact and preserves the instruction draft when collapsed', async () => {
     const save = vi.fn(),
       onDelete = vi.fn();
@@ -381,7 +406,8 @@ describe('Project source actions', () => {
     fireEvent.click(screen.getByRole('button', { name: '保存' }));
     await waitFor(() => expect(save).toHaveBeenCalledWith({ ...project, instructions: '新指令' }));
     const body = JSON.parse(String(update.mock.calls[0]?.[1].body));
-    for (const key of ['icon', 'color', 'description']) expect(body).not.toHaveProperty(key);
+    for (const key of ['icon', 'color', 'description', 'memoryMode', 'expectedPolicyVersion'])
+      expect(body).not.toHaveProperty(key);
   });
 
   it('pastes, previews inert text and keeps the same key on retry', async () => {

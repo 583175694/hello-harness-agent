@@ -16,7 +16,6 @@ import {
   FolderInput,
   MessagesSquare,
   Layers,
-  FolderPlus,
   Info,
   Pencil,
   Plus,
@@ -67,7 +66,7 @@ type ProjectSessionCache = {
 };
 
 export function ProjectEditorDialog({
-  project,
+  project: initialProject,
   close,
   save,
   onDelete,
@@ -77,6 +76,7 @@ export function ProjectEditorDialog({
   close: () => void;
   save: Open;
 }) {
+  const [project, setProject] = useState(initialProject);
   const [name, setName] = useState(project?.name ?? '');
   const [expanded, setExpanded] = useState(false);
   const [instructions, setInstructions] = useState(project?.instructions ?? '');
@@ -107,12 +107,16 @@ export function ProjectEditorDialog({
             const data = {
               name: name.trim(),
               instructions,
-              ...(mode
-                ? {
-                    memoryMode: mode,
-                    ...(project ? { expectedPolicyVersion: project.policyVersion } : {}),
-                  }
-                : { useUserMemory }),
+              ...(project &&
+              mode === project.memoryMode &&
+              (mode || useUserMemory === project.useUserMemory)
+                ? {}
+                : mode
+                  ? {
+                      memoryMode: mode,
+                      ...(project ? { expectedPolicyVersion: project.policyVersion } : {}),
+                    }
+                  : { useUserMemory }),
             };
             if (expanding && !confirmed) {
               setBusy(false);
@@ -124,8 +128,16 @@ export function ProjectEditorDialog({
             } catch (error) {
               failed(error);
               if (project && error instanceof PolicyConflict) {
-                await projects.get(project.id).then(save).catch(failed);
-                close();
+                await projects
+                  .get(project.id)
+                  .then((latest) => {
+                    setProject(latest);
+                    setMode(latest.memoryMode ?? null);
+                    setMemory(latest.useUserMemory);
+                    confirm(false);
+                    save(latest);
+                  })
+                  .catch(failed);
               }
               setBusy(false);
             }
@@ -641,7 +653,7 @@ export function ProjectNav({
         <button
           type="button"
           aria-expanded={sectionExpanded}
-          className="pw-link"
+          className="session-group__heading"
           onClick={() => setSectionExpanded(!sectionExpanded)}
         >
           {sectionExpanded ? <ChevronDown /> : <ChevronRight />}项目
@@ -653,7 +665,7 @@ export function ProjectNav({
           aria-label="新建项目"
           onClick={() => setCreating(true)}
         >
-          <FolderPlus />
+          <Plus />
         </button>
       </div>
       {sectionExpanded && (
@@ -801,7 +813,7 @@ export function ProjectNav({
                               <button
                                 type="button"
                                 {...sessionDrag(s)}
-                                className={`session-item pw-project-session-item mb-0.5 flex min-h-9 w-full items-center gap-2 rounded-control border border-transparent px-2.5 py-2 pr-12 text-left text-text-primary transition-colors hover:bg-surface-hover ${selectedSessionId === s.id ? 'is-active bg-surface-hover' : ''}`}
+                                className={`session-item pw-project-session-item ${selectedSessionId === s.id ? 'is-active' : ''}`}
                                 aria-label={statusLabel}
                                 aria-current={selectedSessionId === s.id ? 'page' : undefined}
                                 onClick={() => onSelectSession(s)}
@@ -831,7 +843,7 @@ export function ProjectNav({
                                     aria-hidden="true"
                                   />
                                 ) : null}
-                                <span className="session-item__title min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap text-content font-normal">
+                                <span className="session-item__title min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap">
                                   {s.title}
                                 </span>
                               </button>
@@ -1424,7 +1436,7 @@ export function ProjectAssets({ id, compact = false }: { id: string; compact?: b
                     : f.sourceSessionId && (
                         <a
                           className="underline"
-                          href={'/agent?sessionId=' + encodeURIComponent(f.sourceSessionId)}
+                          href={'/agent?session=' + encodeURIComponent(f.sourceSessionId)}
                         >
                           {' '}
                           · 查看原会话
@@ -1690,7 +1702,7 @@ export function MoveDialog({
     try {
       const result = await projects.move(sid, target || null);
       if (result.status === 'completed')
-        location.assign('/agent?sessionId=' + encodeURIComponent(sid));
+        location.assign('/agent?session=' + encodeURIComponent(sid));
       else setRetry(true);
     } catch (e) {
       failed(e);
@@ -1831,7 +1843,7 @@ function Outputs({ id, saved }: { id: string; saved: () => void }) {
       {page?.artifacts.length === 0 && <p>暂无可用产物</p>}
       {page?.artifacts.map((a) => (
         <div key={a.artifactId} className="pw-row border-b border-border-subtle py-2">
-          <a className="pw-link flex-1" href={'/agent?sessionId=' + a.sessionId}>
+          <a className="pw-link flex-1" href={'/agent?session=' + a.sessionId}>
             <FileText />
             <span className="flex-1 truncate">{a.title}</span>
             <small>

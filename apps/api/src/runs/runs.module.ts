@@ -1,3 +1,4 @@
+import { ProjectsModule } from '../projects/projects.module';
 import { Module } from '@nestjs/common';
 import { RunStorageModule } from '../run-storage/run-storage.module';
 import { SandboxModule } from '../sandbox/sandbox.module';
@@ -20,6 +21,7 @@ import { ToolsModule } from '../tools/tools.module';
 
 @Module({
   imports: [
+    ProjectsModule,
     RunStorageModule,
     SandboxModule,
     McpModule,

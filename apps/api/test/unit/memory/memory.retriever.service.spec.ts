@@ -57,7 +57,7 @@ describe('MemoryRetrieverService', () => {
       vectors as never,
       repository as never,
     );
-    const cache = new Map<string, number[]>();
+    const cache = new Map<string, Promise<number[]>>();
     const request = {
       userId: 'u1',
       sessionId: 's1',
@@ -65,10 +65,10 @@ describe('MemoryRetrieverService', () => {
       query: '你好',
       queryEmbedCache: cache,
     };
-    await service.retrieve(request);
+    await Promise.all([service.retrieve(request), service.retrieve(request)]);
     await service.retrieve(request);
     expect(embedQuery).toHaveBeenCalledTimes(1);
-    expect(cache.get('你好')).toEqual([0.1, 0.2]);
+    expect(cache.size).toBe(1);
   });
 
   it('returns null and skips retrieval when user memory is disabled', async () => {

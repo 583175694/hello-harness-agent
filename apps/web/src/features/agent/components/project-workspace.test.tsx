@@ -56,6 +56,70 @@ describe('Project workspace sidebar and settings', () => {
     vi.restoreAllMocks();
   });
 
+  it.each(['sidebar', 'project home'])(
+    'stops refreshing expanded sessions after deletion from %s',
+    async (entry) => {
+      const project = makeProject();
+      let deleted = false;
+      const loadSessions = vi.fn();
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = String(input);
+          if (url.includes('/p1/sessions')) {
+            loadSessions();
+            return jsonResponse({ sessions: [], nextBefore: null });
+          }
+          if (init?.method === 'DELETE') {
+            deleted = true;
+            return jsonResponse(
+              {
+                deletionId: 'test-delete',
+                projectId: project.id,
+                status: 'deleting',
+                deletedAt: null,
+                completedAt: null,
+                attempts: 0,
+                lastError: null,
+              },
+              202,
+            );
+          }
+          if (url.endsWith('/p1')) return jsonResponse(project);
+          return jsonResponse({ projects: deleted ? [] : [project], nextBefore: null });
+        }),
+      );
+      const nav = (revision: number) => (
+        <ProjectNav
+          userId="u1"
+          revision={revision}
+          open={vi.fn()}
+          onNewSession={vi.fn()}
+          onSelectSession={vi.fn()}
+          onRenameSession={vi.fn(async () => undefined)}
+          onDeleteSession={vi.fn()}
+          onProjectUpdated={vi.fn()}
+          onProjectArchived={vi.fn()}
+        />
+      );
+      const { rerender } = render(nav(0));
+      fireEvent.click(await screen.findByRole('button', { name: project.name }));
+      await screen.findByText('暂无会话');
+      if (entry === 'sidebar') {
+        fireEvent.pointerDown(screen.getByRole('button', { name: '更多操作 印尼旅游' }));
+        fireEvent.click(await screen.findByRole('menuitem', { name: '删除项目' }));
+        fireEvent.click(await screen.findByRole('button', { name: '永久删除' }));
+        await screen.findByText('没有项目');
+        localStorage.removeItem('project-deletion:u1:test-delete');
+      } else {
+        deleted = true;
+      }
+      rerender(nav(1));
+      await screen.findByText('没有项目');
+      expect(loadSessions).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it('hides archived projects entry from sidebar and expands sessions when clicking any project', async () => {
     const nonEmptyProject = makeProject({ id: 'p-with-chats', name: '印尼旅游', sessionCount: 1 });
     const emptyProject = makeProject({ id: 'p-empty', name: '空白项目', sessionCount: 0 });

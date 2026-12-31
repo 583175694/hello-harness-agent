@@ -210,8 +210,15 @@ describe('R1 workbench shell', () => {
     expect(screen.getByRole('button', { name: '项目操作' })).toBeInTheDocument();
     expect(screen.getAllByRole('textbox', { name: '任务输入' })).toHaveLength(1);
     await fillComposerAndWait('项目内的草稿');
-    fireEvent.click(screen.getByRole('button', { name: '新建会话' }));
+    const sidebar = screen.getByRole('complementary');
+    const newChat = within(sidebar).getByRole('button', { name: '新聊天' });
+    expect(newChat).not.toHaveAttribute('aria-current');
+    fireEvent.click(within(sidebar).getByRole('button', { name: '收起会话列表' }));
+    fireEvent.click(newChat);
+    expect(newChat).toHaveAttribute('aria-current', 'page');
+    expect(window.location.search).not.toContain('project=');
     expect(screen.getByRole('textbox', { name: '任务输入' })).not.toHaveTextContent('项目内的草稿');
+    fireEvent.click(within(sidebar).getByRole('button', { name: '展开会话列表' }));
     // Clicking + on a project opens the normal new-session page scoped to that project.
     fireEvent.click(screen.getByRole('button', { name: '在 行业研究 下新建会话' }));
     await waitFor(() =>
@@ -1810,7 +1817,7 @@ describe('R1 workbench shell', () => {
     renderWithProviders(<App />);
     await waitForProductionShell();
     await waitFor(() => expect(screen.getByRole('button', { name: '旧会话' })).toBeInTheDocument());
-    fireEvent.click(screen.getByRole('button', { name: '新建会话' }));
+    fireEvent.click(screen.getByRole('button', { name: '新聊天' }));
     await fillComposerAndWait('新问题');
     fireEvent.click(screen.getByRole('button', { name: '发送任务' }));
     await waitFor(() => expect(screen.getByText('新回答')).toBeInTheDocument());
@@ -1904,7 +1911,7 @@ describe('R1 workbench shell', () => {
     await waitForProductionShell();
     await waitFor(() => expect(screen.getByRole('button', { name: '旧会话' })).toBeInTheDocument());
 
-    fireEvent.click(screen.getByRole('button', { name: '新建会话' }));
+    fireEvent.click(screen.getByRole('button', { name: '新聊天' }));
     await fillComposerAndWait('立即提交');
     fireEvent.submit(screen.getByRole('textbox', { name: '任务输入' }).closest('form')!);
 

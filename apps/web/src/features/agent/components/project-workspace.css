@@ -11,6 +11,15 @@
 .pw-nav > .pw-row {
   color: var(--theme-text-secondary);
 }
+@media (hover: hover) {
+  .pw-nav > .pw-row > .icon-button {
+    transition: opacity 120ms ease-out;
+  }
+  .pw-nav > .pw-row:not(:hover) > .icon-button:not(:focus-visible) {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
 .pw-nav > .pw-row .icon-button svg {
   stroke-width: 1.6;
   width: 14px;

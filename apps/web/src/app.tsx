@@ -1315,19 +1315,22 @@ function canAutoOpen(selected: boolean) {
 function SessionSidebarToggleButton({
   open,
   onToggle,
+  logoSrc,
 }: {
   open: boolean;
   onToggle: () => void;
+  logoSrc: string;
 }) {
   return (
     <button
-      className="icon-button toggle-session-sidebar shrink-0"
+      className="icon-button toggle-session-sidebar"
       type="button"
       aria-label={open ? '收起会话列表' : '展开会话列表'}
       title={open ? '收起会话列表' : '展开会话列表'}
       aria-expanded={open}
       onClick={onToggle}
     >
+      {!open && <span className="sidebar-mark"><img src={logoSrc} alt="" /></span>}
       <PanelLeft size={19} strokeWidth={1.5} aria-hidden="true" />
     </button>
   );
@@ -3183,6 +3186,7 @@ function PersistentAgentApp() {
         serviceState={serviceState}
         serviceLabel=""
         sidebarOpen={sessionSidebarOpen}
+        onToggleSidebar={toggleSessionSidebar}
         mobileNavOpen={mobileNavOpen}
         onClose={() => setMobileNavOpen(false)}
         projectNav={
@@ -3347,10 +3351,6 @@ function PersistentAgentApp() {
                   <PanelLeft size={19} strokeWidth={1.5} aria-hidden="true" />
                 </button>
                 <div className="task-title flex min-w-0 flex-1 items-center gap-2">
-                  <SessionSidebarToggleButton
-                    open={sessionSidebarOpen}
-                    onToggle={toggleSessionSidebar}
-                  />
                   {project && !homeProject && (
                     <>
                       <button
@@ -3883,10 +3883,18 @@ export function AppShell({ previewState }: { previewState?: AgentUiState }) {
         serviceState={serviceState}
         serviceLabel={serviceLabel}
         sidebarOpen={sessionSidebarOpen}
+        onToggleSidebar={toggleSessionSidebar}
         mobileNavOpen={mobileNavOpen}
         onClose={() => setMobileNavOpen(false)}
         sessions={previewState ? PREVIEW_SIDEBAR_SESSIONS : undefined}
-        selectedSessionId={previewState ? 'preview-session-running' : undefined}
+        selectedSessionId={uiState.conversation.length ? 'preview-session-running' : null}
+        onNew={() => {
+          setUiState(makeFixture('empty'));
+          setPrompt('');
+          setSubmitting(false);
+          setError(null);
+          setMobileNavOpen(false);
+        }}
         sessionStatuses={previewState ? PREVIEW_SIDEBAR_STATUSES : undefined}
         onOpenSettings={() => setSettingsOpen(true)}
       />
@@ -3919,10 +3927,6 @@ export function AppShell({ previewState }: { previewState?: AgentUiState }) {
                   <PanelLeft size={19} strokeWidth={1.5} aria-hidden="true" />
                 </button>
                 <div className="task-title flex min-w-0 flex-1 items-center gap-2 max-[720px]:flex-col max-[720px]:items-start max-[720px]:gap-0.5">
-                  <SessionSidebarToggleButton
-                    open={sessionSidebarOpen}
-                    onToggle={toggleSessionSidebar}
-                  />
                   <span className="task-title__label min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-content font-normal">
                     {uiState.label}
                   </span>
@@ -4047,6 +4051,7 @@ function Sidebar({
   serviceState,
   serviceLabel,
   sidebarOpen,
+  onToggleSidebar,
   mobileNavOpen,
   onClose,
   sessions,
@@ -4068,6 +4073,7 @@ function Sidebar({
   serviceState: ServiceState;
   serviceLabel: string;
   sidebarOpen: boolean;
+  onToggleSidebar: () => void;
   mobileNavOpen: boolean;
   onClose: () => void;
   projectNav?: React.ReactNode;
@@ -4075,7 +4081,7 @@ function Sidebar({
   selectedSessionId?: string | null;
   pendingSessions?: Record<string, boolean>;
   sessionStatuses?: Record<string, 'running' | 'waiting_for_user' | 'paused' | 'failed'>;
-  onNew?: () => void;
+  onNew: () => void;
   onOpenSearch?: () => void;
   onSelect?: (sessionId: string) => void;
   onDelete?: (sessionId: string) => void;
@@ -4092,6 +4098,10 @@ function Sidebar({
   const [editingSession, setEditingSession] = useState<SessionSummary | null>(null);
   const [creatingProjectForSession, setCreatingProjectForSession] = useState<SessionSummary | null>(null);
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+  const logoSrc = theme === 'dark' ? APP_BRAND.logoDarkSrc : APP_BRAND.logoLightSrc;
+  const shortcuts = [
+    { label: '新聊天', icon: SquarePen, action: onNew, active: selectedSessionId === null, keys: '⌘⇧O' },
+  ];
   const sortedSessions = sessions ? sortSessionSummaries(sessions) : [];
   const pinnedSessions = sortedSessions.filter((session) => session.isPinned);
   const recentSessions = sortedSessions.filter((session) => !session.isPinned);
@@ -4103,14 +4113,13 @@ function Sidebar({
   return (
     <>
       <aside
-        inert={!sidebarOpen && !mobileNavOpen}
-        className={`session-sidebar flex h-screen min-h-screen min-w-0 flex-col overflow-hidden bg-sidebar max-[720px]:fixed max-[720px]:inset-y-0 max-[720px]:left-0 max-[720px]:z-20 max-[720px]:w-[min(286px,86vw)] max-[720px]:-translate-x-[102%] max-[720px]:transition-transform ${mobileNavOpen ? 'session-sidebar--open max-[720px]:translate-x-0' : ''}`}
+        className={`session-sidebar flex h-screen min-h-screen min-w-0 flex-col overflow-hidden bg-sidebar ${mobileNavOpen ? 'session-sidebar--open' : ''}`}
       >
         <div className="session-sidebar__inner flex h-full min-h-0 w-[252px] min-w-[252px] flex-col p-[0_0_16px_10px]">
         <div className="brand-row">
           <img
             className="brand-logo"
-            src={theme === 'dark' ? APP_BRAND.logoDarkSrc : APP_BRAND.logoLightSrc}
+            src={logoSrc}
             alt={APP_BRAND.name}
             height={48}
             decoding="async"
@@ -4118,7 +4127,7 @@ function Sidebar({
           <div className="sidebar-heading__actions">
             {onOpenSearch ? (
               <button
-                className="icon-button"
+                className="icon-button sidebar-search"
                 type="button"
                 aria-label="搜索会话与消息"
                 title="搜索会话与消息 (⌘K)"
@@ -4127,15 +4136,7 @@ function Sidebar({
                 <Search size={16} strokeWidth={1.6} />
               </button>
             ) : null}
-            <button
-              className="icon-button"
-              type="button"
-              aria-label="新建会话"
-              title="新建会话 (⌘⇧O)"
-              onClick={onNew}
-            >
-              <SquarePen size={16} strokeWidth={1.6} />
-            </button>
+            <SessionSidebarToggleButton open={sidebarOpen} onToggle={onToggleSidebar} logoSrc={logoSrc} />
           </div>
           <button
             className="icon-button close-mobile-nav"
@@ -4147,21 +4148,28 @@ function Sidebar({
             <X size={18} />
           </button>
         </div>
+        <div className="sidebar-shortcuts">
+          {shortcuts.map(({ label, icon: Icon, action, active, keys }) => (
+            <button
+              key={label}
+              className="sidebar-shortcut"
+              type="button"
+              aria-label={label}
+              aria-current={active ? 'page' : undefined}
+              title={`${label} (${keys})`}
+              onClick={action}
+            >
+              <Icon size={17} strokeWidth={1.6} aria-hidden="true" />
+              <span>{label}</span>
+            </button>
+          ))}
+        </div>
         <div
           className="session-list"
           onMouseEnter={(event) => event.currentTarget.classList.add('is-scroll-active')}
           onMouseLeave={(event) => event.currentTarget.classList.remove('is-scroll-active')}
         >
             {projectNav}
-          {sessions && selectedSessionId === null ? (
-            <div className="session-row">
-              <button className="session-item is-active">
-                <span className="session-item__title min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap">
-                  {AGENT_UI_COPY.defaultSessionTitle}
-                </span>
-              </button>
-            </div>
-          ) : null}
           {sessions ? (
             sessionGroups.map((group) => {
               const isOpen = !collapsedGroups[group.id];

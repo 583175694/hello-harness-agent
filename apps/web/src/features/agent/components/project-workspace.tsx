@@ -605,7 +605,9 @@ export function ProjectNav({
 }: ProjectNavProps) {
   const [sectionExpanded, setSectionExpanded] = useState(true);
   const [creating, setCreating] = useState(false);
-  const [page, setPage] = useState<Awaited<ReturnType<typeof projects.list>>>();
+  const [page, setPage] = useState<
+    Awaited<ReturnType<typeof projects.list>> & { revision: number }
+  >();
   const [error, setError] = useState(false);
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
   const [sessionsByProject, setSessionsByProject] = useState<Record<string, ProjectSessionCache>>(
@@ -629,7 +631,7 @@ export function ProjectNav({
     projectId: string;
   }>();
 
-  const loadProjectSessions = useCallback(async (projectId: string, before?: string) => {
+  const loadProjectSessions = useCallback(async (projectId: string, before?: string, signal?: AbortSignal) => {
     setSessionsByProject((prev) => ({
       ...prev,
       [projectId]: {
@@ -641,6 +643,7 @@ export function ProjectNav({
     }));
     try {
       const next = await projects.sessions(projectId, before ?? '');
+      if (signal?.aborted) return;
       setSessionsByProject((prev) => {
         const existing = before ? (prev[projectId]?.sessions ?? []) : [];
         const existingIds = new Set(existing.map((s) => s.id));
@@ -658,6 +661,7 @@ export function ProjectNav({
         };
       });
     } catch (e) {
+      if (signal?.aborted) return;
       setSessionsByProject((prev) => ({
         ...prev,
         [projectId]: {
@@ -677,7 +681,14 @@ export function ProjectNav({
       .list(false)
       .then((p) => {
         if (!cancelled) {
-          setPage(p);
+          setPage({ ...p, revision });
+          if (!p.nextBefore) {
+            const ids = new Set(p.projects.map((project) => project.id));
+            setExpandedIds((prev) => new Set([...prev].filter((id) => ids.has(id))));
+            setSessionsByProject((prev) =>
+              Object.fromEntries(Object.entries(prev).filter(([id]) => ids.has(id))),
+            );
+          }
           setError(false);
         }
       })
@@ -700,10 +711,14 @@ export function ProjectNav({
   }, [selectedSessionId, activeProjectId]);
 
   useEffect(() => {
-    for (const pid of expandedIds) {
-      void loadProjectSessions(pid);
+    // Wait for the refreshed list before requesting sessions for expanded projects.
+    if (page?.revision !== revision) return;
+    const controller = new AbortController();
+    for (const { id } of page.projects) {
+      if (expandedIds.has(id)) void loadProjectSessions(id, undefined, controller.signal);
     }
-  }, [expandedIds, revision, loadProjectSessions]);
+    return () => controller.abort();
+  }, [expandedIds, page, revision, loadProjectSessions]);
 
   function handleProjectClick(p: ProjectView) {
     setExpandedIds((prev) => {
@@ -1056,7 +1071,11 @@ export function ProjectNav({
                 void projects
                   .list(false, page.nextBefore!)
                   .then((next) =>
-                    setPage({ ...next, projects: [...page.projects, ...next.projects] }),
+                    setPage((current) =>
+                      current === page
+                        ? { ...next, revision: page.revision, projects: [...page.projects, ...next.projects] }
+                        : current,
+                    ),
                   )
                   .catch(failed)
               }
@@ -1148,7 +1167,9 @@ export function ProjectNav({
             toast.success('已保存为项目资料');
             void projects
               .list(false)
-              .then(setPage)
+              .then((next) =>
+                setPage((current) => (current === page ? { ...next, revision } : current)),
+              )
               .catch(() => undefined);
           }}
         />

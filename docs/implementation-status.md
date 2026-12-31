@@ -27,6 +27,7 @@
 | **C6** | Skills | **Phase 1 已落地** | `SkillRegistryService` + `packages/bundled-skills/skills/ai-ppt-html/`；其余来源与市场 C10 后置（[40](./40-c6-skills.md)） |
 | **C7** | User Memory | **MVP 已落地** | `memory_write` + pgvector + 读写统一开关 `allowAgentWrite` + 空库短路/熔断；C7-C 后置（[41](./41-c7-user-memory.md)） |
 | **Projects** | Project Workspace | **Web 与 API 已上线** | 项目资料、会话流转、只读沙箱、记忆范围与项目内向量检索。[生产验收](./59-project-workspace.md#85-生产验收) · [检索边界](./60-history-file-retrieval.md) · [迁移与备份](../deploy/OPERATIONS.md#54-project-workspace) |
+| **历史检索** | 普通聊天与项目 | **基础版已上线** | 范围过滤、有限候选、附件节选与来源复核。独立索引、普通聊天来源详情和完整评测待做。[检索设计](./60-history-file-retrieval.md) |
 | **Auth** | 多用户认证与管理面 | **已落地** | 手机/邮箱验证码登录、`harness_session` Cookie、`AdminGuard`（[54](./54-auth-and-admin.md)） |
 | **PPT v2** | AI PPT 双路径导出 | **已落地** | `deckPlan`（12 主题）+ `htmlFileId` 双路径、SVG 光栅化、图片内联、VLM Visual Critic（[53](./53-ai-ppt-v2-architecture.md)） |
 | **Image** | 多源搜图与同源缓存 | **已落地** | `image_search`（`pexels,pixabay,bocha`）+ `/api/media/images/:fileName`（[51](./51-image-search-and-media-cache.md)） |
@@ -48,12 +49,15 @@
 
 ## 3. 当前已知限制与工程化 Backlog
 
+产品优先级见[核心路线图](./00-agent-core-roadmap.md)，验收进度见[待办清单](./56-agent-gap-todolist.md)。项目下一阶段仅做原生端支持。[外部数据源与浏览器接管](./63-external-sources-browser-handoff.md)已合并为一个 P0，完成匿名复测和容器内模拟交接，真实授权与工作台接管待实施。聊天分支归入通用会话 P2。多人协作与项目分享不做。
+
 | 优先级 | 待推进项 | 现状与影响 |
 | --- | --- | --- |
 | **P0** | 重解析/抓取 Worker 隔离 + 服务探活自愈 + DB 自动备份 | `JSDOM`/`pdf-parse`/`officeparser` 仍在主进程；缺多实例 Redis/BullMQ 队列 |
 | **P1** | `42` Stage 4 彻底收口（移除 `run.repository.ts` metadata 回填） | 仍保留 `mergeRunDetailProjection` 兼容 fallback |
 | **P1** | 集中日志（CLS/Loki）+ Sentry + `bundled-skills` 扩展 | OTel + Phoenix 已上线；Skills 仅加载 `bundled/system` |
-| **P2** | 离线 Evals + Delegation/Worker + C9/C10 市场 + Harmony `ohosArm64` | Harmony 当前独立运行 ArkTS 引擎；多 Worker 尚未立项 |
+| **P1** | 离线 Evals 与任务验收 | 首批计划覆盖 6 类 30 个样本 |
+| **P2** | Harmony `ohosArm64` | Harmony 当前独立运行 ArkTS 引擎 |
 
 ## 4. 文档导航索引
 

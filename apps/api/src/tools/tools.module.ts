@@ -12,6 +12,7 @@ import { AGENT_TOOL_CLASSES, AGENT_TOOLS_PROVIDER } from './tool-catalog';
 import { ToolRegistryService } from './tool-registry.service';
 import { SkillsModule } from '../skills/skills.module';
 import { MemoryModule } from '../memory/memory.module';
+import { CanvasModule } from '../canvas/canvas.module';
 import { ToolExposureModule } from './tool-exposure/tool-exposure.module';
 
 @Module({
@@ -26,6 +27,7 @@ import { ToolExposureModule } from './tool-exposure/tool-exposure.module';
     McpModule,
     SkillsModule,
     MemoryModule,
+    CanvasModule,
   ],
   providers: [...AGENT_TOOL_CLASSES, AGENT_TOOLS_PROVIDER, ToolRegistryService],
   exports: [ToolRegistryService, ToolExposureModule],

@@ -52,6 +52,11 @@ export const ENV_KEYS = {
   otelTraceProjectName: 'OTEL_TRACE_PROJECT_NAME',
   otelTraceCaptureContent: 'OTEL_TRACE_CAPTURE_CONTENT',
   otelTraceMaxAttrChars: 'OTEL_TRACE_MAX_ATTR_CHARS',
+  // 无限画布按 userId 隔离的工作区根目录。
+  canvasDataDir: 'CANVAS_DATA_DIR',
+  // 无限画布 MiniMax 图片/视频模型配置（由服务端统一托管）。
+  minimaxApiKey: 'MINIMAX_API_KEY',
+  minimaxBaseUrl: 'MINIMAX_BASE_URL',
 } as const;
 
 // 集中维护本地开发和外部 Provider 的默认配置。
@@ -79,4 +84,7 @@ export const ENV_DEFAULTS = {
   otelServiceName: 'hello-harness-agent-api',
   otelTraceProjectName: 'hello-harness-agent',
   otelTraceMaxAttrChars: 16384,
+  // 无限画布工作区默认根目录（相对于 apps/api）。
+  canvasDataDir: '../../artifacts/canvas-workspaces',
+  minimaxBaseUrl: 'https://api.minimaxi.com',
 } as const;

@@ -25,6 +25,7 @@ import {
 import type { ToolApprovalDecision } from '@harness/agent-protocol';
 import { PendingUserInputService } from './pending-user-input.service';
 import { McpRunLatchService } from '../mcp/mcp-run-latch.service';
+import { CanvasToolsService } from '../canvas/canvas-tools.service';
 import { ToolExposureService } from '../tools/tool-exposure/tool-exposure.service';
 import type { Span } from '@opentelemetry/api';
 import { UsageService } from '../usage/usage.service';
@@ -51,6 +52,7 @@ export class RunExecutor implements OnModuleDestroy {
     @Inject(ToolExposureService) private readonly toolExposure: ToolExposureService,
     @Optional() @Inject(UsageService) private readonly usage?: UsageService,
     @Optional() @Inject(TracingService) private readonly tracing?: TracingService,
+    @Optional() @Inject(CanvasToolsService) private readonly canvasTools?: CanvasToolsService,
   ) {}
 
   // 启动一个 Run 的后台执行，并防止同一进程重复启动。
@@ -173,6 +175,18 @@ export class RunExecutor implements OnModuleDestroy {
         this.registry.remove(runId);
         return;
       }
+    }
+    if (active.canvasContext && this.canvasTools && !active.canvasContext.pluginTools) {
+      active.canvasContext.pluginTools = await startupTrace.measure(
+        'Canvas plugin tools latch',
+        async () =>
+          this.canvasTools!.latchPluginTools(
+            ownerUserId,
+            active.canvasContext!.clientId,
+            active.canvasContext!.projectId,
+            active.abortController.signal,
+          ),
+      );
     }
     let lastControlState: RuntimeControlSnapshot['state'] = 'running';
     let lastControlPhase: RuntimeControlSnapshot['phase'] = 'tool_loop';
@@ -307,6 +321,7 @@ export class RunExecutor implements OnModuleDestroy {
           sessionId: stored.sessionId,
           runId,
           mcpSnapshot: active.mcpSnapshot,
+          canvasContext: active.canvasContext,
           historicalWidgets,
           userMessageId: stored.inputMessageId,
           assistantMessageId: stored.assistantMessageId,

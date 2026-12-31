@@ -31,6 +31,10 @@ export function createRunsApi(ctx: ClientContext) {
       changeSummary?: string;
     },
     skillNames: string[] = [],
+    canvasContext?: {
+      clientId: string;
+      projectId: string;
+    },
   ): Promise<CreateRunResponse> {
     const response = await ctx.apiFetch(`${ctx.baseUrl}/api/agent/sessions/${sessionId}/runs`, {
       method: 'POST',
@@ -43,6 +47,7 @@ export function createRunsApi(ctx: ClientContext) {
         ...(attachmentIds.length ? { attachmentIds } : {}),
         ...(artifactVersionContext ? { artifactVersionContext } : {}),
         ...(skillNames.length ? { skillNames } : {}),
+        ...(canvasContext ? { canvasContext } : {}),
       }),
     });
     return createRunResponseSchema.parse(await ctx.parseResponse(response));

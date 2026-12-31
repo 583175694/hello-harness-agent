@@ -1,4 +1,4 @@
-import { memo, useDeferredValue, useMemo } from 'react';
+import { memo, useDeferredValue, useMemo, type ComponentProps } from 'react';
 import { Streamdown, type Components } from 'streamdown';
 import { createCodePlugin } from '@streamdown/code';
 import { mermaid } from '@streamdown/mermaid';
@@ -89,7 +89,11 @@ const mermaidThemeVariables = {
 const MERMAID_PATTERN = /```\s*mermaid|^\s*```mermaid/m;
 const STABLE_MERMAID_THEME: MermaidTheme = 'light';
 
-const plugins = { code: codePlugin, mermaid, math };
+const plugins = {
+  code: codePlugin,
+  mermaid,
+  math,
+} as unknown as ComponentProps<typeof Streamdown>['plugins'];
 const controls = { mermaid: { fullscreen: true, download: true, copy: true, panZoom: false } };
 
 export const MarkdownContent = memo(function MarkdownContent({

@@ -18,6 +18,7 @@ import { PendingUserInputService } from './pending-user-input.service';
 import { RunToolOutputService } from './run-tool-output.service';
 import { SkillsModule } from '../skills/skills.module';
 import { ToolsModule } from '../tools/tools.module';
+import { CanvasModule } from '../canvas/canvas.module';
 
 @Module({
   imports: [
@@ -30,6 +31,7 @@ import { ToolsModule } from '../tools/tools.module';
     ModelModule,
     FilesModule,
     SkillsModule,
+    CanvasModule,
   ],
   controllers: [RunsController],
   providers: [

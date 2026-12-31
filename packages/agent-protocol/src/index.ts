@@ -1609,6 +1609,13 @@ export const createRunRequestSchema = z.object({
     })
     .strict()
     .optional(),
+  canvasContext: z
+    .object({
+      clientId: z.string().min(1).max(128),
+      projectId: z.string().min(1).max(128),
+    })
+    .strict()
+    .optional(),
 });
 export const createRunResponseSchema = z.object({
   sessionId: z.string().min(1),

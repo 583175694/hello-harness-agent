@@ -1,9 +1,12 @@
 packages:
   - apps/*
   - packages/*
+  - packages/infinite-canvas/*
 
 onlyBuiltDependencies:
   - '@prisma/client'
   - '@prisma/engines'
   - esbuild
+  - fs-native-extensions
   - prisma
+  - sharp

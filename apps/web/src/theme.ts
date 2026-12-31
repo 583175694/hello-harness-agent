@@ -113,6 +113,7 @@ export function applyContentFontSize(sizePx: number): void {
 export function applyTheme(theme: Theme): void {
   const root = document.documentElement;
   root.dataset.theme = theme;
+  root.classList.toggle('dark', theme === 'dark');
   root.style.colorScheme = theme;
   document
     .querySelector('meta[name="theme-color"]')

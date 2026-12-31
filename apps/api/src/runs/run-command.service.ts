@@ -67,6 +67,10 @@ export class RunCommandService {
         expectedCurrentArtifactId: string;
         changeSummary?: string;
       };
+      canvasContext?: {
+        clientId: string;
+        projectId: string;
+      };
       skillNames?: string[];
     },
   ): Promise<CreateRunResponse> {
@@ -169,6 +173,7 @@ export class RunCommandService {
           reasoningEffort,
           attachmentIds,
           artifactVersionContext: input.artifactVersionContext,
+          canvasContext: input.canvasContext,
         }),
       )
       .digest('hex');
@@ -240,6 +245,15 @@ export class RunCommandService {
       }
       // 先注册初始 Durable Snapshot，再让后台 Executor 发布第一个事件，避免首订阅找不到 Run。
       this.registry.register(snapshot);
+      if (input.canvasContext) {
+        const activeRun = this.registry.get(run.id);
+        if (activeRun) {
+          activeRun.canvasContext = {
+            clientId: input.canvasContext.clientId,
+            projectId: input.canvasContext.projectId,
+          };
+        }
+      }
       this.logger.log(
         `Run 已接单 | Run=${shortLogId(run.id)} | 会话=${shortLogId(sessionId)} | 模型=${model} | 推理=${reasoningEffort} | 附件=${attachmentIds.length} | 幂等=新建`,
         RunCommandService.name,

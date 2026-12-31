@@ -30,6 +30,8 @@
     "@harness/bundled-skills": "workspace:*",
     "@harness/deepseek-v3-tokenizer": "workspace:*",
     "@harness/market": "workspace:*",
+    "@infinite-canvas/server": "workspace:*",
+    "@infinite-canvas/shared": "workspace:*",
     "@modelcontextprotocol/sdk": "^1.30.0",
     "@mozilla/readability": "^0.6.0",
     "@nestjs/common": "^11.1.28",
@@ -67,6 +69,7 @@
     "turndown": "^7.2.4",
     "turndown-plugin-gfm": "^1.0.2",
     "unified-c2": "npm:unified@9.2.2",
+    "ws": "^8.18.3",
     "zod": "^3.25.76"
   },
   "devDependencies": {
@@ -79,6 +82,7 @@
     "@types/node": "^24.10.1",
     "@types/supertest": "^6.0.3",
     "@types/turndown": "^5.0.6",
+    "@types/ws": "^8.18.1",
     "dotenv-cli": "^11.0.0",
     "pino-pretty": "^13.1.3",
     "prisma": "6.19.3",

@@ -32,6 +32,7 @@ import {
 import { savePanel, restorePanel, clearPanels } from './features/agent/model/workbench-storage';
 import {
   Ellipsis,
+  Palette,
   PanelLeft,
   PanelRight,
   Pencil,
@@ -45,6 +46,8 @@ import {
   X,
 } from 'lucide-react';
 import {
+  Suspense,
+  lazy,
   useCallback,
   useEffect,
   useEffectEvent,
@@ -230,6 +233,14 @@ function getPublicShareToken(): string | null {
   } catch {
     return match[1];
   }
+}
+
+const CanvasStudioShell = lazy(() => import('./features/canvas/canvas-studio-shell'));
+
+function isCanvasRoutePath(): boolean {
+  if (typeof window === 'undefined') return false;
+  const pathname = window.location.pathname;
+  return pathname === '/canvas' || pathname.startsWith('/canvas/');
 }
 
 // 根据当前地址选择公开分享页、开发预览状态或生产状态。
@@ -1278,7 +1289,7 @@ function preferRicherAssistant(
   return restored;
 }
 
-const runReducerDeps: RunReducerDeps = {
+export const runReducerDeps: RunReducerDeps = {
   toConversationItem,
   preferRicherAssistant,
   mergePendingSteerState,
@@ -1858,7 +1869,7 @@ function PersistentAgentApp() {
           setPromptState(readSessionDraft(draftScopeKey(requestedId)));
           updateSessionUrl(requestedId, true);
           void restoreSession(requestedId);
-        } else {
+        } else if (!isCanvasRoutePath()) {
           setSelectedSession(null);
           setPromptState(readSessionDraft(draftScopeKey(null)));
           updateSessionUrl(null, true);
@@ -2208,6 +2219,8 @@ function PersistentAgentApp() {
 
   // 切换会话只改变当前视图：先展示目标缓存，再异步刷新详情；不会 abort 任何 Run Observer。
   function selectSession(sessionId: string, options?: { preserveFind?: boolean }): void {
+    setActiveModule('chat');
+    setCanvasEditorActive(false);
     switchDraftAttachments(sessionId);
     draftSubmissionTokenRef.current += 1;
     setDraftPending(false);
@@ -2232,6 +2245,8 @@ function PersistentAgentApp() {
 
   // 新建按钮只进入本地空白草稿，不提前写数据库。
   function startDraft(): void {
+    setActiveModule('chat');
+    setCanvasEditorActive(false);
     switchDraftAttachments(null);
     draftSubmissionTokenRef.current += 1;
     setDraftPending(false);
@@ -3053,6 +3068,19 @@ function PersistentAgentApp() {
   const workbenchPresent = Boolean(panelState);
   const workbenchOpen = Boolean(panelState?.open && workbenchPresent);
   const { sessionSidebarOpen, toggleSessionSidebar } = useWorkbenchSidebar(workbenchOpen);
+  const [activeModule, setActiveModule] = useState<'chat' | 'canvas'>(() =>
+    isCanvasRoutePath() ? 'canvas' : 'chat',
+  );
+  const [canvasEditorActive, setCanvasEditorActive] = useState(false);
+  const effectiveSidebarOpen =
+    activeModule === 'canvas' && canvasEditorActive ? false : sessionSidebarOpen;
+  useEffect(() => {
+    const onPopState = () => {
+      setActiveModule(isCanvasRoutePath() ? 'canvas' : 'chat');
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
   const hasRunningTask =
     draftPending ||
     Object.values(pendingSessions).some(Boolean) ||
@@ -3179,23 +3207,31 @@ function PersistentAgentApp() {
 
   return (
     <div
-      className={`app-shell h-screen min-h-screen min-w-0 overflow-hidden bg-canvas text-text-primary${sessionSidebarOpen ? '' : ' app-shell--sidebar-collapsed'}`}
+      className={`app-shell h-screen min-h-screen min-w-0 overflow-hidden bg-canvas text-text-primary${effectiveSidebarOpen ? '' : ' app-shell--sidebar-collapsed'}`}
     >
       {authUser&&<DeletionNotice userId={authUser.id}/>}
       <Sidebar
         serviceState={serviceState}
         serviceLabel=""
-        sidebarOpen={sessionSidebarOpen}
+        sidebarOpen={effectiveSidebarOpen}
         onToggleSidebar={toggleSessionSidebar}
         mobileNavOpen={mobileNavOpen}
         onClose={() => setMobileNavOpen(false)}
+        activeModule={activeModule}
+        onOpenCanvas={() => {
+          setActiveModule('canvas');
+          setMobileNavOpen(false);
+          if (!isCanvasRoutePath()) {
+            window.history.pushState({}, '', '/canvas');
+          }
+        }}
         projectNav={
           authUser ? (
             <ProjectNav
               key={authUser.id}
               activeProjectId={projectId ?? undefined}
               homeProjectId={homeMode === 'home' ? homeId : null}
-              selectedSessionId={selectedSessionId}
+              selectedSessionId={activeModule === 'chat' ? selectedSessionId : null}
               userId={authUser.id}
               revision={revision}
               pendingSessions={pendingSessions}
@@ -3222,7 +3258,7 @@ function PersistentAgentApp() {
           ) : null
         }
         sessions={sessions.filter((s) => !s.projectId)}
-        selectedSessionId={selectedSessionId ?? homeId}
+        selectedSessionId={activeModule === 'chat' ? (selectedSessionId ?? homeId) : undefined}
         pendingSessions={pendingSessions}
         sessionStatuses={sessionStatuses}
         onNew={startDraft}
@@ -3332,6 +3368,19 @@ function PersistentAgentApp() {
         }}
       />
       <main className="main-shell my-2 mr-2 flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl bg-surface">
+        {activeModule === 'canvas' ? (
+          <div className="relative flex h-full min-h-0 w-full flex-1 flex-col overflow-hidden">
+            <Suspense
+              fallback={
+                <div className="flex h-full flex-1 items-center justify-center text-sm text-text-muted">
+                  正在加载创意画布…
+                </div>
+              }
+            >
+              <CanvasStudioShell onEditorActiveChange={setCanvasEditorActive} />
+            </Suspense>
+          </div>
+        ) : (
         <AgentSplitLayout
           workbenchPresent={workbenchPresent}
           workbenchOpen={workbenchOpen}
@@ -3705,6 +3754,7 @@ function PersistentAgentApp() {
             ) : null
           }
         />
+        )}
       </main>
     </div>
   );
@@ -4054,6 +4104,8 @@ function Sidebar({
   onToggleSidebar,
   mobileNavOpen,
   onClose,
+  activeModule = 'chat',
+  onOpenCanvas,
   sessions,
   selectedSessionId,
   pendingSessions,
@@ -4077,6 +4129,8 @@ function Sidebar({
   mobileNavOpen: boolean;
   onClose: () => void;
   projectNav?: React.ReactNode;
+  activeModule?: 'chat' | 'canvas';
+  onOpenCanvas?: () => void;
   sessions?: SessionSummary[];
   selectedSessionId?: string | null;
   pendingSessions?: Record<string, boolean>;
@@ -4099,8 +4153,17 @@ function Sidebar({
   const [creatingProjectForSession, setCreatingProjectForSession] = useState<SessionSummary | null>(null);
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const logoSrc = theme === 'dark' ? APP_BRAND.logoDarkSrc : APP_BRAND.logoLightSrc;
-  const shortcuts = [
-    { label: '新聊天', icon: SquarePen, action: onNew, active: selectedSessionId === null, keys: '⌘⇧O' },
+  const shortcuts: Array<{
+    label: string;
+    icon: typeof SquarePen;
+    action: () => void;
+    active: boolean;
+    keys: string;
+  }> = [
+    { label: '新聊天', icon: SquarePen, action: onNew, active: activeModule === 'chat' && selectedSessionId === null, keys: '⌘⇧O' },
+    ...(onOpenCanvas
+      ? [{ label: '创意画布', icon: Palette, action: onOpenCanvas, active: activeModule === 'canvas', keys: '' }]
+      : []),
   ];
   const sortedSessions = sessions ? sortSessionSummaries(sessions) : [];
   const pinnedSessions = sortedSessions.filter((session) => session.isPinned);
@@ -4113,6 +4176,7 @@ function Sidebar({
   return (
     <>
       <aside
+        style={{ background: 'var(--theme-sidebar)' }}
         className={`session-sidebar flex h-screen min-h-screen min-w-0 flex-col overflow-hidden bg-sidebar ${mobileNavOpen ? 'session-sidebar--open' : ''}`}
       >
         <div className="session-sidebar__inner flex h-full min-h-0 w-[252px] min-w-[252px] flex-col p-[0_0_16px_10px]">
@@ -4156,7 +4220,7 @@ function Sidebar({
               type="button"
               aria-label={label}
               aria-current={active ? 'page' : undefined}
-              title={`${label} (${keys})`}
+              title={keys ? `${label} (${keys})` : label}
               onClick={action}
             >
               <Icon size={17} strokeWidth={1.6} aria-hidden="true" />

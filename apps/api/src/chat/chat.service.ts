@@ -73,6 +73,7 @@ import type { CompactionState } from '../context-engineering/context-engineering
 import type { RuntimeLifecycleController } from '../agent-runtime/runtime-lifecycle';
 
 import { mcpIconSrcFromSnapshot } from '../mcp/mcp-icon-resolver';
+import type { RunCanvasContext } from '../canvas/canvas-tools.service';
 import type { RunMcpSnapshot } from '../mcp/mcp.types';
 import { externalSubKind, isExternalPresentation } from '../tools/tool-presentation';
 import {
@@ -86,6 +87,7 @@ export type PreparedSessionStream = {
   sessionId: string;
   runId?: string;
   mcpSnapshot?: RunMcpSnapshot;
+  canvasContext?: RunCanvasContext;
   historicalWidgets?: import('@harness/agent-protocol').MessageWidget[];
   userMessageId: string;
   assistantMessageId: string;
@@ -181,6 +183,7 @@ export class ChatService {
       sessionId: prepared.sessionId,
       runId: prepared.runId,
       mcpSnapshot: prepared.mcpSnapshot,
+      canvasContext: prepared.canvasContext,
       historicalWidgets: prepared.historicalWidgets,
       messageId: prepared.assistantMessageId,
       model,

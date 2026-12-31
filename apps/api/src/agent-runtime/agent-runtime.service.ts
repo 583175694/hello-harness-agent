@@ -66,6 +66,7 @@ import {
 import { recoverTruncatedModelRound } from './output-limit-recovery';
 import { ContextEngineeringService } from '../context-engineering/context-engineering.service';
 import { getConfiguredModel } from '../model/model-catalog';
+import { CANVAS_AGENT_INSTRUCTIONS } from '../canvas/canvas-tools.service';
 import type {
   CompactionState,
   MemoryContextInput,
@@ -245,6 +246,7 @@ export class AgentRuntimeService {
     let toolRegistryContext: ToolRegistryContext = {
       userId: input.userId,
       mcpSnapshot: input.mcpSnapshot,
+      canvasContext: input.canvasContext,
       toolPhase: 'investigation',
       activatedTools: activatedToolPool.asSet(),
       omitActivatedFromDefinitions,
@@ -258,8 +260,11 @@ export class AgentRuntimeService {
       : runDeadlineSignal;
     // System Prompt 与历史消息共同组成第一轮模型上下文，后续轮次只在该数组末尾追加。
     const explicitNames = this.extractSkillNames(input.messages);
+    const effectiveSystemPrompt = input.canvasContext
+      ? `${input.systemPrompt}\n\n${CANVAS_AGENT_INSTRUCTIONS}`
+      : input.systemPrompt;
     const messages: ModelMessage[] = [
-      { role: 'system', content: input.systemPrompt },
+      { role: 'system', content: effectiveSystemPrompt },
       ...this.stripSkillCommand(input.messages, explicitNames.length > 0),
     ];
     const registry = this.skills ?? new SkillRegistryService();
@@ -395,6 +400,7 @@ export class AgentRuntimeService {
       toolRegistryContext = {
         userId: input.userId,
         mcpSnapshot: input.mcpSnapshot,
+        canvasContext: input.canvasContext,
         toolPhase,
         activatedTools: activatedToolPool.asSet(),
         omitActivatedFromDefinitions,
@@ -511,8 +517,21 @@ export class AgentRuntimeService {
               tools: definitions,
               signal: runSignal,
               ...(compactionState ? { compactionState } : {}),
-              ...(input.mcpSnapshot?.serverInstructions.length
-                ? { mcpInstructions: input.mcpSnapshot.serverInstructions }
+              ...(input.mcpSnapshot?.serverInstructions.length || input.canvasContext
+                ? {
+                    mcpInstructions: [
+                      ...(input.mcpSnapshot?.serverInstructions ?? []),
+                      ...(input.canvasContext
+                        ? [
+                            {
+                              serverName: 'infinite-canvas',
+                              text: CANVAS_AGENT_INSTRUCTIONS,
+                              maxInstructionBytes: 16_384,
+                            },
+                          ]
+                        : []),
+                    ],
+                  }
                 : {}),
               skills: selectedSkills,
               project,
@@ -1196,6 +1215,7 @@ export class AgentRuntimeService {
         toolRegistryContext = {
           userId: input.userId,
           mcpSnapshot: input.mcpSnapshot,
+          canvasContext: input.canvasContext,
           toolPhase,
           activatedTools: activatedToolPool.asSet(),
           omitActivatedFromDefinitions,
@@ -1380,6 +1400,7 @@ export class AgentRuntimeService {
         toolRegistryContext = {
           userId: input.userId,
           mcpSnapshot: input.mcpSnapshot,
+          canvasContext: input.canvasContext,
           toolPhase,
           activatedTools: activatedToolPool.asSet(),
           omitActivatedFromDefinitions,
@@ -1704,6 +1725,24 @@ export class AgentRuntimeService {
         });
         yield { type: 'transcript.item', message: messages.at(-1)! };
         if (pending.enterFinalAnswer) enterFinalAnswer();
+      }
+      const followUpImages = pendingToolResults.flatMap((pending) =>
+        pending.followUpImageRef ? [pending.followUpImageRef] : [],
+      );
+      if (followUpImages.length && configuredModel?.supportsVision) {
+        const imageMessage: ModelMessage = {
+          role: 'user',
+          content: [
+            { type: 'text', text: '[画布查看图片结果]' },
+            ...followUpImages.map((img) => ({
+              type: 'image_ref' as const,
+              fileId: img.fileId,
+              detail: 'auto' as const,
+            })),
+          ],
+        };
+        messages.push(imageMessage);
+        yield { type: 'transcript.item', message: imageMessage };
       }
       // 下一轮上下文只保留最新计划，删除旧标记后再追加当前快照。
       if (currentPlan) {
@@ -2528,6 +2567,19 @@ export class AgentRuntimeService {
         toolName: call.name,
         status: this.toolResultStatus(result.status),
       },
+      ...(result.status === 'succeeded' &&
+      call.name === 'canvas_view_image' &&
+      result.output &&
+      typeof result.output === 'object' &&
+      'viewImageFileId' in result.output &&
+      typeof (result.output as { viewImageFileId?: unknown }).viewImageFileId === 'string'
+        ? {
+            followUpImageRef: {
+              fileId: (result.output as { viewImageFileId: string }).viewImageFileId,
+              label: call.name,
+            },
+          }
+        : {}),
     };
     };
 

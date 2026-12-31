@@ -20,6 +20,7 @@ import { SkillsModule } from './skills/skills.module';
 import { MemoryModule } from './memory/memory.module';
 import { UsageModule } from './usage/usage.module';
 import { ImageSearchModule } from './image-search/image-search.module';
+import { CanvasModule } from './canvas/canvas.module';
 
 @Module({
   imports: [
@@ -41,6 +42,7 @@ import { ImageSearchModule } from './image-search/image-search.module';
     ArtifactsModule,
     McpModule,
     ExtensionsModule,
+    CanvasModule,
   ],
   controllers: [HealthController],
   providers: [HealthService],

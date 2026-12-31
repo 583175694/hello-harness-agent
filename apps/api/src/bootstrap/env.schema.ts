@@ -154,6 +154,18 @@ export const envSchema = z
       (value) => (value === '' ? undefined : value),
       z.coerce.number().int().min(256).max(262144).default(ENV_DEFAULTS.otelTraceMaxAttrChars),
     ),
+    CANVAS_DATA_DIR: z.preprocess(
+      (value) => (value === '' ? undefined : value),
+      z.string().min(1).default(ENV_DEFAULTS.canvasDataDir),
+    ),
+    MINIMAX_BASE_URL: z.preprocess(
+      (value) => (value === '' ? undefined : value),
+      z.string().url().default(ENV_DEFAULTS.minimaxBaseUrl),
+    ),
+    MINIMAX_API_KEY: z.preprocess(
+      (value) => (value === '' ? undefined : value),
+      z.string().min(1).optional(),
+    ),
   })
   .superRefine((value, context) => {
     if (value.NODE_ENV !== 'production') return;

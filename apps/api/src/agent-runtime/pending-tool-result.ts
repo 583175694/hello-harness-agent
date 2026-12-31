@@ -9,6 +9,7 @@ export type PendingToolResult = {
   controlOutcome?: 'approved_by_user' | 'rejected_by_user' | 'rejected_by_policy';
   enterFinalAnswer: boolean;
   summary: RuntimeToolResultSummary;
+  followUpImageRef?: { fileId: string; label: string };
 };
 
 export function sortPendingToolResultsByCallOrder(

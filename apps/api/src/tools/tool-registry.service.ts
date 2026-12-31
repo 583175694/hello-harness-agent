@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   AGENT_ERROR_CODES,
   AGENT_TOOL_NAMES,
@@ -23,6 +23,10 @@ import {
 import { isToolEnabled } from './tool-availability';
 import { ToolExposureService } from './tool-exposure/tool-exposure.service';
 import { ToolSearchTool, type ToolSearchInput } from './tool-exposure/tool-search.tool';
+import {
+  CanvasToolValidationError,
+  CanvasToolsService,
+} from '../canvas/canvas-tools.service';
 
 export class ToolInputValidationError extends Error {
   constructor(
@@ -45,6 +49,7 @@ export class ToolRegistryService {
     @Inject(McpResourceExecutor) private readonly mcpResourceExecutor: McpResourceExecutor,
     @Inject(ToolExposureService) private readonly toolExposure: ToolExposureService,
     @Inject(ToolSearchTool) private readonly toolSearch: ToolSearchTool,
+    @Optional() @Inject(CanvasToolsService) private readonly canvasTools?: CanvasToolsService,
   ) {
     this.toolsByName = new Map();
     // 启动期建立唯一索引，重复工具名属于配置错误，必须立即失败而不是后注册覆盖前者。
@@ -80,7 +85,11 @@ export class ToolRegistryService {
           ctx.omitActivatedFromDefinitions ? undefined : ctx.activatedTools,
         )
       : [];
-    const definitions = [...staticDefs, ...mcpDefs];
+    const canvasDefs =
+      ctx?.canvasContext && this.canvasTools
+        ? this.canvasTools.definitions(ctx.canvasContext)
+        : [];
+    const definitions = [...staticDefs, ...mcpDefs, ...canvasDefs];
     return definitions.length ? definitions : undefined;
   }
 
@@ -88,6 +97,9 @@ export class ToolRegistryService {
   executionPolicy(name: string, ctx?: ToolRegistryContext): AgentTool['executionPolicy'] {
     if (name === AGENT_TOOL_NAMES.toolSearch) {
       return this.toolSearch.executionPolicy;
+    }
+    if (this.canvasTools?.isCanvasTool(name, ctx?.canvasContext)) {
+      return this.canvasTools.executionPolicy();
     }
     if (isMcpPublicToolName(name)) {
       const entry = ctx?.userId
@@ -132,6 +144,16 @@ export class ToolRegistryService {
           AGENT_ERROR_CODES.invalidToolArguments,
           '工具参数不是有效的 JSON。',
         );
+      }
+    }
+    if (this.canvasTools?.isCanvasTool(name, ctx?.canvasContext)) {
+      try {
+        return this.canvasTools.parseInput(name, rawArguments, ctx?.canvasContext);
+      } catch (error) {
+        if (error instanceof CanvasToolValidationError) {
+          throw new ToolInputValidationError(error.code, error.detail);
+        }
+        throw error;
       }
     }
     const resolved = this.resolveName(name);
@@ -199,6 +221,9 @@ export class ToolRegistryService {
     }
     if (isMcpResourceToolName(name)) {
       return this.mcpResourceExecutor.execute(name, input, context, ctx?.mcpSnapshot);
+    }
+    if (this.canvasTools?.isCanvasTool(name, ctx?.canvasContext)) {
+      return this.canvasTools.execute(name, input, context, ctx?.canvasContext);
     }
     const tool = this.get(name);
     if (!isToolEnabled(tool.name) || !tool.isAvailable()) {

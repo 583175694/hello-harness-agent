@@ -1,0 +1,52 @@
+import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
+import { Bot, Keyboard } from "lucide-react";
+import { applicationActions } from "@infinite-canvas/plugin-sdk/builtin";
+import { canvasThemes } from "@workbench/lib/canvas-theme";
+import { hostActions } from "@workbench/lib/canvas/host-actions";
+import { builtinPlugin } from "@workbench/lib/plugins/registry";
+import { useAgentStore } from "@workbench/stores/use-agent-store";
+import { useThemeStore } from "@workbench/stores/use-theme-store";
+
+export const applicationActionClassName = "inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-stone-600 transition-colors hover:bg-black/5 hover:text-stone-950 disabled:cursor-not-allowed disabled:opacity-40 dark:text-stone-300 dark:hover:bg-white/10 dark:hover:text-white [&_svg]:size-4";
+
+let registered = false;
+export function registerBuiltinApplicationActions() {
+    if (registered) return;
+    registered = true;
+    builtinPlugin.extensions.contribute(applicationActions, {
+        id: "builtin:application-actions",
+        value: {
+            transform: ({ ctx, target, items }) => {
+                if (target.region !== "status") return [...items];
+                const canvasScope = target.canvasScope;
+                return [
+                    ...items,
+                    ...(canvasScope ? [
+                        { id: "builtin:shortcuts", type: "action" as const, title: "快捷键", icon: <Keyboard className="size-4" />, run: () => hostActions.canvasOpenShortcuts(undefined, ctx.signal) },
+                        { id: "builtin:agent", type: "content" as const, title: "Agent", content: <CanvasAgentAction /> },
+                    ] : []),
+                ];
+            },
+        },
+    });
+}
+
+function CanvasAgentAction() {
+    const open = useAgentStore((state) => state.panelOpen);
+    const theme = canvasThemes[useThemeStore((state) => state.theme)];
+    return <div className="flex items-center gap-1.5 pl-0.5">
+        <span className="h-6 w-px" style={{ background: theme.toolbar.border }} />
+        <Button
+            variant="ghost"
+            className="h-10 rounded-xl px-3 font-medium"
+            style={{ background: open ? theme.toolbar.activeBg : theme.toolbar.panel, color: theme.node.text, boxShadow: "0 10px 30px rgba(28,25,23,.10)" }}
+            onClick={() => {
+                const panel = useAgentStore.getState();
+                if (panel.panelOpen) panel.closePanel();
+                else panel.openPanel();
+            }}
+        >
+            <Bot className="size-4" />Agent
+        </Button>
+    </div>;
+}

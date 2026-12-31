@@ -780,6 +780,8 @@ export function ProjectNav({
         <div className="sidebar-collapse__inner">
           {error ? (
             <span className="pl-3 text-xs text-text-secondary">项目列表暂不可用</span>
+          ) : page?.projects.length === 0 && !page.nextBefore ? (
+            <div className="flex h-8 items-center pl-[10px] text-text-muted">没有项目</div>
           ) : (
             page?.projects.map((p) => {
               const cache = sessionsByProject[p.id];

@@ -286,6 +286,7 @@ describe('Project workspace sidebar and settings', () => {
     );
 
     await screen.findByRole('button', { name: '进行中项目' });
+    expect(screen.queryByText('没有项目')).not.toBeInTheDocument();
     fireEvent.pointerDown(screen.getByRole('button', { name: '更多操作 进行中项目' }));
     const menu = await screen.findByRole('menu');
     expect(within(menu).getByRole('menuitem', { name: '项目主页' })).toBeInTheDocument();
@@ -297,6 +298,7 @@ describe('Project workspace sidebar and settings', () => {
 
     fireEvent.click(within(menu).getByRole('menuitem', { name: '归档项目' }));
     await waitFor(() => expect(onProjectArchived).toHaveBeenCalledTimes(1));
+    expect(screen.getByText('没有项目')).toBeInTheDocument();
 
     render(
       <SettingsDialog

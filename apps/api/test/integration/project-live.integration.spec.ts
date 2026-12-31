@@ -20,6 +20,7 @@ it.runIf(process.env.TEST_PROJECT_E2E === 'true')(
     const app = mod.createNestApplication();
     const db = app.get(PrismaService);
     let ordinaryId: string | undefined;
+    let defaultId: string | undefined;
     let projectId: string | undefined;
     try {
       await app.init();
@@ -61,14 +62,14 @@ it.runIf(process.env.TEST_PROJECT_E2E === 'true')(
           yield event;
         }
       });
-      const chat = async (content: string, ordinary = false) => {
+      const chat = async (content: string, target: string | null = project.id) => {
         const { session } = await post(
-          ordinary ? '/sessions' : '/projects/' + project.id + '/sessions',
+          target === null ? '/sessions' : '/projects/' + target + '/sessions',
           {
             title: '__test__ 会话',
           },
         );
-        if (ordinary) ordinaryId = session.id;
+        if (target === null) ordinaryId = session.id;
         started = Date.now();
         const run = await post('/sessions/' + session.id + '/runs', {
           content,
@@ -79,19 +80,20 @@ it.runIf(process.env.TEST_PROJECT_E2E === 'true')(
         const snapshot = await vi.waitFor(
           async () => {
             const { body } = await api.get(root + '/runs/' + run.runId).expect(200);
-            if (body.control?.activeInterrupt) return body;
+            if (body.control?.activeInterrupt)
+              return { ...body, error: { code: JSON.stringify(body.control.activeInterrupt) } };
             expect(['queued', 'running']).not.toContain(body.status);
             return body;
           },
           { timeout: 45000, interval: 250 },
         );
         expect(snapshot.status, snapshot.error?.code).toBe('completed');
-        if (!ordinary)
+        if (target !== null)
           await vi.waitFor(
             async () => {
               expect(
                 await db.projectMessageEmbedding.count({
-                  where: { messageId: run.userMessageId, projectId: project.id },
+                  where: { messageId: run.userMessageId, projectId: target },
                 }),
               ).toBe(1);
             },
@@ -129,11 +131,34 @@ it.runIf(process.env.TEST_PROJECT_E2E === 'true')(
           expect.objectContaining({ messageId: source.userMessageId, cited: true }),
         ]),
       });
-      const control = await chat(pairedQuery, true);
+      const control = await chat(pairedQuery, null);
       const controlRun = await db.agentRun.findUniqueOrThrow({ where: { id: control.runId } });
       expect(JSON.stringify(controlRun.historySnapshot)).not.toContain(source.userMessageId);
       expect(control.answer).toContain('未知');
       expect(control.answer).not.toMatch(/10\s*万|十万|100,?000/);
+      // Separate sessions, fully indexed before each query. No profile-specific instructions.
+      const workspace = await post('/projects', {
+        name: crypto.randomUUID(),
+        memoryMode: 'default',
+      });
+      defaultId = workspace.id;
+      const profile = await chat('我家在杭州西湖区，平时做工业设计，爱好攀岩、陶艺。', defaultId);
+      for (const [question, expected] of [
+        ['请你介绍下我', /工业设计/],
+        ['我住在哪', /杭州|西湖区/],
+        ['我住在哪里？', /杭州|西湖区/],
+      ] as const) {
+        const reply = await chat(question, defaultId);
+        const record = await db.agentRun.findUniqueOrThrow({ where: { id: reply.runId } });
+        console.info('Synthetic project check', question, reply.answer.slice(0, 180));
+        expect.soft(reply.answer).toMatch(expected);
+        expect.soft(record.historySnapshot).toMatchObject({
+          refs: expect.arrayContaining([
+            expect.objectContaining({ messageId: profile.userMessageId, cited: true }),
+          ]),
+        });
+        expect.soft(JSON.stringify(record.historySnapshot)).not.toContain(source.userMessageId);
+      }
       const ordinary = measurements.get(control.runId)!;
       const isolated = measurements.get(paired.runId)!;
       for (const sample of [ordinary, isolated]) {
@@ -152,6 +177,7 @@ it.runIf(process.env.TEST_PROJECT_E2E === 'true')(
     } finally {
       vi.restoreAllMocks();
       if (ordinaryId) await db.session.delete({ where: { id: ordinaryId } });
+      if (defaultId) await db.project.delete({ where: { id: defaultId } });
       if (projectId) await db.project.delete({ where: { id: projectId } });
       await app.close();
     }

@@ -848,12 +848,52 @@ describe('project workspace', () => {
     for (const [index, query] of ['成本上限是多少？', '上次确定的持久化技术方案是什么'].entries()) {
       const {turn} = await ask(b, query);
       const row = await db.agentRun.findUniqueOrThrow({where:{id:turn.runId}});
-      expect(row.historySnapshot).toMatchObject({refs:[{messageId:ids[index + 1]}]});
+      const refs = (row.historySnapshot as {refs: {messageId:string}[]}).refs;
+      expect(refs[0]?.messageId).toBe(ids[index + 1]);
+      expect(new Set(refs.map(r => r.messageId)).size).toBe(refs.length);
     }
     expect((await ask(await session(await create('default')), '成本上限是多少？')).prompt).toBe('');
     await db.message.delete({where:{id:ids[1]!}});
     expect(await db.projectMessageEmbedding.count({where:{messageId:ids[1]!}})).toBe(0);
-    expect((await ask(b, '成本上限是多少？')).prompt).toBe('');
+    const afterDeletion = await ask(b, '成本上限是多少？');
+    expect(afterDeletion.prompt).not.toContain('10万元');
+    const after = await db.agentRun.findUniqueOrThrow({where:{id:afterDeletion.turn.runId}});
+    expect(JSON.stringify(after.historySnapshot)).not.toContain(ids[1]!);
+  });
+
+  it('prioritizes a low-similarity statement over repeated questions and external matches', async () => {
+    const id = await create('default'), a = await session(id), b = await session(id);
+    const external = await session(await create('default'));
+    for (let i = 0; i < 8; i++) await say(external, '何时交付外部方案 ' + i);
+    const statement = await say(a, '发布窗口定在周五晚间');
+    const prior = await say(a, '何时交付？');
+    const config = app.get(MemoryConfigService);
+    const embed = vi.spyOn(app.get(MemoryEmbeddingService), 'embedText');
+    const original = embed.getMockImplementation();
+    embed.mockImplementation(async (text) => {
+      const vector = Array(config.embeddingDimensions).fill(0);
+      vector[0] = text.includes('周五') ? 0.5 : 1;
+      vector[1] = Math.sqrt(1 - vector[0] ** 2);
+      return vector;
+    });
+    try {
+      const search = app.get(ProjectMessageSearch);
+      for (const msg of [statement, prior]) search.schedule(userId, id, msg);
+      await vi.waitFor(async () => expect(await db.projectMessageEmbedding.count({
+        where: {projectId:id},
+      })).toBe(2));
+      const {prompt} = await ask(b, '何时交付呢？');
+      expect(JSON.parse(prompt.split('\n')[1]!).text).toContain('周五');
+      expect(prompt.match(/周五/g)).toHaveLength(1);
+      const slow = vi.spyOn(app.get(MemoryEmbeddingService), 'embedQuery')
+        .mockImplementationOnce(() => new Promise(() => {}));
+      try {
+        expect((await ask(b, '下一步')).prompt).toContain('周五');
+      } finally { slow.mockRestore(); }
+    } finally {
+      if (original) embed.mockImplementation(original);
+      else embed.mockRestore();
+    }
   });
 
   it('indexes committed messages once and shares the Run query with C7', async () => {
@@ -954,7 +994,9 @@ describe('project workspace', () => {
     const enabled = vi.spyOn(app.get(MemoryConfigService), 'resolveEmbeddingMode');
     try {
       enabled.mockReturnValue('deterministic_dev');
-      expect((await ask(b, '成本上限是多少？')).prompt).toBe('');
+      // Authorized recent context remains available without calling the gateway.
+      expect((await ask(b, '成本上限是多少？')).prompt).toContain('10万元');
+      expect(spy).not.toHaveBeenCalled();
       expect((await ask(b, '预算多少')).prompt).toContain('10万元');
       enabled.mockReturnValue('gateway');
       await toggle(false);

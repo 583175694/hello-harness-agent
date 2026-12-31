@@ -10,8 +10,17 @@ import { queryEmbedding, type QueryEmbeddingCache } from '../memory/query-embedd
 import { HistoryPolicy, type Policy, sourcesFor } from './history-policy';
 
 const hash = (content: string) => createHash('sha256').update(content).digest('hex');
-// Calibrated on the C7 gateway, separately from personal memory cards.
-const minSimilarity = 0.55;
+// A question can be almost identical to the query without containing its answer.
+// Use this as a ranking hint only. Mixed statements/questions remain eligible.
+export function likelyQuestion(content: string) {
+  const text = content.trim();
+  return (
+    /^(?:请(?:你|帮我)?|帮我|麻烦|please\b|could you\b|can you\b)/iu.test(text) ||
+    /[?？]$/u.test(text) ||
+    (/^[^，,。；;\n]{1,48}$/u.test(text) &&
+      /哪|什么|多少|怎么|如何|为何|谁|是否|[吗呢]$|^(?:what|where|who|when|why|how)\b/iu.test(text))
+  );
+}
 const select = {
   id: true,
   sessionId: true,
@@ -180,8 +189,9 @@ export class ProjectMessageSearch {
     cache: QueryEmbeddingCache,
     runId: string,
     deadline: number,
+    onRecent?: (hits: ProjectHit[]) => void,
   ): Promise<ProjectHit[]> {
-    if (!this.enabled || !p.projectId || p.historyScope === 'none') return [];
+    if (!p.projectId || p.historyScope === 'none') return [];
     const projectId = p.projectId;
     const rows = await this.policy.bounded(deadline, (tx) =>
       tx.message.findMany({
@@ -216,16 +226,24 @@ export class ProjectMessageSearch {
     )
       return [];
     const ready = new Map<string, Row>();
-    const pending: ProjectHit[] = [];
-    for (const message of rows) {
-      if (!message.content.trim() || message.content.trim() === query.trim()) continue;
+    const eligible = rows.filter((m) => m.content.trim() && m.content.trim() !== query.trim());
+    // Keep a small, authorized continuity window even after indexing completes.
+    // A slow or unavailable embedding gateway must not erase it.
+    const recent = eligible
+      .filter((m) => !likelyQuestion(m.content))
+      .slice(0, 2)
+      .map((message) => ({ message, similarity: null }));
+    onRecent?.(recent);
+    if (!this.enabled) return recent;
+    let scheduled = 0;
+    for (const message of eligible) {
       if (this.valid(message, projectId)) ready.set(message.id, message);
-      else if (pending.length < 2) {
-        pending.push({ message, similarity: null });
+      else if (scheduled < 2) {
+        scheduled++;
         this.schedule(p.userId, p.projectId, message.id);
       }
     }
-    if (!ready.size || Date.now() >= deadline) return pending;
+    if (!ready.size || Date.now() >= deadline) return recent;
     try {
       const v = await queryEmbedding(
         this.embedding,
@@ -238,7 +256,7 @@ export class ProjectMessageSearch {
         },
         cache,
       );
-      if (Date.now() >= deadline) return [];
+      if (Date.now() >= deadline) return recent;
       const candidates = Prisma.join(
         [...ready.values()].map(
           (row) =>
@@ -257,16 +275,22 @@ export class ProjectMessageSearch {
             WHERE e.project_id = ${projectId} AND e.model = ${this.config.embeddingModel}
               AND e.dimensions = ${this.config.embeddingDimensions}
           ) scores
-          WHERE similarity BETWEEN ${minSimilarity} AND 1
-          ORDER BY similarity DESC, id DESC LIMIT 3`,
+          WHERE similarity > 0
+          ORDER BY similarity DESC, id DESC LIMIT 12`,
       );
-      return [
-        ...hits.map((hit) => ({ message: ready.get(hit.id)!, similarity: hit.similarity })),
-        ...pending,
-      ];
+      const ranked = hits.map(({ id, similarity }) => ({ message: ready.get(id)!, similarity }));
+      const statements = ranked.filter((h) => !likelyQuestion(h.message.content));
+      const best = statements[0]?.similarity ?? 0;
+      // Compare statements with each other, never with the score of a repeated question.
+      const relevant = statements.filter((h) => h.similarity >= best - 0.1).slice(0, 3);
+      const questions = ranked.filter((h) => likelyQuestion(h.message.content)).slice(0, 1);
+      // A strong match can be an earlier request, so never let its score evict
+      // the continuity window. Keep the scored copy when the two paths overlap.
+      const selected = new Set(relevant.map((h) => h.message.id));
+      return [...relevant, ...recent.filter((h) => !selected.has(h.message.id)), ...questions];
     } catch (error) {
       this.embedding.logQueryEmbedFailure(error);
-      return pending;
+      return recent;
     }
   }
 }

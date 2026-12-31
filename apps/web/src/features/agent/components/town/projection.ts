@@ -23,6 +23,8 @@ const jobs = new Map<string, [number, string]>(
     read_mcp_resource: [6, '读取资源'],
     get_current_time: [5, '核对时间'],
     web_search: [0, '搜索网页'],
+    list_project_files: [0, '查看项目资料'],
+    stage_project_files: [0, "加载项目资料"],
     search_file: [0, '搜索文件'],
     web_fetch: [1, '阅读网页'],
     read_file: [1, '阅读文件'],

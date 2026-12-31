@@ -28,6 +28,14 @@ apps/web/src/
 - **Auth 与 Settings**：手机/邮箱验证码登录；Settings 四分区：`general`（浅/深色、12–17px 字号）、`mcp`（CRUD/Test/allowlist）、`memory`（条数 + 统一开关）、`usage`（个人 Token 用量）。
 - **对话与控制**：Sidebar 置顶/重命名/删除、跨会话搜索、Starter Prompts、PPT 模板库、URL `?session=<id>` 恢复；流式 Text + 内联 `tool_activity`、Plan 浮标、Clarification/Approval、Steer & Follow-up 队列、赞/踩 Feedback 与 Regenerate。
 
+#### 设置类表单弹窗与项目界面
+
+- 新建项目和项目设置使用 `components/ui/dialog.tsx` 的 `DialogContent variant="settings-form"`。复用设置页的遮罩、主题色、32px 圆角与阴影。短表单宽度上限 440px，窄屏保留两侧空隙，超高时面板内部滚动。删除确认沿用独立的警示弹窗。
+- 标题使用 `DialogTitle`，表单使用 `settings-dialog__form`。字段依次使用 `settings-dialog__field`、`settings-dialog__field-label` 和 `settings-dialog__field-input`，多行输入追加 `settings-dialog__field-textarea`。字段间距 14px，标签与控件间距 6px。具体样式由 `styles/settings-dialog.css` 统一维护。
+- 操作区使用 `DialogFooter className="settings-dialog__form-footer"`，取消与提交分别使用 `DialogCancel` 和 `DialogAction`。按钮高度 36px，主要操作靠右。保留键盘焦点、Escape 关闭和提交禁用态。记忆规则可折叠，权限范围变化的提示和确认始终可见。下拉选择统一使用 `components/ui/select.tsx`（禁止原生 `<select>`），弹窗内的辅助提示使用 `.settings-dialog__hint-box`，可点击链接或行内操作使用 `.settings-dialog__link` 颜色标识（不使用下划线）。
+- 项目主页和普通新会话共用 `Conversation` 的输入组件。项目仅通过 `projectHeading` 和 `projectAssets` 提供输入框上下的内容。项目图标与名称水平居中，资料与产物按需展开。
+- 项目任务顶栏使用常规字重，项目链接与任务名之间使用向右箭头。侧栏开关在两种状态下均使用 19px、1.5 描边的空心图标，通过 `aria-expanded`、操作名称和提示表明状态。
+
 ### 2.2 Workbench 双 Tab（`WorkspaceView`）与布局
 
 - **桌面布局**：工作台收起时，对话和顶栏占满主区，输入框在主区居中。展开时调研默认 50/50，文件默认 40/60，优先使用用户拖动保存的 `pipishrimp.agent.split`。对话和工作台最小宽度分别为 420px 和 440px，容纳不下双栏时可在工作台和对话间切换。移动端（`<=768px`）沿用 Bottom Sheet。

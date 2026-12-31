@@ -1,10 +1,11 @@
 import * as DropdownMenuPrimitive from '@radix-ui/react-dropdown-menu';
-import { Check } from 'lucide-react';
+import { Check, ChevronRight } from 'lucide-react';
 import type { ComponentProps } from 'react';
 
 export const DropdownMenu = DropdownMenuPrimitive.Root;
 export const DropdownMenuTrigger = DropdownMenuPrimitive.Trigger;
 export const DropdownMenuRadioGroup = DropdownMenuPrimitive.RadioGroup;
+export const DropdownMenuSub = DropdownMenuPrimitive.Sub;
 
 export function DropdownMenuContent({
   className = '',
@@ -68,5 +69,38 @@ export function DropdownMenuRadioItem({
         <Check size={14} />
       </DropdownMenuPrimitive.ItemIndicator>
     </DropdownMenuPrimitive.RadioItem>
+  );
+}
+
+export function DropdownMenuSubTrigger({
+  className = '',
+  children,
+  ...props
+}: ComponentProps<typeof DropdownMenuPrimitive.SubTrigger>) {
+  return (
+    <DropdownMenuPrimitive.SubTrigger
+      className={`ui-dropdown-item ui-dropdown-sub-trigger ${className}`.trim()}
+      {...props}
+    >
+      {children}
+      <ChevronRight size={14} className="ui-dropdown-sub-chevron" aria-hidden="true" />
+    </DropdownMenuPrimitive.SubTrigger>
+  );
+}
+
+export function DropdownMenuSubContent({
+  className = '',
+  sideOffset = 8,
+  ...props
+}: ComponentProps<typeof DropdownMenuPrimitive.SubContent>) {
+  return (
+    <DropdownMenuPrimitive.Portal>
+      <DropdownMenuPrimitive.SubContent
+        sideOffset={sideOffset}
+        collisionPadding={12}
+        className={`ui-dropdown-content ui-dropdown-sub-content ${className}`.trim()}
+        {...props}
+      />
+    </DropdownMenuPrimitive.Portal>
   );
 }

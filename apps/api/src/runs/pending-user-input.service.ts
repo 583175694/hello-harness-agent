@@ -92,6 +92,11 @@ export class PendingUserInputService {
         where: { sessionId },
         orderBy: { sequence: 'desc' },
       });
+      if (session.projectId)
+        await tx.project.update({
+          where: { id: session.projectId, userId, deletingAt: null },
+          data: { lastActivityAt: new Date() },
+        });
       const input = await tx.pendingUserInput.create({
         data: {
           id: crypto.randomUUID(),

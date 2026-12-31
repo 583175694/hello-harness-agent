@@ -118,6 +118,12 @@ async function waitForProductionShell() {
   });
 }
 
+function sessionCollection(url: string) {
+  return (
+    url.endsWith('/api/agent/sessions?scope=unassigned') || url.endsWith('/api/agent/sessions')
+  );
+}
+
 function mockReady() {
   // 为组件测试提供稳定的 API 就绪响应。
   vi.stubGlobal(
@@ -131,7 +137,7 @@ function mockReady() {
         body = { user: mockAuthUser };
       } else if (url.includes('/api/agent/config/public')) {
         body = publicModelConfig;
-      } else if (url.endsWith('/api/agent/sessions')) {
+      } else if (sessionCollection(url)) {
         body = { sessions: [] };
       } else {
         body = {
@@ -161,6 +167,119 @@ describe('R1 workbench shell', () => {
 
   afterEach(() => {
     window.sessionStorage.clear();
+  });
+
+  it('opens a project deep link and keeps its composer draft separate from ordinary sessions', async () => {
+    const fallback = fetch;
+    const project = {
+      id: 'p1',
+      name: '行业研究',
+      description: '',
+      instructions: '简洁',
+      icon: null,
+      color: null,
+      contextVersion: 1,
+      isArchived: false,
+      useUserMemory: false,
+      lastActivityAt: new Date().toISOString(),
+      sessionCount: 0,
+      fileCount: 0,
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (!url.includes('/api/agent/projects')) return fallback(input, init);
+        const body = url.includes('/p1/sessions')
+          ? { sessions: [], nextBefore: null }
+          : url.endsWith('/files')
+            ? { files: [], nextBefore: null }
+            : url.endsWith('/p1')
+              ? project
+              : { projects: [project], nextBefore: null };
+        return new Response(JSON.stringify(body), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }),
+    );
+    window.history.replaceState({}, '', '/agent?project=p1');
+    renderWithProviders(<App />);
+    await screen.findByRole('heading', { name: '行业研究' });
+    expect(screen.queryByRole('button', { name: '项目设置' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '项目操作' })).toBeInTheDocument();
+    expect(screen.getAllByRole('textbox', { name: '任务输入' })).toHaveLength(1);
+    await fillComposerAndWait('项目内的草稿');
+    fireEvent.click(screen.getByRole('button', { name: '新建会话' }));
+    expect(screen.getByRole('textbox', { name: '任务输入' })).not.toHaveTextContent('项目内的草稿');
+    // Clicking + on a project opens the normal new-session page scoped to that project.
+    fireEvent.click(screen.getByRole('button', { name: '在 行业研究 下新建会话' }));
+    await waitFor(() =>
+      expect(screen.getByRole('textbox', { name: '任务输入' })).toHaveTextContent('项目内的草稿'),
+    );
+    expect(screen.queryByRole('heading', { name: '行业研究' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '添加资料' })).not.toBeInTheDocument();
+    // Opening Project Home only happens via ... -> 项目主页.
+    fireEvent.pointerDown(screen.getByRole('button', { name: '更多操作 行业研究' }));
+    const menu = await screen.findByRole('menu');
+    fireEvent.click(within(menu).getByRole('menuitem', { name: '项目主页' }));
+    await screen.findByRole('heading', { name: '行业研究' });
+    expect(screen.getByRole('button', { name: '添加资料' })).toBeInTheDocument();
+    expect(screen.getByLabelText('上传项目资料')).toBeInTheDocument();
+  });
+
+  it('groups unassigned sidebar sessions under 最近 without time-range headings', async () => {
+    const fallback = fetch;
+    const now = new Date();
+    const daysAgoIso = (days: number) =>
+      new Date(now.getTime() - days * 24 * 60 * 60 * 1000).toISOString();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (sessionCollection(url)) {
+          return new Response(
+            JSON.stringify({
+              sessions: [
+                {
+                  id: 's-today',
+                  title: '今天对话',
+                  status: 'active',
+                  isPinned: false,
+                  createdAt: daysAgoIso(0),
+                  updatedAt: daysAgoIso(0),
+                },
+                {
+                  id: 's-yesterday',
+                  title: '昨天对话',
+                  status: 'active',
+                  isPinned: false,
+                  createdAt: daysAgoIso(1),
+                  updatedAt: daysAgoIso(1),
+                },
+                {
+                  id: 's-old',
+                  title: '十天前对话',
+                  status: 'active',
+                  isPinned: false,
+                  createdAt: daysAgoIso(10),
+                  updatedAt: daysAgoIso(10),
+                },
+              ],
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          );
+        }
+        return fallback(input, init);
+      }),
+    );
+    await mountProductionApp();
+    await screen.findByRole('button', { name: '今天对话' });
+    expect(screen.getByRole('region', { name: '最近' })).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: '今天' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: '昨天' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: '过去 7 天' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: '过去 30 天' })).not.toBeInTheDocument();
   });
 
   it('groups sessions into exclusive local-time ranges and keeps pinned sessions first', () => {
@@ -1357,10 +1476,10 @@ describe('R1 workbench shell', () => {
             ),
           );
         }
-        if (url.endsWith('/api/agent/sessions') && !init?.method) {
+        if (sessionCollection(url) && !init?.method) {
           return Promise.resolve(new Response(JSON.stringify({ sessions: [] }), { status: 200 }));
         }
-        if (url.endsWith('/api/agent/sessions') && init?.method === 'POST') {
+        if (sessionCollection(url) && init?.method === 'POST') {
           return Promise.resolve(new Response(JSON.stringify({ session }), { status: 201 }));
         }
         if (url.endsWith('/session-test/runs') && init?.method === 'POST') {
@@ -1597,13 +1716,13 @@ describe('R1 workbench shell', () => {
           new Response(JSON.stringify({ status: 'ok', service: 'api', version: '0.1.0' })),
         );
       }
-      if (url.endsWith('/api/agent/sessions') && init?.method === 'POST') {
+      if (sessionCollection(url) && init?.method === 'POST') {
         created = true;
         return Promise.resolve(
           new Response(JSON.stringify({ session: newSession }), { status: 201 }),
         );
       }
-      if (url.endsWith('/api/agent/sessions') && !init?.method) {
+      if (sessionCollection(url) && !init?.method) {
         return Promise.resolve(
           new Response(
             JSON.stringify({ sessions: created ? [newSession, oldSession] : [oldSession] }),
@@ -1735,12 +1854,12 @@ describe('R1 workbench shell', () => {
           new Response(JSON.stringify({ status: 'ok', service: 'api', version: '0.1.0' })),
         );
       }
-      if (url.endsWith('/api/agent/sessions') && init?.method === 'POST') {
+      if (sessionCollection(url) && init?.method === 'POST') {
         return Promise.resolve(
           new Response(JSON.stringify({ session: newSession }), { status: 201 }),
         );
       }
-      if (url.endsWith('/api/agent/sessions') && !init?.method) {
+      if (sessionCollection(url) && !init?.method) {
         return Promise.resolve(
           new Response(JSON.stringify({ sessions: [oldSession] }), { status: 200 }),
         );
@@ -1927,7 +2046,7 @@ describe('R1 workbench shell', () => {
             ),
           );
         }
-        if (url.endsWith('/api/agent/sessions')) {
+        if (sessionCollection(url)) {
           return Promise.resolve(
             new Response(JSON.stringify({ sessions: [restored] }), { status: 200 }),
           );
@@ -2008,7 +2127,7 @@ describe('R1 workbench shell', () => {
             ),
           );
         }
-        if (url.endsWith('/api/agent/sessions')) {
+        if (sessionCollection(url)) {
           return Promise.resolve(new Response(JSON.stringify({ sessions: [own] })));
         }
         return Promise.resolve(new Response('{}', { status: 404 }));
@@ -2046,7 +2165,7 @@ describe('R1 workbench shell', () => {
           return Promise.resolve(
             new Response(JSON.stringify({ status: 'ok', service: 'api', version: '0.1.0' })),
           );
-        if (url.endsWith('/api/agent/sessions'))
+        if (sessionCollection(url))
           return Promise.resolve(new Response(JSON.stringify({ sessions: [restored] })));
         return Promise.resolve(
           new Response(
@@ -2124,7 +2243,7 @@ describe('R1 workbench shell', () => {
             }),
           );
         }
-        if (url.endsWith('/api/agent/sessions') && !init?.method) {
+        if (sessionCollection(url) && !init?.method) {
           return Promise.resolve(
             new Response(JSON.stringify({ sessions: [session] }), { status: 200 }),
           );
@@ -2146,8 +2265,15 @@ describe('R1 workbench shell', () => {
       expect(screen.getByRole('button', { name: '原会话名称' })).toBeInTheDocument(),
     );
     expect(screen.queryByRole('menuitem', { name: '删除' })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: '更多操作 原会话名称' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: '重命名' }));
+    const recent = screen.getByRole('button', { name: '最近' });
+    fireEvent.click(recent);
+    expect(recent).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('button', { name: '原会话名称' })).not.toBeInTheDocument();
+    fireEvent.click(recent);
+    expect(recent).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.pointerDown(screen.getByRole('button', { name: '更多操作 原会话名称' }));
+    const renameMenu = await screen.findByRole('menu');
+    fireEvent.click(within(renameMenu).getByRole('menuitem', { name: '重命名' }));
     fireEvent.change(screen.getByRole('textbox', { name: '会话名称' }), {
       target: { value: '新的会话名称' },
     });
@@ -2156,8 +2282,9 @@ describe('R1 workbench shell', () => {
       expect(screen.getByRole('button', { name: '新的会话名称' })).toBeInTheDocument(),
     );
 
-    fireEvent.click(screen.getByRole('button', { name: '更多操作 新的会话名称' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: '置顶' }));
+    fireEvent.pointerDown(screen.getByRole('button', { name: '更多操作 新的会话名称' }));
+    const pinMenu = await screen.findByRole('menu');
+    fireEvent.click(within(pinMenu).getByRole('menuitem', { name: '置顶' }));
     await waitFor(() =>
       expect(fetch).toHaveBeenCalledWith(
         '/api/agent/sessions/editable-session',
@@ -2223,7 +2350,7 @@ describe('R1 workbench shell', () => {
             }),
           );
         }
-        if (url.endsWith('/api/agent/sessions')) {
+        if (sessionCollection(url)) {
           return Promise.resolve(
             new Response(JSON.stringify({ sessions: [sessionA, sessionB] }), { status: 200 }),
           );
@@ -2387,7 +2514,7 @@ describe('R1 workbench shell', () => {
             new Response(JSON.stringify({ status: 'ok', service: 'api', version: '0.1.0' })),
           );
         }
-        if (url.endsWith('/api/agent/sessions') && !init?.method) {
+        if (sessionCollection(url) && !init?.method) {
           return Promise.resolve(new Response(JSON.stringify({ sessions: sessionList })));
         }
         if (url.endsWith('/session-a/runs') && init?.method === 'POST') {
@@ -2484,7 +2611,7 @@ describe('R1 workbench shell', () => {
             new Response(JSON.stringify({ status: 'ok', service: 'api', version: '0.1.0' })),
           );
         }
-        if (url.endsWith('/api/agent/sessions')) {
+        if (sessionCollection(url)) {
           return Promise.resolve(new Response(JSON.stringify({ sessions: sessionList })));
         }
         if (url.includes('/api/agent/sessions/search')) {
@@ -2596,7 +2723,7 @@ describe('R1 workbench shell', () => {
             }),
           );
         }
-        if (url.endsWith('/api/agent/sessions')) {
+        if (sessionCollection(url)) {
           return Promise.resolve(
             new Response(JSON.stringify({ sessions: [session] }), { status: 200 }),
           );
@@ -2760,7 +2887,7 @@ describe('R1 workbench shell', () => {
             new Response(JSON.stringify({ status: 'ok', service: 'api', version: '0.1.0' })),
           );
         }
-        if (url.endsWith('/api/agent/sessions')) {
+        if (sessionCollection(url)) {
           return Promise.resolve(new Response(JSON.stringify({ sessions: [sessionA] })));
         }
         if (url.endsWith('/session-a/runs') && init?.method === 'POST') {
@@ -2910,7 +3037,7 @@ describe('R1 workbench shell', () => {
             new Response(JSON.stringify({ status: 'ok', service: 'api', version: '0.1.0' })),
           );
         }
-        if (url.endsWith('/api/agent/sessions')) {
+        if (sessionCollection(url)) {
           return Promise.resolve(new Response(JSON.stringify({ sessions: [sessionA] })));
         }
         if (url.endsWith('/session-a/runs') && init?.method === 'POST') {
@@ -3063,7 +3190,7 @@ describe('R1 workbench shell', () => {
             new Response(JSON.stringify({ status: 'ok', service: 'api', version: '0.1.0' })),
           );
         }
-        if (url.endsWith('/api/agent/sessions')) {
+        if (sessionCollection(url)) {
           return Promise.resolve(new Response(JSON.stringify({ sessions: [sessionA, sessionB] })));
         }
         if (url.endsWith('/session-a/runs') && init?.method === 'POST') {
@@ -3183,7 +3310,7 @@ describe('R1 workbench shell', () => {
             new Response(JSON.stringify({ status: 'ok', service: 'api', version: '0.1.0' })),
           );
         }
-        if (url.endsWith('/api/agent/sessions')) {
+        if (sessionCollection(url)) {
           return Promise.resolve(new Response(JSON.stringify({ sessions: [sessionA] })));
         }
         if (url.endsWith('/session-a/runs') && init?.method === 'POST') {
@@ -3393,7 +3520,7 @@ describe('R1 workbench shell', () => {
             new Response(JSON.stringify({ status: 'ok', service: 'api', version: '0.1.0' })),
           );
         }
-        if (url.endsWith('/api/agent/sessions')) {
+        if (sessionCollection(url)) {
           return Promise.resolve(new Response(JSON.stringify({ sessions: sessionList })));
         }
         if (url.includes('/api/agent/sessions/session-first')) {
@@ -3448,7 +3575,7 @@ describe('R1 workbench shell', () => {
             new Response(JSON.stringify({ status: 'ok', service: 'api', version: '0.1.0' })),
           );
         }
-        if (url.endsWith('/api/agent/sessions')) {
+        if (sessionCollection(url)) {
           return Promise.resolve(new Response(JSON.stringify({ sessions: sessionList })));
         }
         if (url.includes('/api/agent/sessions/session-other')) {
@@ -3522,12 +3649,12 @@ describe('R1 workbench shell', () => {
           );
         }
         const method = (init?.method ?? 'GET').toUpperCase();
-        if (url.endsWith('/api/agent/sessions') && method === 'GET') {
+        if (sessionCollection(url) && method === 'GET') {
           return Promise.resolve(
             new Response(JSON.stringify({ sessions: sessionCreated ? [createdSession] : [] })),
           );
         }
-        if (url.endsWith('/api/agent/sessions') && method === 'POST') {
+        if (sessionCollection(url) && method === 'POST') {
           sessionCreated = true;
           return Promise.resolve(new Response(JSON.stringify({ session: createdSession })));
         }

@@ -92,6 +92,8 @@ export const AGENT_TOOL_NAMES = {
   // 网页读取工具在 Function Calling 协议中的稳定名称。
   webFetch: 'web_fetch',
   searchFile: 'search_file',
+  listProjectFiles: 'list_project_files',
+  stageProjectFiles: "stage_project_files",
   readFile: 'read_file',
   /** @deprecated 仅历史 transcript / 别名解析；新调用使用 read_file。 */
   readFileLines: 'read_file_lines',

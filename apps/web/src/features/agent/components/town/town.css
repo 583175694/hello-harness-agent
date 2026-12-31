@@ -149,7 +149,7 @@
   left: 100%;
 }
 .town {
-  --accent: light-dark(#127053, #63dcb5);
+  --accent: var(--theme-accent-text);
   --line: color-mix(in srgb, currentColor 10%, transparent);
   --wash: color-mix(in srgb, var(--accent) 9%, transparent);
   flex: none;
@@ -238,8 +238,8 @@
   inset: 0;
   pointer-events: none;
   z-index: -1;
-  background: color-mix(in srgb, #27ab82 12%, transparent);
-  box-shadow: inset 0 0 0 1px #37b38c55;
+  background: var(--theme-selection);
+  box-shadow: inset 0 0 0 1px var(--theme-selection-border);
   border-radius: 8px;
 }
 .town .town-list button[aria-pressed='true'] {

@@ -1,5 +1,8 @@
+import { HistoryRetrieval } from '../projects/history-retrieval';
+import { ProjectsRepository } from '../projects/projects.repository';
 import {
   BadGatewayException,
+  ConflictException,
   Inject,
   Injectable,
   Optional,
@@ -130,11 +133,7 @@ function abortRunError(): Error {
 const TOOL_CANCELLATION_GRACE_MS = 5_000;
 
 export type EvidenceScope =
-  | 'empty'
-  | 'snippets_only'
-  | 'unavailable'
-  | 'partial_excerpts'
-  | 'matched_passages';
+  'empty' | 'snippets_only' | 'unavailable' | 'partial_excerpts' | 'matched_passages';
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -187,6 +186,12 @@ export function deriveEvidenceScope(
   return undefined;
 }
 
+const externalSearchTools = new Set<string>([
+  AGENT_TOOL_NAMES.webSearch,
+  AGENT_TOOL_NAMES.webFetch,
+  AGENT_TOOL_NAMES.imageSearch,
+]);
+
 @Injectable()
 export class AgentRuntimeService {
   constructor(
@@ -207,12 +212,21 @@ export class AgentRuntimeService {
     @Optional()
     @Inject(AGENT_EXTENSION_REGISTRY)
     private readonly extensions?: ExtensionRegistry,
+    @Optional() @Inject(ProjectsRepository) private readonly projects?: ProjectsRepository,
+    @Optional() @Inject(HistoryRetrieval) private readonly retrieval?: HistoryRetrieval,
   ) {}
 
   private readonly planHandler = new PlanHandler();
 
   // 执行受通用调用上限约束的模型-工具循环，并输出供应商无关的 Runtime 事件。
   async *run(input: AgentRuntimeInput): AsyncGenerator<AgentRuntimeEvent> {
+    const project = await this.projects?.snapshot(input.userId, input.sessionId, input.runId);
+    const history = input.runId
+      ? await this.retrieval?.begin(input.userId, input.sessionId, input.runId)
+      : undefined;
+    if (history && history.policy.projectId !== (project?.projectId ?? null))
+      throw new Error('项目已变化，请重新提问。');
+    input = { ...input, project, history };
     const configuredModel = getConfiguredModel(input.model);
     const omitActivatedFromDefinitions = Boolean(
       configuredModel?.api === 'responses' && configuredModel.supportsNativeToolSearch,
@@ -295,10 +309,15 @@ export class AgentRuntimeService {
     let lastMemoryTrace: MemoryInjectionTrace | undefined;
     let frozenMemoryQuery: string | undefined;
     let frozenMemories: MemoryContextInput[] | undefined;
-    const memoryQueryEmbedCache = new Map<string, number[]>();
-    const userMemoryEnabled = this.memoryRetriever?.isUserMemoryEnabled
-      ? await this.memoryRetriever.isUserMemoryEnabled(input.userId)
-      : true;
+    const memoryQueryEmbedCache = history?.queryEmbedCache ?? new Map<string, Promise<number[]>>();
+    let userMemoryEnabled =
+      // Ordinary chats check the personal switch here. Service read and write flags are independent.
+      (history && history.policy.mode !== 'ordinary' && !history.policy.allowUserMemory) ||
+      (project && !project.useUserMemory)
+        ? false
+        : this.memoryRetriever?.isUserMemoryEnabled
+          ? await this.memoryRetriever.isUserMemoryEnabled(input.userId)
+          : true;
     // 同 Run 只读工具幂等去重缓存（含同批 in-flight 复用；仅保留成功结果）。
     const runReadOnlyDedupCache = new Map<string, Promise<ToolExecutionResult<unknown>>>();
     // Runtime 仅保留最新计划，用于事件发布和下一轮只读上下文。
@@ -339,6 +358,7 @@ export class AgentRuntimeService {
             '本次任务已接近执行上限。请立即停止调查，仅依据已有材料输出完整最终回答，不得调用工具。',
         });
       }
+      await history?.check();
       const beforeModelWait = this.reachLifecycle(input, 'before_model_request', {
         roundSequence: modelRounds,
         finalResponseOnly,
@@ -371,6 +391,7 @@ export class AgentRuntimeService {
             '已进行多轮调查。请停止重复搜索，基于已有材料用精炼 create_report 或较短最终回答完成交付；不要在思考中复述全部原始数据。',
         });
       }
+      await history?.search(initialUserTurnMessage ?? '', memoryQueryEmbedCache);
       toolRegistryContext = {
         userId: input.userId,
         mcpSnapshot: input.mcpSnapshot,
@@ -392,7 +413,7 @@ export class AgentRuntimeService {
       );
       // 最终回答阶段从请求参数层面移除工具，不能只依赖 Prompt 约束模型。
       // 最终回答阶段主动撤掉所有工具，防止模型在收尾时再次发起调用。
-      const definitions = finalResponseOnly
+      let definitions = finalResponseOnly
         ? undefined
         : filterToolDefinitionsForPhase(
             [
@@ -401,7 +422,13 @@ export class AgentRuntimeService {
               ...(this.toolExposure.shouldInjectToolSearch({ deferredCount, toolPhase })
                 ? [this.toolExposure.toolSearchDefinition()]
                 : []),
-            ].filter((tool) => userMemoryEnabled || tool.name !== AGENT_TOOL_NAMES.memoryWrite),
+            ].filter(
+              (tool) =>
+                ((tool.name !== AGENT_TOOL_NAMES.listProjectFiles && tool.name !== AGENT_TOOL_NAMES.stageProjectFiles) || !!project) &&
+                (!history?.localLookup || !externalSearchTools.has(tool.name)) &&
+                (tool.name !== 'read_retrieved_file' || history?.hasFiles) &&
+                ((!project && userMemoryEnabled && !history?.used) || tool.name !== AGENT_TOOL_NAMES.memoryWrite),
+            ),
             toolPhase,
           );
       // 每次模型尝试都重新收集文本、工具调用和结束原因，污染重试不得混入上一轮内容。
@@ -410,7 +437,22 @@ export class AgentRuntimeService {
       try {
         lastMemoryTrace = undefined;
         roundMemories = undefined;
-        if (userMemoryEnabled && this.memoryRetriever && this.memoryConfig?.readEnabled && input.runId) {
+        if (
+          project &&
+          userMemoryEnabled &&
+          (!(await this.projects?.memoryAllowed(input.userId, project.projectId)) ||
+            !(await this.memoryRetriever?.isUserMemoryEnabled(input.userId)))
+        ) {
+          userMemoryEnabled = false;
+          frozenMemoryQuery = undefined;
+          frozenMemories = undefined;
+        }
+        if (
+          userMemoryEnabled &&
+          this.memoryRetriever &&
+          this.memoryConfig?.readEnabled &&
+          input.runId
+        ) {
           const retriever = this.memoryRetriever;
           const { last, prev } = this.extractRecentUserTexts(messages);
           const query = composeMemoryRetrievalQuery(last, prev);
@@ -431,7 +473,8 @@ export class AgentRuntimeService {
             frozenMemoryQuery = query;
             if (retrieved) {
               lastMemoryTrace = retrieved.trace;
-              roundMemories = retrieved.cards.map((card) => {
+              const cards = history ? await history.filterMemories(retrieved.cards) : retrieved.cards;
+              roundMemories = cards.map((card) => {
                 const sourceRefs = toContextMemorySourceRefs(card.sourceRefs);
                 return {
                   memoryId: card.memoryId,
@@ -457,6 +500,7 @@ export class AgentRuntimeService {
           }
         }
         // 将文件预算超限转换为前端可识别的稳定错误码。
+        await history?.check();
         compiled = this.context
           ? await this.context.compileRound({
               userId: input.userId,
@@ -471,6 +515,7 @@ export class AgentRuntimeService {
                 ? { mcpInstructions: input.mcpSnapshot.serverInstructions }
                 : {}),
               skills: selectedSkills,
+              project,
               ...(roundMemories?.length ? { memories: roundMemories } : {}),
             })
           : { messages, estimatedInputTokens: 0, promptBudget: null, compactionTriggered: false };
@@ -495,7 +540,8 @@ export class AgentRuntimeService {
         }
         if (
           error instanceof Error &&
-          (error.message === 'CONTEXT_BUDGET_EXCEEDED' ||
+          (error.message === 'PROJECT_BUDGET_EXCEEDED' ||
+            error.message === 'CONTEXT_BUDGET_EXCEEDED' ||
             error.message === 'FILE_CONTEXT_TOO_LARGE')
         ) {
           const code =
@@ -510,7 +556,9 @@ export class AgentRuntimeService {
             {
               code,
               detail:
-                error.message === 'FILE_CONTEXT_TOO_LARGE'
+                error.message === 'PROJECT_BUDGET_EXCEEDED'
+                  ? '项目指令超出预算，请缩短指令或切换模型。'
+                  : error.message === 'FILE_CONTEXT_TOO_LARGE'
                   ? '文件内容与当前历史合计超过模型上下文预算。单个文件过大时请压缩或拆分后重试；若是历史累积导致，请新建会话继续。'
                   : '当前上下文超过模型预算，无法在保留必要内容后继续执行。',
             },
@@ -528,6 +576,31 @@ export class AgentRuntimeService {
         this.context.applyCollapsedToolPointers(messages, compiled.messages);
       }
       const roundMessages = compiled.messages;
+      // References are request-local. Never append them to the transcript or the compaction input.
+      const remaining = compiled.promptBudget == null
+        ? 1500
+        : compiled.promptBudget - compiled.estimatedInputTokens - 64;
+      const reference = await history?.block(remaining);
+      // block() commits references only after the actual prompt budget is known.
+      if (history?.used) {
+        definitions = definitions?.filter((tool) => tool.name !== AGENT_TOOL_NAMES.memoryWrite);
+      }
+      const modelInput = reference
+        ? [...roundMessages, { role: 'system' as const, content: reference }]
+        : roundMessages;
+      // 项目指令及资料正文不复制到每轮调试快照或追踪系统。
+      const debugMessages = project
+        ? roundMessages.map((m) => {
+            if (
+              m.role === 'system' &&
+              typeof m.content === 'string' &&
+              m.content.startsWith('<project_context>')
+            ) {
+              return { ...m, content: `[project_context v${project.contextVersion}]` };
+            }
+            return m.role === 'tool' ? { ...m, content: '[项目工具结果已省略]' } : m;
+          })
+        : roundMessages;
       let textDeltas: string[] = [];
       let reasoningDeltas: string[] = [];
       let calls: ModelToolCall[] = [];
@@ -589,7 +662,7 @@ export class AgentRuntimeService {
           'harness.final_response_only': finalResponseOnly,
           'harness.tool_count': definitions?.length ?? 0,
           'harness.exposed_tool_names': definitions?.map((d) => d.name).join(',') || undefined,
-          ...(this.tracing.shouldCaptureContent()
+          ...(!input.project && !input.history?.used && this.tracing.shouldCaptureContent()
             ? {
                 ...flattenOpenInferenceMessages(
                   'llm.input_messages',
@@ -604,9 +677,11 @@ export class AgentRuntimeService {
         try {
           try {
             // Adapter 持续产出文本和聚合后的工具调用，Runtime 不依赖供应商 chunk 结构。
+          await history?.check();
+          let lastHistoryCheck = Date.now();
           for await (const event of this.model.streamRound({
             model: input.model,
-            messages: roundMessages,
+            messages: modelInput,
             tools: definitions,
             // 最终答案不需要新的思维链：保留输出
             // 为用户可见内容预留预算。历史工具调用推理在协议需要时仍由模型适配器回放。
@@ -617,6 +692,10 @@ export class AgentRuntimeService {
             signal: roundSignal,
             allowClarification: !finalResponseOnly,
           })) {
+            if (history?.used && Date.now() - lastHistoryCheck > 1000) {
+              await history.check();
+              lastHistoryCheck = Date.now();
+            }
             // 普通 Tool Round 的 Content 首字立即交付，不为排序牺牲首字速度；
             // Round 完成且存在 Tool Call 时，它自然被解释为工具前言而非最终正文。
             if (event.type === 'reasoning.delta') {
@@ -702,6 +781,7 @@ export class AgentRuntimeService {
               code: AGENT_ERROR_CODES.modelRoundTimeout,
               detail: '模型本轮响应超时，本次回答未完成。',
             });
+          if (error instanceof ConflictException) throw error;
           if (error instanceof ModelProviderResponseError) {
             this.logger.warn(
               `模型供应商失败 | 会话=${shortLogId(input.sessionId)} | 轮次=${modelRounds} | 原因=${describeLogError(error)} | 耗时=${formatLogDuration(roundTrace.elapsedMs())}`,
@@ -784,7 +864,7 @@ export class AgentRuntimeService {
           'harness.compaction_triggered': compiled.compactionTriggered,
           'harness.reasoning_chars': reasoningDeltas.join('').length,
           'harness.tool_call_count': calls.length,
-          ...(this.tracing.shouldCaptureContent()
+          ...(!input.project && !input.history?.used && this.tracing.shouldCaptureContent()
             ? {
                 'output.value': this.tracing.sanitize(roundContent || roundResponse),
                 ...flattenOpenInferenceMessages(
@@ -816,7 +896,7 @@ export class AgentRuntimeService {
             promptBudget: compiled.promptBudget,
             compactionTriggered: compiled.compactionTriggered,
             finalResponseOnly,
-            messages: structuredClone(roundMessages),
+            messages: structuredClone(debugMessages),
             response: structuredClone(roundResponse),
             tools: structuredClone(definitions ?? []),
             ...(input.mcpSnapshot
@@ -1716,6 +1796,7 @@ export class AgentRuntimeService {
     }
 
     // 只有外层循环正常得到最终正文后才发出 run.completed，调用方据此执行持久化提交。
+    await history?.finish(finalContent);
     const runtimeMs = runTrace.elapsedMs();
     this.logger.log(
       `Agent 运行完成 | 会话=${shortLogId(input.sessionId)} | 轮次=${modelRounds} | 工具=${toolCallCount} 次 | 失败工具=${toolFailureCount} | 压缩=${compactionCount} 次 | 耗时=${formatLogDuration(runtimeMs)} | ${runTrace.formatSegmentsWithShare(runtimeMs)} | 未归因=${formatLogDuration(runTrace.unaccountedMs())} | ${runTrace.formatMarks()} | prompt=${promptTokensTotal} | cached=${cachedTokensTotal} | 缓存命中=${formatLogShare(cachedTokensTotal, promptTokensTotal)}`,
@@ -1860,6 +1941,10 @@ export class AgentRuntimeService {
 
   private publicToolInput(toolName: string, input: unknown): unknown {
     const resolved = this.tools.resolveName(toolName);
+    if (resolved === 'read_retrieved_file' && input && typeof input === 'object') {
+      const { startLine, limit } = input as Record<string, unknown>;
+      return { startLine, limit };
+    }
     if (resolved === AGENT_TOOL_NAMES.pptExport) {
       const parsed = pptExportInputSummarySchema.safeParse(toPptExportInputSummary(input));
       return parsed.success ? parsed.data : { fileName: '', slideCount: 0 };
@@ -2148,6 +2233,7 @@ export class AgentRuntimeService {
     runReadOnlyDedupCache?: Map<string, Promise<ToolExecutionResult<unknown>>>;
     extensionRun?: ExtensionRun | null;
   }): Promise<PendingToolResult> {
+    await params.input.history?.check();
     const {
       input,
       call,
@@ -2207,8 +2293,15 @@ export class AgentRuntimeService {
         call.id,
       );
       const resolvedName = this.tools.resolveName(call.name);
+      if (input.history?.localLookup && externalSearchTools.has(resolvedName)) {
+        throw new Error('当前任务仅核对历史信息，请根据已有参考作答，不要向外部搜索发送历史数据。');
+      }
       const approvalPolicy = this.approvalPolicy(call.name, toolRegistryContext);
       const dedupKey =
+        !(
+          input.project &&
+          (this.isFileTool(resolvedName) || resolvedName === AGENT_TOOL_NAMES.listProjectFiles || resolvedName === AGENT_TOOL_NAMES.stageProjectFiles)
+        ) &&
         runReadOnlyDedupCache &&
         isRunDedupEligibleTool(resolvedName, approvalPolicy, {
           mcpReadOnlyHint: mcpEntry?.readOnlyHint,
@@ -2231,6 +2324,10 @@ export class AgentRuntimeService {
             runId: input.runId,
             messageId: input.messageId,
             toolCallId: call.id,
+            projectId: input.project?.projectId,
+            ...(resolvedName === 'read_retrieved_file' || resolvedName === AGENT_TOOL_NAMES.memoryWrite
+              ? { history: input.history }
+              : {}),
             ...(latestUserMessage ? { latestUserMessage } : {}),
             ...(bashEgressBoost ? { bashEgressBoost: true } : {}),
           },
@@ -2242,6 +2339,19 @@ export class AgentRuntimeService {
         }
         try {
           result = await execPromise;
+          if (
+            result.status === 'succeeded' &&
+            input.project &&
+            input.runId &&
+            this.isFileTool(resolvedName)
+          ) {
+            const id = (toolInput as { fileId?: string }).fileId;
+            if (id && input.project.files.some((f) => f.fileId === id))
+              await this.projects?.db.agentRun.update({
+                where: { id: input.runId },
+                data: { readProjectFileIds: { push: id } },
+              });
+          }
           // Coalesce in-flight calls, but do not retain full results when policy requires inflight-only.
           if (dedupKey && runReadOnlyDedupCache && (inflightOnlyCache || result.status !== 'succeeded')) {
             runReadOnlyDedupCache.delete(dedupKey);
@@ -2395,7 +2505,7 @@ export class AgentRuntimeService {
       'harness.tool_status': result.status,
       'harness.dedup_hit': dedupHit,
       ...(result.status !== 'succeeded' ? { 'harness.error_code': result.error.code } : {}),
-      ...(this.tracing.shouldCaptureContent() && captureToolOutputTrace
+      ...(!input.project && !input.history?.used && this.tracing.shouldCaptureContent() && captureToolOutputTrace
         ? { 'output.value': this.tracing.sanitize(candidateContent) }
         : {}),
     });
@@ -2431,7 +2541,7 @@ export class AgentRuntimeService {
           'tool.name': call.name,
           'harness.tool_call_id': call.id,
           'harness.round': modelRounds,
-          ...(this.tracing.shouldCaptureContent()
+          ...(!input.project && !input.history?.used && this.tracing.shouldCaptureContent()
             ? { 'input.value': this.tracing.sanitize(toolInput) }
             : {}),
         },

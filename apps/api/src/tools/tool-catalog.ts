@@ -1,3 +1,6 @@
+import {StageProjectFilesTool} from './stage-project-files.tool';
+import {ReadRetrievedFileTool} from './read-retrieved-file.tool';
+import { ProjectFilesTool } from './project-files.tool';
 import type { FactoryProvider, Type } from '@nestjs/common';
 import { WebSearchTool } from './web-search.tool';
 import { ImageSearchTool } from './image-search.tool';
@@ -35,6 +38,7 @@ export const AGENT_TOOL_CLASSES = [
   WebFetchTool,
   ApprovalTestTool,
   GetCurrentTimeTool,
+  ReadRetrievedFileTool, ProjectFilesTool, StageProjectFilesTool,
   FileSearchTool,
   FileReadTool,
   FileCreateTool,

@@ -1,3 +1,4 @@
+import {FileStorageModule} from '../file-storage/file-storage.module';
 import { Module } from '@nestjs/common';
 
 import { SearchModule } from '../search/search.module';
@@ -14,7 +15,7 @@ import { MemoryModule } from '../memory/memory.module';
 import { ToolExposureModule } from './tool-exposure/tool-exposure.module';
 
 @Module({
-  imports: [
+  imports: [ FileStorageModule,
     ToolExposureModule,
     SearchModule,
     ImageSearchModule,

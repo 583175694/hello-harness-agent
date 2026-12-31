@@ -28,8 +28,14 @@ export function createSessionsApi(ctx: ClientContext) {
     return createSessionResponseSchema.parse(await ctx.parseResponse(response)).session;
   }
 
-  async function listSessions(signal?: AbortSignal): Promise<SessionSummary[]> {
-    const response = await ctx.apiFetch(`${ctx.baseUrl}/api/agent/sessions`, { signal });
+  async function listSessions(
+    signal?: AbortSignal,
+    scope?: 'unassigned',
+  ): Promise<SessionSummary[]> {
+    const response = await ctx.apiFetch(
+      `${ctx.baseUrl}/api/agent/sessions${scope ? '?scope=unassigned' : ''}`,
+      { signal },
+    );
     return listSessionsResponseSchema.parse(await ctx.parseResponse(response)).sessions;
   }
 

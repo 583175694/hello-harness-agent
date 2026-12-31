@@ -78,6 +78,16 @@ docker image inspect harness-sandbox-browser:local --format '{{.Id}}'
 
 将 `sha256:…` 填入 `SANDBOX_IMAGE=harness-sandbox-browser:local@sha256:…`（Harness 要求镜像字符串含 `@`）。
 
+## 项目资料只读挂载
+
+项目资料需要 API、OpenSandbox 和 Docker 能访问同一宿主机目录。准备一个专用空目录，使用 `pwd -P` 确认真实绝对路径。将该路径加入 OpenSandbox 配置的 `[storage].allowed_host_paths`，并在 API 中设置同一路径的 `SANDBOX_PROJECT_MOUNT_ROOT`。只授权专用目录，避免把用户目录或整个临时目录加入白名单。重启相应服务后新建会话，既有沙箱不会补挂载。
+
+项目测试使用已迁移的独立测试数据库和本地认证。配置好上面的挂载目录以及服务地址、密钥和镜像后运行以下命令。设置 `TEST_PROJECT_SANDBOX=true` 后，测试会校验真实 OpenSandbox 会话和容器内的写入失败，误用模拟沙箱将导致测试失败。
+
+```bash
+TEST_PROJECT_SANDBOX=true pnpm --dir apps/api exec vitest run test/integration/projects.integration.spec.ts -t 'blocks active runs|loads selected same-name'
+```
+
 ## 验收
 
 ```bash

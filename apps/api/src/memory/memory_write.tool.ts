@@ -1,10 +1,15 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { PrismaService } from '../database/prisma.service';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { z } from 'zod';
 import { AGENT_TOOL_NAMES } from '@harness/agent-protocol';
 import { MEMORY_KINDS } from './memory.constants';
 import { MemoryConfigService } from './memory.config';
 import { MemoryService } from './memory.service';
-import type { AgentTool, ToolExecutionContext, ToolExecutionResult } from '../tools/agent-tool.types';
+import type {
+  AgentTool,
+  ToolExecutionContext,
+  ToolExecutionResult,
+} from '../tools/agent-tool.types';
 import type { MemoryWriteOutput } from './memory.types';
 
 const inputSchema = z
@@ -28,6 +33,7 @@ export class MemoryWriteTool implements AgentTool<z.infer<typeof inputSchema>, M
   constructor(
     @Inject(MemoryService) private readonly memory: MemoryService,
     @Inject(MemoryConfigService) private readonly config: MemoryConfigService,
+    @Optional() @Inject(PrismaService) private readonly db?: PrismaService,
   ) {}
 
   definition() {
@@ -42,9 +48,13 @@ export class MemoryWriteTool implements AgentTool<z.infer<typeof inputSchema>, M
           action: { type: 'string', enum: ['create', 'update', 'delete'] },
           memoryId: {
             type: 'string',
-            description: 'update/delete 必填；来自 <memory id="..."> 或上次 memory_write 的 memoryId',
+            description:
+              'update/delete 必填；来自 <memory id="..."> 或上次 memory_write 的 memoryId',
           },
-          title: { type: 'string', description: 'create/update 必填，≤80 字；修订事实时尽量保持标题稳定' },
+          title: {
+            type: 'string',
+            description: 'create/update 必填，≤80 字；修订事实时尽量保持标题稳定',
+          },
           content: { type: 'string', description: 'create/update 必填，注入主文案，≤500 字' },
           kind: { type: 'string', enum: [...MEMORY_KINDS] },
           storageIntent: { type: 'string', enum: ['explicit', 'inferred'] },
@@ -63,6 +73,22 @@ export class MemoryWriteTool implements AgentTool<z.infer<typeof inputSchema>, M
     input: z.infer<typeof inputSchema>,
     context: ToolExecutionContext,
   ): Promise<ToolExecutionResult<MemoryWriteOutput>> {
+    if (
+      context.projectId || context.history?.used ||
+      (this.db &&
+        !(await this.db.session.findFirst({
+          where: { id: context.sessionId, userId: context.userId, projectId: null },
+          select: { id: true },
+        })))
+    )
+      return {
+        status: 'failed',
+        error: {
+          code: 'MEMORY_WRITE_DISABLED',
+          detail: '项目会话或含历史引用的任务不能写入全局记忆。',
+          retryable: false,
+        },
+      };
     const output = await this.memory.writeFromTool(
       context.userId,
       {

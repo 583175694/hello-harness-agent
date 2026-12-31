@@ -1,3 +1,4 @@
+import { queryEmbedding } from './query-embedding';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { getDeepSeekV3TokenEstimator } from '@harness/deepseek-v3-tokenizer';
 import { MEMORY_LIMITS } from './memory.constants';
@@ -59,16 +60,13 @@ export class MemoryRetrieverService {
 
     let queryVector: number[];
     try {
-      const cached = request.queryEmbedCache?.get(query);
-      if (cached?.length) {
-        queryVector = cached;
-      } else {
-        queryVector = await this.embedding.embedQuery(query, {
-          userId: request.userId,
-          runId: request.runId,
-        });
-        request.queryEmbedCache?.set(query, queryVector);
-      }
+      queryVector = await queryEmbedding(
+        this.embedding,
+        this.config,
+        query,
+        { userId: request.userId, sessionId: request.sessionId, runId: request.runId },
+        request.queryEmbedCache,
+      );
     } catch (error) {
       this.embedding.logQueryEmbedFailure(error);
       trace.queryEmbedFailed = true;

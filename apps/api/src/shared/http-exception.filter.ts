@@ -18,6 +18,8 @@ export class HttpExceptionFilter implements ExceptionFilter {
     const context = host.switchToHttp();
     const response = context.getResponse<Response>();
     const request = context.getRequest<Request>();
+    if(exception instanceof Error && exception.message.includes('WORKSPACE_BUSY'))
+      exception=new HttpException({code:'WORKSPACE_BUSY',detail:'项目或会话正在迁移或删除，请稍后重试。'},409);
     const status =
       exception instanceof HttpException
         ? exception.getStatus()

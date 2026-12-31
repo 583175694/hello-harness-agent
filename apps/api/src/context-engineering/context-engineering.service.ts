@@ -1,3 +1,4 @@
+import { projectPrefix } from '../projects/project-prefix';
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import { Logger } from 'nestjs-pino';
 import { shortLogId } from '../shared/logging.utils';
@@ -131,14 +132,27 @@ export class ContextEngineeringService {
     const baseSystem = input.messages[0]?.role === 'system' ? input.messages[0] : undefined;
     const rawHistory = input.messages.slice(baseSystem ? 1 : 0);
     // 固定系统前缀与可压缩历史严格分离，避免 Skills/Memory 被 applySummary 误切或造成 unit 下标偏移。
+    const profile = getConfiguredModel(input.model)?.context;
+    const configured = Number(process.env.PROJECT_CONTEXT_TOKEN_BUDGET);
+    const budget = Math.min(
+      Number.isSafeInteger(configured) && configured > 0 ? configured : 8192,
+      profile?.verified
+        ? Math.floor(this.promptBudget(profile.contextWindowTokens, profile.maxOutputTokens) / 4)
+        : 8192,
+    );
+    const projectBlock = input.project
+      ? await projectPrefix(input.project, budget, (content) =>
+          this.estimate([{ role: 'system', content }]),
+        )
+      : undefined;
     const systemPrefix = this.buildSystemPrefix(
       baseSystem,
       input.mcpInstructions,
       input.skills,
       input.memories,
+      projectBlock,
     );
     // 未验证上下文配置的模型保持原消息，不执行预算处理。
-    const profile = getConfiguredModel(input.model)?.context;
     if (!profile?.verified) {
       return {
         messages: [...systemPrefix, ...rawHistory],
@@ -341,16 +355,18 @@ export class ContextEngineeringService {
     };
   }
 
-  // 构建固定在对话最前方的系统前缀：System(+MCP) -> Skills -> UserMemory（静态内容在前以最大化缓存命中）。
+  // 构建固定在对话最前方的系统前缀：System(+MCP) -> Skills -> Project -> UserMemory（静态内容在前以最大化缓存命中）。
   private buildSystemPrefix(
     baseSystem: ModelMessage | undefined,
     mcpInstructions?: ReadonlyArray<McpServerInstructionSnapshot>,
     skills?: ContextCompileInput['skills'],
     memories?: ContextCompileInput['memories'],
+    projectBlock?: string,
   ): ModelMessage[] {
     let prefix: ModelMessage[] = baseSystem ? [baseSystem] : [];
     prefix = this.withMcpInstructions(prefix, mcpInstructions);
     prefix = this.withSkills(prefix, skills);
+    if (projectBlock) prefix.push({ role: 'system', content: projectBlock });
     prefix = this.withMemories(prefix, memories);
     return prefix;
   }

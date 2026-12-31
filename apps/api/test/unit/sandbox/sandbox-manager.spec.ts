@@ -138,7 +138,7 @@ describe('sandbox manager', () => {
     });
     expect(result.stdout).toBe('recovered');
     expect(createdCount).toBe(2);
-    expect(instances.deleteBySessionId).toHaveBeenCalledWith('s-1');
+    expect(instances.deleteBySessionId).toHaveBeenCalledWith('s-1','sb-dead');
     expect(instances.upsertActive).toHaveBeenCalledTimes(2);
 
     // Raw error message from withSession (e.g. upload / stat) also triggers single recreate

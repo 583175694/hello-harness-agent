@@ -1,6 +1,8 @@
+import {PrismaService} from '../database/prisma.service';
+import {reserveInputs} from './staging-budget';
 import { createHash } from 'node:crypto';
 import { basename } from 'node:path';
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional, Inject } from '@nestjs/common';
 import { AGENT_ERROR_CODES, type ExecuteCommandInput } from '@harness/agent-protocol';
 import { ArtifactsService } from '../artifacts/artifacts.service';
 import { FilesService } from '../files/files.service';
@@ -14,6 +16,7 @@ export class SandboxWorkspaceService {
   constructor(
     private readonly files: FilesService,
     private readonly artifacts: ArtifactsService,
+    @Optional() @Inject(PrismaService) private db?:PrismaService,
   ) {}
 
   async stage(
@@ -28,6 +31,7 @@ export class SandboxWorkspaceService {
     let total = 0;
     for (const item of inputFiles) {
       const path = assertWorkspaceFilePath(item.path);
+      if(path==='/workspace/project'||path.startsWith('/workspace/project/'))throw sandboxStageFailed('项目目录只读。');
       const file = await this.files.findReadyForSession(
         userId,
         sessionId,
@@ -46,6 +50,7 @@ export class SandboxWorkspaceService {
         throw sandboxStageFailed('同路径已存在不同内容的文件。');
       }
       if (existing.kind !== 'missing') throw sandboxStageFailed('目标路径不是可写入文件。');
+      if(this.db)await this.db.$transaction(tx=>reserveInputs(tx,sessionId,session.id,{[path]:data.byteLength}));
       await session.upload({ path, data });
     }
   }

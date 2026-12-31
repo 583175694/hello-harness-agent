@@ -343,6 +343,8 @@ export class ConversationBlockCollector {
     if (toolName === 'image_search') return '搜索配图';
     if (toolName === 'tool_search') return '检索工具';
     if (toolName === 'web_fetch') return '读取网页';
+    if (toolName === 'list_project_files') return '查看项目资料';
+    if (toolName === 'read_retrieved_file') return '读取历史附件';
     if (toolName === 'search_file') return '搜索文件';
     if (toolName === 'read_file_lines' || toolName === 'read_file') return '读取文件';
     if (toolName === 'create_file') return '生成文件';

@@ -1,3 +1,4 @@
+import {removingSource} from '../projects/source-removal';
 import {
   BadRequestException,
   ConflictException,
@@ -64,19 +65,26 @@ export class FilesService implements OnModuleInit, OnApplicationShutdown {
   async onModuleInit(): Promise<void> {
     // 启动恢复时先收敛未完成解析，再补齐旧版本缺失的规范化正文。
     const processing = await this.prisma.file.findMany({
-      where: { status: 'processing' },
+      where: { status: 'processing', projectId: null },
       select: { id: true, sessionId: true, originalKey: true, origin: true },
     });
     for (const file of processing) {
+      if (!file.sessionId) continue;
       if (file.origin === 'agent_generated' || file.origin === 'tool_result') {
         try {
           await this.storage.deleteFile({ sessionId: file.sessionId, fileId: file.id });
         } catch (error) {
           await this.prisma.fileCleanupTask.upsert({
-            where: { sessionId_fileId: { sessionId: file.sessionId, fileId: file.id } },
+            where: {
+              scopeKind_scopeId_fileId: {
+                scopeKind: 'session',
+                scopeId: file.sessionId,
+                fileId: file.id,
+              },
+            },
             create: {
               id: crypto.randomUUID(),
-              sessionId: file.sessionId,
+              scopeId: file.sessionId,
               fileId: file.id,
               status: 'failed',
               attempts: 1,
@@ -194,10 +202,12 @@ export class FilesService implements OnModuleInit, OnApplicationShutdown {
         await this.storage.deleteFile({ sessionId: input.sessionId, fileId });
       } catch (cleanupError) {
         await this.prisma.fileCleanupTask.upsert({
-          where: { sessionId_fileId: { sessionId: input.sessionId, fileId } },
+          where: {
+            scopeKind_scopeId_fileId: { scopeKind: 'session', scopeId: input.sessionId, fileId },
+          },
           create: {
             id: crypto.randomUUID(),
-            sessionId: input.sessionId,
+            scopeId: input.sessionId,
             fileId,
             status: 'failed',
             attempts: 1,
@@ -472,10 +482,12 @@ export class FilesService implements OnModuleInit, OnApplicationShutdown {
         await this.storage.deleteFile({ sessionId: input.sessionId, fileId });
       } catch (cleanupError) {
         await this.prisma.fileCleanupTask.upsert({
-          where: { sessionId_fileId: { sessionId: input.sessionId, fileId } },
+          where: {
+            scopeKind_scopeId_fileId: { scopeKind: 'session', scopeId: input.sessionId, fileId },
+          },
           create: {
             id: crypto.randomUUID(),
-            sessionId: input.sessionId,
+            scopeId: input.sessionId,
             fileId,
             status: 'failed',
             attempts: 1,
@@ -597,6 +609,7 @@ export class FilesService implements OnModuleInit, OnApplicationShutdown {
     const files = await this.prisma.file.findMany({
       where: {
         status: 'ready',
+        projectId: null,
         fileKind: { not: 'image' },
         normalizedKey: null,
         originalKey: { not: null },
@@ -609,6 +622,7 @@ export class FilesService implements OnModuleInit, OnApplicationShutdown {
       },
     });
     for (const file of files) {
+      if (!file.sessionId) continue;
       const claimed = await this.prisma.file.updateMany({
         where: { id: file.id, status: 'ready', normalizedKey: null },
         data: {
@@ -837,7 +851,7 @@ export class FilesService implements OnModuleInit, OnApplicationShutdown {
 
   // 返回脱敏后的公共文件引用。
   async get(userId: string, fileId: string) {
-    return this.toPublicRef(await this.findSharedReadable(userId, fileId), true);
+    return this.toPublicRef(await this.findOwned(userId, fileId), true);
   }
 
   // 从原始对象重新进入解析流程。
@@ -881,7 +895,7 @@ export class FilesService implements OnModuleInit, OnApplicationShutdown {
 
   // 图片经 API 直出字节（避免 302 外链导致 Workbench `<img>` 鉴权失败）；HTML 读 original；其余文本类读 normalized。
   async preview(userId: string, fileId: string) {
-    const file = await this.findSharedReadable(userId, fileId);
+    const file = await this.findOwned(userId, fileId);
     if (file.status !== 'ready')
       throw new BadRequestException({ code: 'FILE_NOT_READY', detail: '文件尚未准备好。' });
     if (file.fileKind === 'image') {
@@ -944,14 +958,34 @@ export class FilesService implements OnModuleInit, OnApplicationShutdown {
     return file;
   }
 
-  // 文件工具统一通过 Session 归属、ready 和规范化正文对象三层校验。
-  async searchFile(userId: string, sessionId: string, input: FileSearchInput) {
-    const file = await this.findReadyForSession(
-      userId,
-      sessionId,
-      input.fileId,
-      AGENT_ERROR_CODES.fileNotFound,
-    );
+  private async findReadable(userId: string, sessionId: string, fileId: string, runId?: string) {
+    if (runId) {
+      const file = await this.prisma.file.findFirst({
+        where: {
+          id: fileId,
+          userId,
+          status: 'ready',
+          project: {
+            userId,
+            deletingAt: null,
+            sessions: {
+              some: {
+                id: sessionId,
+                userId,
+                runs: { some: { id: runId, projectFileIds: { has: fileId } } },
+              },
+            },
+          },
+        },
+      });
+      if (file?.projectId) return file;
+    }
+    return this.findReadyForSession(userId, sessionId, fileId, AGENT_ERROR_CODES.fileNotFound);
+  }
+
+  // 仅文本工具允许读取本次 Run 快照中的项目资料，附件仍限本会话。
+  async searchFile(userId: string, sessionId: string, input: FileSearchInput, runId?: string) {
+    const file = await this.findReadable(userId, sessionId, input.fileId, runId);
     if (file.fileKind === 'image' || !file.normalizedKey)
       throw new BadRequestException({
         code: AGENT_ERROR_CODES.fileNotReady,
@@ -1030,29 +1064,39 @@ export class FilesService implements OnModuleInit, OnApplicationShutdown {
     };
   }
 
-  async readFile(userId: string, sessionId: string, input: FileReadInput) {
+  async readFile(userId: string, sessionId: string, input: FileReadInput, runId?: string) {
     if (input.scope === 'lines') {
-      const linesResult = await this.readFileLines(userId, sessionId, {
-        fileId: input.fileId,
-        startLine: input.startLine!,
-        endLine: input.endLine!,
-      });
+      const linesResult = await this.readFileLines(
+        userId,
+        sessionId,
+        {
+          fileId: input.fileId,
+          startLine: input.startLine!,
+          endLine: input.endLine!,
+        },
+        runId,
+      );
       return { scope: 'lines' as const, ...linesResult };
     }
     if (input.scope === 'section') {
-      return this.readFileSection(userId, sessionId, input.fileId, input.sectionId!);
+      return this.readFileSection(userId, sessionId, input.fileId, input.sectionId!, runId);
     }
-    return this.readFileOutline(userId, sessionId, input.fileId);
+    return this.readFileOutline(userId, sessionId, input.fileId, runId);
   }
 
   // 按行读取规范化正文，并为 PDF 行恢复最近的页码标记。
-  async readFileLines(userId: string, sessionId: string, input: FileReadLinesInput) {
+  async readFileLines(
+    userId: string,
+    sessionId: string,
+    input: FileReadLinesInput,
+    runId?: string,
+  ) {
     if (input.endLine - input.startLine + 1 > AGENT_PROTOCOL_LIMITS.fileReadLinesMax)
       throw new BadRequestException({
         code: AGENT_ERROR_CODES.fileReadRangeTooLarge,
         detail: `单次最多读取 ${AGENT_PROTOCOL_LIMITS.fileReadLinesMax} 行。`,
       });
-    const { file, lines } = await this.loadReadableTextFile(userId, sessionId, input.fileId);
+    const { file, lines } = await this.loadReadableTextFile(userId, sessionId, input.fileId, runId);
     if (input.startLine > lines.length)
       throw new BadRequestException({
         code: AGENT_ERROR_CODES.fileLineOutOfRange,
@@ -1071,8 +1115,19 @@ export class FilesService implements OnModuleInit, OnApplicationShutdown {
     };
   }
 
-  private async readFileSection(userId: string, sessionId: string, fileId: string, sectionId: string) {
-    const { file, content, lines } = await this.loadReadableTextFile(userId, sessionId, fileId);
+  private async readFileSection(
+    userId: string,
+    sessionId: string,
+    fileId: string,
+    sectionId: string,
+    runId?: string,
+  ) {
+    const { file, content, lines } = await this.loadReadableTextFile(
+      userId,
+      sessionId,
+      fileId,
+      runId,
+    );
     const sections = this.resolveSectionIndex(file, content);
     const section = sections.find((item) => item.sectionId === sectionId);
     if (!section)
@@ -1095,8 +1150,13 @@ export class FilesService implements OnModuleInit, OnApplicationShutdown {
     };
   }
 
-  private async readFileOutline(userId: string, sessionId: string, fileId: string) {
-    const { file, content, lines } = await this.loadReadableTextFile(userId, sessionId, fileId);
+  private async readFileOutline(userId: string, sessionId: string, fileId: string, runId?: string) {
+    const { file, content, lines } = await this.loadReadableTextFile(
+      userId,
+      sessionId,
+      fileId,
+      runId,
+    );
     const codePoints = [...content].length;
     const sections = this.resolveSectionIndex(file, content);
     const lineCount = lines.length;
@@ -1132,13 +1192,13 @@ export class FilesService implements OnModuleInit, OnApplicationShutdown {
     };
   }
 
-  private async loadReadableTextFile(userId: string, sessionId: string, fileId: string) {
-    const file = await this.findReadyForSession(
-      userId,
-      sessionId,
-      fileId,
-      AGENT_ERROR_CODES.fileNotFound,
-    );
+  private async loadReadableTextFile(
+    userId: string,
+    sessionId: string,
+    fileId: string,
+    runId?: string,
+  ) {
+    const file = await this.findReadable(userId, sessionId, fileId, runId);
     if (file.fileKind === 'image' || !file.normalizedKey)
       throw new BadRequestException({
         code: AGENT_ERROR_CODES.fileNotReady,
@@ -1220,25 +1280,33 @@ export class FilesService implements OnModuleInit, OnApplicationShutdown {
   // 只删除未绑定消息的文件，存储失败时登记补偿任务。
   async deleteUnbound(userId: string, fileId: string): Promise<{ deletedFileId: string }> {
     const file = await this.prisma.file.findFirst({
-      where: { id: fileId, userId },
+      where: { id: fileId, userId, projectId: null },
       include: { attachments: { select: { id: true } } },
     });
-    if (!file) throw new NotFoundException({ code: 'FILE_NOT_FOUND', detail: '文件不存在。' });
+    if (!file?.sessionId)
+      throw new NotFoundException({ code: 'FILE_NOT_FOUND', detail: '文件不存在。' });
     if (file.attachments.length)
       throw new ConflictException({
         code: 'FILE_ALREADY_ATTACHED',
         detail: '已发送的附件不能删除。',
       });
+    return removingSource(this.prisma,file.sessionId,file.id,async()=>{
     try {
-      await this.storage.deleteFile({ sessionId: file.sessionId, fileId: file.id });
+      await this.storage.deleteFile({ sessionId: file.sessionId!, fileId: file.id });
     } catch (error) {
       const lastError = describeLogError(error).slice(0, 500);
       try {
         await this.prisma.fileCleanupTask.upsert({
-          where: { sessionId_fileId: { sessionId: file.sessionId, fileId: file.id } },
+          where: {
+            scopeKind_scopeId_fileId: {
+              scopeKind: 'session',
+              scopeId: file.sessionId!,
+              fileId: file.id,
+            },
+          },
           create: {
             id: crypto.randomUUID(),
-            sessionId: file.sessionId,
+            scopeId: file.sessionId!,
             fileId: file.id,
             status: 'failed',
             attempts: 1,
@@ -1253,7 +1321,7 @@ export class FilesService implements OnModuleInit, OnApplicationShutdown {
         );
       }
       this.logger.warn(
-        `文件删除失败，已进入补偿 | 文件=${shortLogId(file.id)} | 会话=${shortLogId(file.sessionId)} | 原因=${lastError}`,
+        `文件删除失败，已进入补偿 | 文件=${shortLogId(file.id)} | 会话=${shortLogId(file.sessionId!)} | 原因=${lastError}`,
         FilesService.name,
       );
       throw new BadRequestException({
@@ -1263,6 +1331,7 @@ export class FilesService implements OnModuleInit, OnApplicationShutdown {
     }
     await this.prisma.file.delete({ where: { id: file.id } });
     return { deletedFileId: file.id };
+    });
   }
 
   async deleteGeneratedFile(fileId: string): Promise<void> {
@@ -1273,10 +1342,16 @@ export class FilesService implements OnModuleInit, OnApplicationShutdown {
       await this.prisma.file.delete({ where: { id: file.id } });
     } catch (error) {
       await this.prisma.fileCleanupTask.upsert({
-        where: { sessionId_fileId: { sessionId: file.sessionId, fileId: file.id } },
+        where: {
+          scopeKind_scopeId_fileId: {
+            scopeKind: 'session',
+            scopeId: file.sessionId,
+            fileId: file.id,
+          },
+        },
         create: {
           id: crypto.randomUUID(),
-          sessionId: file.sessionId,
+          scopeId: file.sessionId,
           fileId: file.id,
           status: 'failed',
           attempts: 1,
@@ -1302,13 +1377,15 @@ export class FilesService implements OnModuleInit, OnApplicationShutdown {
   }
   // 通过 fileId 校验归属后生成读取地址。
   async readUrlById(fileId: string) {
-    const file = await this.findReadyForSharedReadable('', fileId);
+    // 模型图片引用已由消息附件链路校验会话，仅允许会话文件。
+    const file = await this.findFileById(fileId);
+    if (file.status !== 'ready' || !file.originalKey) throw new NotFoundException();
     return this.readUrl(file);
   }
 
   // 原生端经 fileId 直接下载原文件；两种存储都支持按对象读取字节。
   async localContent(userId: string, fileId: string, variant: FileVariant) {
-    const file = await this.findReadyForSharedReadable(userId, fileId);
+    const file = await this.findReadyForOwner(userId, fileId);
     if (variant === 'preview' && !file.previewKey)
       throw new NotFoundException({ code: 'FILE_NOT_FOUND', detail: '文件内容不存在。' });
     const result = await this.storage.readObject({
@@ -1322,44 +1399,26 @@ export class FilesService implements OnModuleInit, OnApplicationShutdown {
   // 查询当前用户拥有的文件。
   private async findFileById(fileId: string) {
     const file = await this.prisma.file.findUnique({ where: { id: fileId } });
-    if (!file) throw new NotFoundException({ code: 'FILE_NOT_FOUND', detail: '文件不存在。' });
+    if (!file?.sessionId)
+      throw new NotFoundException({ code: 'FILE_NOT_FOUND', detail: '文件不存在。' });
     if (file.errorCode === AGENT_ERROR_CODES.artifactDeleted)
       throw new BadRequestException({
         code: AGENT_ERROR_CODES.artifactDeleted,
         detail: '产物已删除。',
       });
-    return file;
+    return { ...file, sessionId: file.sessionId };
   }
 
   private async findOwned(userId: string, fileId: string) {
     const file = await this.prisma.file.findFirst({ where: { id: fileId, userId } });
-    if (!file) throw new NotFoundException({ code: 'FILE_NOT_FOUND', detail: '文件不存在。' });
+    if (!file?.sessionId)
+      throw new NotFoundException({ code: 'FILE_NOT_FOUND', detail: '文件不存在。' });
     if (file.errorCode === AGENT_ERROR_CODES.artifactDeleted)
       throw new BadRequestException({
         code: AGENT_ERROR_CODES.artifactDeleted,
         detail: '产物已删除。',
       });
-    return file;
-  }
-
-  // 会话链接分享：已登录用户凭 fileId 可读会话内附件（与 session detail 同能力边界）。
-  private async findSharedReadable(_userId: string, fileId: string) {
-    const file = await this.prisma.file.findFirst({ where: { id: fileId } });
-    if (!file) throw new NotFoundException({ code: 'FILE_NOT_FOUND', detail: '文件不存在。' });
-    if (file.errorCode === AGENT_ERROR_CODES.artifactDeleted)
-      throw new BadRequestException({
-        code: AGENT_ERROR_CODES.artifactDeleted,
-        detail: '产物已删除。',
-      });
-    return file;
-  }
-
-  // 只有 ready 且存在原始对象的文件才能被读取。
-  private async findReadyForSharedReadable(userId: string, fileId: string) {
-    const file = await this.findSharedReadable(userId, fileId);
-    if (file.status !== 'ready' || !file.originalKey)
-      throw new BadRequestException({ code: 'FILE_NOT_READY', detail: '文件尚未准备好。' });
-    return file;
+    return { ...file, sessionId: file.sessionId };
   }
 
   // 只有 ready 且存在原始对象的文件才能被读取。
@@ -1378,12 +1437,13 @@ export class FilesService implements OnModuleInit, OnApplicationShutdown {
 
   private async normalizedTextFromOriginal(file: {
     id: string;
-    sessionId: string;
+    sessionId: string | null;
+    projectId?: string | null;
     fileName: string;
     mediaType: string;
   }): Promise<string> {
     const object = await this.storage.readObject({
-      sessionId: file.sessionId,
+      ...fileScope(file),
       fileId: file.id,
       variant: 'original',
     });
@@ -1397,7 +1457,8 @@ export class FilesService implements OnModuleInit, OnApplicationShutdown {
 
   private async readNormalizedContent(file: {
     id: string;
-    sessionId: string;
+    sessionId: string | null;
+    projectId?: string | null;
     normalizedKey: string | null;
     fileKind?: string;
     fileName?: string;
@@ -1411,7 +1472,7 @@ export class FilesService implements OnModuleInit, OnApplicationShutdown {
       });
     try {
       const result = await this.storage.readObject({
-        sessionId: file.sessionId,
+        ...fileScope(file),
         fileId: file.id,
         variant: 'normalized',
       });
@@ -1425,6 +1486,7 @@ export class FilesService implements OnModuleInit, OnApplicationShutdown {
         content = await this.normalizedTextFromOriginal({
           id: file.id,
           sessionId: file.sessionId,
+          projectId: file.projectId,
           fileName: file.fileName,
           mediaType: file.mediaType,
         });
@@ -1561,4 +1623,10 @@ function artifactKindFromMediaType(
     'application/vnd.openxmlformats-officedocument.presentationml.presentation': 'pptx',
   } as const;
   return kinds[mediaType as keyof typeof kinds];
+}
+
+function fileScope(file: { sessionId: string | null; projectId?: string | null }) {
+  if (file.sessionId) return { sessionId: file.sessionId };
+  if (file.projectId) return { projectId: file.projectId };
+  throw new NotFoundException();
 }

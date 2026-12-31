@@ -25,7 +25,7 @@ export class FileReadTool implements AgentTool<FileReadInput, FileReadResult> {
     return {
       name: this.name,
       description:
-        '读取当前会话中已准备好的文件内容。包括用户附件、Agent 生成文件，以及外置的超大工具结果。' +
+        '读取当前会话可用的附件和项目资料内容。包括用户附件、Agent 生成文件，以及外置的超大工具结果。' +
         ' scope=file：小文件返回全文，大文件返回 outline（lineCount、sections[]、可选 head/tail），不要从第 1 行机械扫到末尾。' +
         ' scope=section：按 sectionId 读取整段（来自 outline.sections）；散文/论文/docx 等长文优先用 section 逐段读，不要只用随意 lines 窗口（如中间某几行）代替读稿。' +
         ' scope=lines：日志/代码/表格，或 section 过大时的续读；若必须用 lines 覆盖全文，按 1..lineCount 分块、块间不重叠遗漏，单次最多 ' +
@@ -75,7 +75,7 @@ export class FileReadTool implements AgentTool<FileReadInput, FileReadResult> {
   ): Promise<ToolExecutionResult<FileReadResult>> {
     try {
       const output = fileReadResultSchema.parse(
-        await this.files.readFile(context.userId, context.sessionId, input),
+        await this.files.readFile(context.userId, context.sessionId, input, context.runId),
       );
       if (output.scope === 'file') {
         return {

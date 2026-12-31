@@ -14,6 +14,8 @@ import type { RunMcpSnapshot } from '../mcp/mcp.types';
 import type { SkillContextInput } from '../context-engineering/context-engineering.types';
 
 export type AgentRuntimeInput = {
+  history?: import('../projects/history-retrieval').HistoryTurn;
+  project?: import('../projects/projects.repository').ProjectSnapshot;
   userId: string;
   sessionId: string;
   runId?: string;

@@ -23,6 +23,7 @@ import type {
   McpPatchServerRequest,
   McpServerView,
   McpUpdateServerRequest,
+  ProjectView,
 } from '@harness/agent-protocol';
 import { AccountSection } from '../../auth/account-section';
 import { copyTextToClipboard } from '../../../lib/clipboard';
@@ -55,6 +56,8 @@ import {
 } from './mcp-settings-shared';
 import { mcpDegradedActionHint } from './mcp-status';
 import { McpToolFilter } from './mcp-tool-filter';
+import { ArchivedProjectsSection } from './archived-projects-section';
+import { SettingsSwitch } from './settings-switch';
 import { MemorySettingsSection } from './memory-settings-section';
 import { UsageSettingsSection } from './usage-settings-section';
 import {
@@ -73,6 +76,8 @@ type SettingsDialogProps = {
   onAuthUserChange?: (user: AuthUserView) => void;
   onLogout?: () => void;
   onRequestLogin?: () => void;
+  onProjectsChanged?: () => void;
+  onOpenProject?: (project: ProjectView) => void;
 };
 
 const emptyForm: McpCreateServerRequest = {
@@ -246,6 +251,8 @@ export function SettingsDialog({
   onAuthUserChange,
   onLogout,
   onRequestLogin,
+  onProjectsChanged,
+  onOpenProject,
 }: SettingsDialogProps) {
   const { preference: theme, setTheme: onThemeChange } = useThemeControls();
   const { fontSize: contentFontSize, setFontSize: onContentFontSizeChange } =
@@ -257,6 +264,7 @@ export function SettingsDialog({
     updatePreference: updateLandscape,
   } = useLandingLandscapePreference();
   const [section, setSection] = useState<SettingsSection>('general');
+  const [generalSubpage, setGeneralSubpage] = useState<'main' | 'archived-projects'>('main');
   const [mcpFormMode, setMcpFormMode] = useState<McpFormMode | null>(null);
   const [servers, setServers] = useState<McpServerView[]>([]);
   const [, setCatalogGeneration] = useState(0);
@@ -286,6 +294,7 @@ export function SettingsDialog({
   useEffect(() => {
     if (!open) return;
     setSection('general');
+    setGeneralSubpage('main');
     setMcpFormMode(null);
     setExpandedMcpIds(new Set());
     setError(null);
@@ -443,6 +452,7 @@ export function SettingsDialog({
                 aria-current={section === 'general' ? 'true' : undefined}
                 onClick={() => {
                   setSection('general');
+                  setGeneralSubpage('main');
                   setMcpFormMode(null);
                   setError(null);
                 }}
@@ -456,6 +466,7 @@ export function SettingsDialog({
                 aria-current={section === 'mcp' ? 'true' : undefined}
                 onClick={() => {
                   setSection('mcp');
+                  setGeneralSubpage('main');
                   setError(null);
                 }}
               >
@@ -471,6 +482,7 @@ export function SettingsDialog({
                 aria-current={section === 'memory' ? 'true' : undefined}
                 onClick={() => {
                   setSection('memory');
+                  setGeneralSubpage('main');
                   setMcpFormMode(null);
                   setError(null);
                 }}
@@ -484,6 +496,7 @@ export function SettingsDialog({
                 aria-current={section === 'usage' ? 'true' : undefined}
                 onClick={() => {
                   setSection('usage');
+                  setGeneralSubpage('main');
                   setMcpFormMode(null);
                   setError(null);
                 }}
@@ -509,7 +522,25 @@ export function SettingsDialog({
             </header>
 
             <div className="settings-dialog__options">
-              {section === 'general' ? (
+              {section === 'general' && generalSubpage === 'archived-projects' ? (
+                <div className="settings-dialog__mcp-page">
+                  <button
+                    type="button"
+                    className="settings-dialog__memory-back"
+                    onClick={() => setGeneralSubpage('main')}
+                  >
+                    返回
+                  </button>
+                  <ArchivedProjectsSection
+                    authUser={authUser}
+                    onProjectsChanged={onProjectsChanged}
+                    onOpenProject={(project) => {
+                      onOpenChange(false);
+                      onOpenProject?.(project);
+                    }}
+                  />
+                </div>
+              ) : section === 'general' ? (
                 <div className="settings-dialog__section-stack">
                   <div className="settings-dialog__appearance">
                     <div className="settings-dialog__row-title">外观</div>
@@ -580,16 +611,11 @@ export function SettingsDialog({
                         关闭后，工作台隐藏地图和人物，按任务类别显示进度和结果。
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={landscape.showTown}
-                      aria-label="像素小镇"
-                      className={`settings-dialog__toggle shrink-0${landscape.showTown ? ' is-on' : ''}`}
-                      onClick={() => updateLandscape({ showTown: !landscape.showTown })}
-                    >
-                      <span className="settings-dialog__toggle-thumb" />
-                    </button>
+                    <SettingsSwitch
+                      label="像素小镇"
+                      checked={landscape.showTown}
+                      onCheckedChange={(showTown) => updateLandscape({ showTown })}
+                    />
                   </div>
 
                   <div className="settings-dialog__landscape">
@@ -652,18 +678,31 @@ export function SettingsDialog({
 
                     <div className="settings-dialog__landscape-motion-row">
                       <span className="settings-dialog__landscape-motion-label">风景微动效</span>
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={landscape.motion}
-                        aria-label="风景微动效"
-                        className={`settings-dialog__toggle${landscape.motion ? ' is-on' : ''}`}
-                        onClick={() => updateLandscape({ motion: !landscape.motion })}
-                      >
-                        <span className="settings-dialog__toggle-thumb" />
-                      </button>
+                      <SettingsSwitch
+                        label="风景微动效"
+                        checked={landscape.motion}
+                        onCheckedChange={(motion) => updateLandscape({ motion })}
+                      />
                     </div>
                   </div>
+
+                  {authUser ? (
+                    <div className="settings-dialog__row">
+                      <div className="settings-dialog__row-text">
+                        <div className="settings-dialog__row-title">归档项目</div>
+                        <div className="settings-dialog__row-desc">
+                          查看、恢复或删除已归档的项目。
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        className="settings-dialog__outline-btn"
+                        onClick={() => setGeneralSubpage('archived-projects')}
+                      >
+                        管理
+                      </button>
+                    </div>
+                  ) : null}
 
                   {authUser && onAuthUserChange && onLogout ? (
                     <AccountSection

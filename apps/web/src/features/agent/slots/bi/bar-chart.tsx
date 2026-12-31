@@ -54,7 +54,7 @@ export default function BarChartWidget({ widget }: SlotRendererProps) {
               <span className="truncate text-text-secondary">{label}</span>
               <div className="h-2 overflow-hidden rounded-full bg-surface-subtle">
                 <div
-                  className="h-full rounded-full bg-accent-primary"
+                  className="h-full rounded-full bg-accent"
                   style={{ width: `${pct}%` }}
                 />
               </div>

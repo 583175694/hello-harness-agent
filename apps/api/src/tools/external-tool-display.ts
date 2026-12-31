@@ -10,6 +10,11 @@ export function summarizeExternalToolInput(input: unknown): Record<string, unkno
 }
 
 export function externalToolInputSummary(publicName: string, input: unknown): string {
+  if (publicName === 'read_retrieved_file') {
+    const { startLine } = summarizeExternalToolInput(input);
+    return typeof startLine === 'number' ? `从第 ${startLine} 行开始` : '';
+  }
+  if (publicName === 'list_project_files') return '查看项目资料目录';
   return mcpToolBusinessSummary(publicName, summarizeExternalToolInput(input));
 }
 

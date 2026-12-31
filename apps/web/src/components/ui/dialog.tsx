@@ -11,16 +11,16 @@ export function DialogContent({
   variant,
   children,
   ...props
-}: ComponentProps<typeof DialogPrimitive.Content> & { variant?: 'settings' }) {
-  const settings = variant === 'settings';
+}: ComponentProps<typeof DialogPrimitive.Content> & { variant?: 'settings' | 'settings-form' }) {
+  const surface = variant === 'settings-form' ? 'settings-dialog settings-dialog--form' : '';
   return (
     <DialogPrimitive.Portal>
       <DialogPrimitive.Overlay
-        className={settings ? 'ui-dialog-overlay ui-dialog-overlay--settings' : 'ui-dialog-overlay'}
+        className={variant ? 'ui-dialog-overlay ui-dialog-overlay--settings' : 'ui-dialog-overlay'}
       />
-      <DialogPrimitive.Content className={`ui-dialog-content ${className}`} {...props}>
+      <DialogPrimitive.Content className={`ui-dialog-content ${surface} ${className}`} {...props}>
         {children}
-        {settings ? null : (
+        {variant === 'settings' ? null : (
           <DialogPrimitive.Close className="ui-dialog-close" aria-label="关闭">
             <X size={17} />
           </DialogPrimitive.Close>

@@ -91,7 +91,7 @@
 .auth-link {
   border: none;
   background: none;
-  color: var(--theme-accent);
+  color: var(--theme-accent-text);
   font-size: 13px;
   cursor: pointer;
   text-align: left;

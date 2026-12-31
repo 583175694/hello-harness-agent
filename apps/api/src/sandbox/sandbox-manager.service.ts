@@ -1,3 +1,4 @@
+import {removeMount} from './project-mount';
 import { Inject, Injectable, OnModuleDestroy, Optional } from '@nestjs/common';
 import { readSandboxRuntimeConfig, isSandboxConfigured, type SandboxRuntimeConfig } from './sandbox-config';
 import { sandboxLimits } from './sandbox-config';
@@ -26,7 +27,7 @@ export class SandboxManagerService implements OnModuleDestroy {
 
   constructor(
     @Optional() @Inject(SANDBOX_PROVIDER) private readonly provider?: SandboxProvider,
-    @Optional() private readonly instances?: SandboxInstanceRepository,
+    @Optional() @Inject(SandboxInstanceRepository) private readonly instances?: SandboxInstanceRepository,
   ) {
     this.ttlTimer = setInterval(() => {
       void this.scanIdleDestroy();
@@ -114,11 +115,31 @@ export class SandboxManagerService implements OnModuleDestroy {
     } catch (error) {
       if (!isSandboxNotFoundError(error)) throw error;
       const entry = this.sessions.get(sessionId);
+      await removeMount(session.mountId);
       if (entry) entry.session = undefined;
-      await this.instances?.deleteBySessionId(sessionId);
+      await this.instances?.deleteBySessionId(sessionId,session.id);
       const fresh = await this.ensureSession(sessionId);
       return await work(fresh);
     }
+  }
+
+  async disposeWorkspace(sessionId:string,record?:{providerSandboxId:string,mountId?:string|null}){
+    await this.enqueue(sessionId,async()=>{
+      const entry=this.entry(sessionId);
+      const id=record?.providerSandboxId??entry.session?.id;
+      if(!id)return;
+      if(this.provider instanceof FakeSandboxProvider && process.env.NODE_ENV!=='test')throw sandboxUnavailable('请恢复原沙箱服务配置后再清理。');
+      const cached=entry.session?.id===id?entry.session:undefined;
+      try{
+        const session=cached??await this.provider?.connect?.({providerSandboxId:id});
+        if(!session)throw sandboxUnavailable('无法确认旧沙箱已销毁。');
+        await session.destroy();
+      }catch(error){if(!isSandboxNotFoundError(error))throw error}
+      await removeMount(record?.mountId??cached?.mountId);
+      if(cached)entry.session=undefined;
+      entry.runningJobCount=0;
+      await this.instances?.forget?.(sessionId,id);
+    });
   }
 
   async invalidate(sessionId: string): Promise<void> {
@@ -131,8 +152,7 @@ export class SandboxManagerService implements OnModuleDestroy {
   }
 
   async destroySessionForSessionDelete(sessionId: string): Promise<void> {
-    await this.invalidate(sessionId);
-    await this.instances?.deleteBySessionId(sessionId);
+    await this.disposeWorkspace(sessionId,await this.instances?.findBySessionId(sessionId));
   }
 
   async onModuleDestroy(): Promise<void> {
@@ -149,6 +169,8 @@ export class SandboxManagerService implements OnModuleDestroy {
       throw sandboxUnavailable('Sandbox 未启用或配置不完整。', false);
     }
     const entry = this.entry(sessionId);
+    const record=await this.instances?.guard?.(sessionId);
+    if(record!==undefined&&entry.session?.id!==record?.providerSandboxId)entry.session=undefined;
     if (entry.session) return entry.session;
     if (!entry.creating) {
       entry.creating = this.createOrReconnect(sessionId, config, entry);
@@ -170,12 +192,15 @@ export class SandboxManagerService implements OnModuleDestroy {
     const record = await this.instances?.findBySessionId(sessionId);
     if (record && this.provider?.connect) {
       try {
-        const session = await this.provider.connect({ providerSandboxId: record.providerSandboxId });
+        if(record.status!=='active')throw sandboxUnavailable('等待沙箱清理。');
+        const session = await this.provider.connect({ providerSandboxId: record.providerSandboxId, mountId:record.mountId });
         entry.hardExpiresAtMs = record.hardExpiresAt.getTime();
-        await this.persistActive(sessionId, session.id, config, entry.hardExpiresAtMs);
+        await this.touchActivity(sessionId);
         return session;
-      } catch {
-        await this.instances?.markStale(sessionId);
+      } catch (error) {
+        if(!isSandboxNotFoundError(error))throw error;
+        await removeMount(record.mountId);
+        await this.instances?.deleteBySessionId(sessionId,record.providerSandboxId);
       }
     }
     if (!this.provider) throw sandboxUnavailable('Sandbox Provider 未配置。', false);
@@ -191,7 +216,8 @@ export class SandboxManagerService implements OnModuleDestroy {
       ttlMs: config.ttlMs,
       metadata: { sessionId },
     });
-    await this.persistActive(sessionId, session.id, config, entry.hardExpiresAtMs);
+    try{await this.persistActive(sessionId, session.id, config, entry.hardExpiresAtMs,session.mountId);}
+    catch(error){await session.destroy();await removeMount(session.mountId);throw error}
     return session;
   }
 
@@ -199,12 +225,12 @@ export class SandboxManagerService implements OnModuleDestroy {
     sessionId: string,
     providerSandboxId: string,
     config: SandboxRuntimeConfig,
-    hardExpiresAtMs: number,
+    hardExpiresAtMs: number, mountId?:string,
   ): Promise<void> {
     const now = new Date();
     const expiresAt = new Date(Date.now() + config.ttlMs);
     const hardExpiresAt = new Date(hardExpiresAtMs);
-    await this.instances?.upsertActive({
+    await this.instances?.upsertActive({ mountId,
       sessionId,
       providerSandboxId,
       lastActiveAt: now,
@@ -244,7 +270,7 @@ export class SandboxManagerService implements OnModuleDestroy {
     for (const row of rows) {
       if (this.sessions.has(row.sessionId)) continue;
       if (now >= row.expiresAt.getTime() || now >= row.hardExpiresAt.getTime()) {
-        await this.instances.markStale(row.sessionId);
+        await this.disposeWorkspace(row.sessionId,row).catch(()=>undefined);
       }
     }
   }
@@ -330,11 +356,11 @@ export class SandboxManagerService implements OnModuleDestroy {
 
   private async destroySession(sessionId: string, session: SandboxSession): Promise<void> {
     try {
-      await this.bounded(session.destroy());
+      if(!await this.bounded(session.destroy().then(()=>true)))return;
+      await removeMount(session.mountId);
+      await this.instances?.forget?.(sessionId,session.id);
     } catch {
-      // TTL 回收兜底
-    } finally {
-      await this.instances?.deleteBySessionId(sessionId);
+      // 保留持久化记录，后续迁移或清理必须确认销毁。
     }
   }
 

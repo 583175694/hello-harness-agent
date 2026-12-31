@@ -97,7 +97,7 @@ export type MemoryRetrievalRequest = {
   minSimilarity?: number;
   includeStale?: boolean;
   /** 同一 Run 内复用 query 向量，避免多轮 tool loop 重复 embed。 */
-  queryEmbedCache?: Map<string, number[]>;
+  queryEmbedCache?: import('./query-embedding').QueryEmbeddingCache;
 };
 
 export type MemoryCard = {

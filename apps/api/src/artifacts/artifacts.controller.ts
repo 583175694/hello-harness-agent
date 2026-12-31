@@ -70,8 +70,12 @@ export class ArtifactsController {
     const ids = Array.isArray(artifactId) ? artifactId : [artifactId];
     let selection: { runId: string; ids: string[] } | undefined;
     if (runId !== undefined || artifactId !== undefined) {
-      if (typeof runId !== 'string' || !runId.trim() || !ids.length ||
-          !ids.every((id): id is string => typeof id === 'string' && !!id.trim())) {
+      if (
+        typeof runId !== 'string' ||
+        !runId.trim() ||
+        !ids.length ||
+        !ids.every((id): id is string => typeof id === 'string' && !!id.trim())
+      ) {
         throw new BadRequestException('请指定本轮要下载的文件。');
       }
       selection = { runId, ids: [...new Set(ids)] };
@@ -129,7 +133,7 @@ export class ArtifactsController {
     @Param('artifactId') artifactId: string,
     @Res() response: Response,
   ) {
-    const result = await this.artifacts.exportPptxFromHtml(artifactId);
+    const result = await this.artifacts.exportPptxFromHtml(artifactId, user.id);
     response.type(result.mediaType);
     response.attachment(result.fileName);
     return response.send(result.content);

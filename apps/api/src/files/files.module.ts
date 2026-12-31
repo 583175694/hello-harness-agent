@@ -8,6 +8,6 @@ import { FilesController } from './files.controller';
   imports: [FileStorageModule],
   controllers: [FilesController],
   providers: [FileProcessingService, FilesService],
-  exports: [FilesService],
+  exports: [FilesService, FileProcessingService],
 })
 export class FilesModule {}

@@ -43,7 +43,8 @@ function createService() {
   const tx = {
     artifact: { update: vi.fn(), create: vi.fn(), findUniqueOrThrow: vi.fn() },
     artifactSeries: { create: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
-    file: { update: vi.fn() },
+    $queryRaw: vi.fn(),
+    file: { update: vi.fn(),count:vi.fn().mockResolvedValue(0),updateMany:vi.fn().mockResolvedValue({count:1}) },
     message: { findFirst: vi.fn(), update: vi.fn() },
   };
   const prisma = {
@@ -54,7 +55,7 @@ function createService() {
     artifact: { findFirst: vi.fn(), create: vi.fn(), count: vi.fn().mockResolvedValue(1) },
     artifactSeries: { findFirst: vi.fn() },
     report: { findFirst: vi.fn(), findUnique: vi.fn(), create: vi.fn(), update: vi.fn() },
-    file: { count: vi.fn() },
+    file: { count: vi.fn(), updateMany:vi.fn() },
     message: { findFirst: vi.fn() },
     fileCleanupTask: { upsert: vi.fn() },
     $transaction: vi.fn(async (callback: (client: typeof tx) => unknown) => callback(tx)),
@@ -190,7 +191,7 @@ describe('ArtifactsService', () => {
       { run, exportPptx: vi.fn().mockResolvedValue(Buffer.from('pptx')) },
     );
 
-    await expect(service.exportPptxFromHtml('artifact-1')).resolves.toMatchObject({
+    await expect(service.exportPptxFromHtml('artifact-1', 'local-user')).resolves.toMatchObject({
       content: Buffer.from('pptx'),
       fileName: 'deck.pptx',
       mediaType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
@@ -223,7 +224,7 @@ describe('ArtifactsService', () => {
       },
     );
 
-    await expect(service.exportPptxFromHtml('artifact-1')).rejects.toMatchObject({
+    await expect(service.exportPptxFromHtml('artifact-1', 'local-user')).rejects.toMatchObject({
       response: { code: 'PPTX_EXPORT_DEGRADED', detail: '中文字体缺失' },
     });
   });
@@ -232,7 +233,7 @@ describe('ArtifactsService', () => {
     const { service, prisma } = createService();
     prisma.artifact.findFirst.mockResolvedValue(artifact);
 
-    await expect(service.exportPptxFromHtml('artifact-1')).rejects.toMatchObject({
+    await expect(service.exportPptxFromHtml('artifact-1', 'local-user')).rejects.toMatchObject({
       response: { code: 'GENERATED_FILE_TYPE_UNSUPPORTED' },
     });
   });
@@ -276,7 +277,7 @@ describe('ArtifactsService', () => {
 
     await expect(service.delete('local-user', 'artifact-1')).rejects.toBeInstanceOf(BadRequestException);
     expect(prisma.fileCleanupTask.upsert).toHaveBeenCalled();
-    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1); // 仅预留删除，未提交 tombstone
   });
 
   it('revises an existing ArtifactSeries in-place when reviseFileId or same-run fileName matches', async () => {

@@ -1,3 +1,5 @@
+import { ProjectMessageSearch } from '../projects/project-message-search';
+import {ConflictException} from '@nestjs/common';
 import { Inject, Injectable, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import {
@@ -52,6 +54,7 @@ export class RunRepository implements OnModuleInit, OnModuleDestroy {
     @Inject(PrismaService) private readonly prisma: PrismaService,
     @Inject(RunProjectionArchiver) private readonly projectionArchiver: RunProjectionArchiver,
     @Optional() @Inject(ActiveRunRegistry) private readonly activeRuns?: ActiveRunRegistry,
+    @Optional() @Inject(ProjectMessageSearch) private readonly projectSearch?: ProjectMessageSearch,
   ) {}
 
   // 启动时仅收敛心跳过期的遗留 Active Run，避免多实例或滚动发布误杀健康任务；并启动过期 heartbeat 检查。
@@ -299,11 +302,15 @@ export class RunRepository implements OnModuleInit, OnModuleDestroy {
     skillNames?: string[];
   }) {
     // Session 校验、幂等判定、单 Session Active Run 限制和两条初始消息必须同事务完成。
-    return this.prisma.$transaction(async (tx) => {
+    const result = await this.prisma.$transaction(async (tx) => {
       const session = await tx.session.findFirst({
         where: { id: input.sessionId, userId: input.userId },
       });
       if (!session) return { kind: 'not_found' as const };
+      if(session.moveId||session.removingAt)throw new ConflictException('会话正在迁移或删除。');
+      await tx.$queryRaw`SELECT workspace_lock_session(${session.id})::text`;
+      const locked=await tx.session.findFirst({where:{id:session.id,userId:input.userId}});
+      if(!locked||locked.projectId!==session.projectId)throw new ConflictException('会话归属已变化，请刷新。');
       const existing = await tx.agentRun.findUnique({
         where: {
           sessionId_idempotencyKey: {
@@ -414,9 +421,20 @@ export class RunRepository implements OnModuleInit, OnModuleDestroy {
             : undefined,
         },
       });
+      if (session.projectId)
+        await tx.project.update({
+          where: { id: session.projectId, userId: input.userId, deletingAt: null },
+          data: { lastActivityAt: new Date() },
+        });
       await tx.session.update({ where: { id: input.sessionId }, data: { updatedAt: new Date() } });
-      return { kind: 'created' as const, run };
+      return { kind: 'created' as const, run, projectId: session.projectId };
     });
+    if (result.kind === 'created') {
+      if (result.projectId)
+        this.projectSearch?.schedule(input.userId, result.projectId, input.userMessageId, input.runId);
+      return { kind: result.kind, run: result.run };
+    }
+    return result;
   }
 
   // 查询当前用户拥有的 Run，并带出 Assistant 消息。

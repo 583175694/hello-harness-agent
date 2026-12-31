@@ -1043,6 +1043,7 @@ describe('RunRepository run detail access', () => {
 
   it('returns user_busy when user reaches MAX_ACTIVE_RUNS_PER_USER', async () => {
     const tx = {
+      $queryRaw:vi.fn(),
       session: { findFirst: vi.fn().mockResolvedValue({ id: 'session-2' }) },
       agentRun: {
         findUnique: vi.fn().mockResolvedValue(null),

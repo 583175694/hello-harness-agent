@@ -1,3 +1,4 @@
+import {projectPath,safeSegment} from './project-mount';
 import { dirname } from 'node:path';
 import { SANDBOX_WORKSPACE_ROOT, sandboxLimits } from './sandbox-config';
 import { boundStreamTail } from './sandbox-output';
@@ -48,8 +49,16 @@ export class FakeSandboxSession implements SandboxSession {
     return Promise.race([run, abort]);
   }
 
+  async stageProject(fileId:string,name:string,data:Buffer){
+    this.assertAlive();
+    const path=projectPath+'/'+safeSegment(fileId)+'/'+safeSegment(name);
+    for(const p of [projectPath,dirname(path),path])if(this.files.get(p)?.kind==='symlink')throw new Error('symlink');
+    this.ensureParent(path);
+    this.files.set(path,{kind:'regular_file',data:Buffer.from(data),mode:0o444});
+  }
   async upload(input: { path: string; data: Uint8Array; mode?: number }): Promise<void> {
     this.assertAlive();
+    if(input.path.startsWith(projectPath+'/'))throw new Error('read-only');
     this.ensureParent(input.path);
     this.files.set(input.path, { kind: 'regular_file', data: input.data, mode: input.mode });
   }

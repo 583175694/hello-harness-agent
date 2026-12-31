@@ -23,7 +23,7 @@
 
 项目使用独立目录、独立 PostgreSQL 数据库和独立 systemd 服务。不要对服务器执行全局 Docker 清理、全局 PostgreSQL 重置或 Nginx 配置覆盖。
 
-核对日期：2026-09-24。当前线上基于 main `b99273f`，并包含公网 HTTP UUID 兼容修复；后续发布必须保留该兼容逻辑，否则 HTTP 入口发送消息会失败。
+2026-12-31 发布记录见 [5.4](#54-project-workspace)。API 与数据库对应 `4accabf`，Web 最后更新至 `236c501`。保留公网 HTTP 入口的 UUID 兼容逻辑，否则该入口发送消息会失败。
 运行时使用 `/home/ubuntu/.local/node-v22/bin/node`（22.22.2）、pnpm 10.11.0、OpenSandbox 0.2.3。服务器默认 Node 20 不用于本项目。
 
 ## 2. 登录与日常检查
@@ -117,7 +117,7 @@ API 日志中的 `API 服务已启动` 表示进程已监听；`readyz` 失败�
 
 ### 5.0 GitHub Actions 自动部署（默认方式）
 
-常规发布直接推送或合并 PR 到 `main` 分支即可触发 [`.github/workflows/deploy.yml`](../.github/workflows/deploy.yml)（名称 `Deploy to Production`），也可在 GitHub Actions 页面通过 `workflow_dispatch` 手动重跑。推送其他分支不会触发部署。
+常规发布直接推送或合并 PR 到 `main` 分支即可触发 [`.github/workflows/deploy.yml`](../.github/workflows/deploy.yml)（名称 `Deploy to Production`），也可在 GitHub Actions 页面通过 `workflow_dispatch` 手动重跑。推送其他分支不会触发部署。当前工作流未按文档路径排除推送。仅改文档且无需发布时，在推送至 `main` 的提交信息中加入 `[skip ci]`，不要再手动触发工作流。
 
 - **并发控制**：同一时间只运行一个部署任务（`concurrency: deploy-production`，`cancel-in-progress: false`），后续合并会自动排队。
 - **执行步骤（不执行备份）**：
@@ -247,6 +247,50 @@ sudo nginx -t && sudo systemctl reload nginx
 
 证书续期由 certbot 管理；续期后一般无需改 Nginx 路径（仍指向 `/etc/letsencrypt/live/pipishrimp.cn/`）。
 
+### 5.4 Project Workspace
+
+**2026-12-31 首发**。合并 `4accabf` 时用 `[skip ci]` 跳过自动部署，按维护窗口手动发布。先独立预构建，再将初始数据库快照恢复到临时库 `hha_rehearsal_1231`，在副本上跑通全部迁移，验证项目创建、归档、删除和事务回滚。演练库与初始快照已清理。
+
+**数据库与运行配置**
+
+- 生产保留 PostgreSQL 14.23。预编译包与现有依赖冲突，改用经 PostgreSQL 仓库签名索引和 SHA-256 校验的 pgvector 0.8.7 源码编译。迁机或恢复到新实例时，先为目标 PostgreSQL 主版本安装匹配的扩展文件，再由管理员在目标库启用 `CREATE EXTENSION IF NOT EXISTS vector;`。数据库备份不包含服务器上的扩展二进制。
+- 核对 `MEMORY_EMBEDDING_DIMENSIONS=2560` 与 `project_message_embeddings.embedding` 的 `vector(2560)` 一致。沿用现有向量网关。服务端启用 `HISTORY_RETRIEVAL_ENABLED`、`ATTACHMENT_RETRIEVAL_ENABLED`、`MEMORY_READ_ENABLED`、`MEMORY_WRITE_ENABLED`，实际读取范围仍受用户设置和项目策略限制。
+- `SANDBOX_PROJECT_MOUNT_ROOT=/var/lib/opensandbox/harness-projects` 由 API 服务用户管理，位于 OpenSandbox 的 `storage.allowed_host_paths` 允许目录内。systemd 通过 `/etc/systemd/system/hello-harness-agent.service.d/project.conf` 的 `ReadWritePaths` 允许 API 写入该目录。容器内 `/workspace/project` 挂载为只读，已用临时沙箱核验挂载标志和读取能力。迁机时单独核对该配置和沙箱配置。
+
+**正式停写备份**。确认没有活跃 Run 后停止 API，在服务器 `/www/hello-harness-agent-backups/workspace-1231/` 保存以下文件。目录权限为 `0700`，备份文件为 `0600`。本次只保留本机副本，未做异地备份。
+
+| 文件 | 内容及验证 |
+| --- | --- |
+| `pre.dump` | 约 246 MiB，迁移前 PostgreSQL 自定义格式逻辑备份。用 `pg_restore --exit-on-error -f /dev/null` 完整读取。实际恢复演练使用的是此前的初始快照 |
+| `pre.tar.gz` | 约 189 MiB，旧代码、生产 `.env` 和本地 `artifacts/`，排除 `node_modules`。核对过归档清单，包含密钥，不得提交或公开 |
+| `SHA256SUMS` | 两个备份文件的校验值，发布后复核通过 |
+| `check.sql`、`before.count`、`after.count`、`deploy.log` | 原业务表字段清单与校验查询、停写期间迁移前后结果、发布日志 |
+
+**增量迁移**。正式备份校验后启用扩展，生成 Prisma Client，执行 `corepack pnpm --filter @harness/api db:deploy`。以下六项按顺序成功应用，累计 41 项。已上线环境无需重放 SQL。
+
+| [迁移目录](../apps/api/prisma/migrations/) | 主要变更 |
+| --- | --- |
+| `20261228190000_project_workspace` | 项目表、会话与文件归属、清理任务唯一索引及 Run 快照 |
+| `20261229120000_project_lifecycle` | 会话移动、写保护、沙箱挂载、删除清单与异步清理 |
+| `20261229180000_project_memory` | 记忆范围、策略版本、历史快照和检索设置 |
+| `20261229190000_retrieval_defaults` | 调整检索默认值，保留已保存的偏好 |
+| `20261229210000_project_message_embeddings` | 新增项目消息向量缓存 |
+| `20261230100000_project_pgvector` | 绑定项目、清理无效缓存，向量列转为 `vector(2560)` |
+
+停写期间按原字段计算各表行数和排序后的行内容摘要。26 张原业务表逐表一致，包括 25 个用户、501 个会话、5,558 条消息、64,926 个文件和 1,215 个产物。核对后启动 API，公网 `/agent` 返回 200，`/readyz` 的数据库和文件存储均为 `ok`。
+
+**两次 Web 补丁**。`885591e` 增加「没有项目」空态，`236c501` 修复删除展开项目后的多余请求。两次均跳过自动部署，先备份前端，构建并同步静态资源，最后切换入口并比对公网 JS。未重启 API 或执行迁移。两次发布前的 Web 产物分别在 `/www/hello-harness-agent-backups/web-885591e/previous/` 和 `/www/hello-harness-agent-backups/web-236c501/previous/`。回退前端时先核对版本与 API 兼容性，先恢复对应静态资源，再切换入口。不要用首发数据库备份回退 Web 补丁。
+
+可在服务器上只读复核首发备份及迁移时的校验结果。
+
+```bash
+cd /www/hello-harness-agent-backups/workspace-1231
+sha256sum -c SHA256SUMS
+cmp before.count after.count
+```
+
+如需恢复，按[第 10 节](#10-回滚)先在隔离库验证，单独评估备份之后的新增数据。该归档不覆盖 COS、OpenSandbox 工作区和项目目录外的系统配置。
+
 ## 6. 环境变量和密钥
 
 生产配置文件：`/www/hello-harness-agent/.env`，权限必须为 `600`：
@@ -332,6 +376,15 @@ cd /www/hello-harness-agent
 2. 新建会话，发送“请只回复 DEPLOY_BROWSER_OK”。
 3. 确认收到完整回复，刷新页面后消息仍在。
 4. 打开浏览器控制台，确认没有 `crypto.randomUUID`、SSE 或 5xx 错误。
+
+### 8.1 Project Workspace
+
+[2026-12-31 生产验收记录](../docs/59-project-workspace.md#85-生产验收)列出覆盖范围、结果及每轮数据基线。复测时使用独立浏览器上下文和临时普通账号，只操作当次创建的项目、会话和资料。
+
+1. 记录原有业务行的 ID 和内容摘要。验证无项目时显示「没有项目」，创建项目后提示消失。用合成内容检查同项目跨会话引用、普通会话隔离和第二个账号的访问控制。
+2. 上传小文件并粘贴文本，确认解析完成、模型能引用、沙箱只读加载正常。检查会话移动、归档恢复和产物保存。
+3. 展开两个各含会话的测试项目。先从侧栏删除一个，再从项目主页删除另一个。确认删除受理后不再请求该项目的 `GET /api/agent/projects/:id/sessions`，没有 `Not Found` 提示，剩余项目仍可用，最后刷新显示空态。跨账号访问返回的 404 属于预期拒绝。
+4. 用删除响应的 `deletionId` 查询 `GET /api/agent/project-deletions/:id`，确认 `completed` 后再清理临时账号。若失败，检查任务的 `lastError` 和 API 日志，保留清理清单。核对原有 ID 均存在且内容一致，另行核实期间新增或变更的记录，勿按总行数差值清理。保留真实用量和审计记录。
 
 ## 9. 常见故障
 

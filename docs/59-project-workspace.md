@@ -1,6 +1,6 @@
 # 59. Project Workspace（项目工作空间）技术设计
 
-> **状态：Phase 1 与 Phase 2 已实现（分支 `feat/project-workspace`，尚未部署生产）。** Phase 3A 已提交，Phase 3B 已完成[轻量检索](#117-复用-c7-的轻量检索)及[本地验收](#1174-本地验收记录)，未部署生产，见[路线图](#九chatgpt-projects-对照与路线图)、[资料与交互](#十phase-3a资料与交互设计)、[项目记忆范围与自动复用](#十一phase-3b项目记忆范围与自动复用)及[通用检索设计](./60-history-file-retrieval.md)。运行项目功能前需通过 `pnpm db -- update` 应用 `20261228190000_project_workspace`、`20261229120000_project_lifecycle`、`20261229180000_project_memory`、`20261229190000_retrieval_defaults`、`20261229210000_project_message_embeddings` 和 `20261230100000_project_pgvector` 六份迁移并重新生成 Prisma Client。项目上下文预算可通过 `PROJECT_CONTEXT_TOKEN_BUDGET` 调整，默认 8,192 Token，另受模型预算限制。
+> **2026-12-31 已上线 Web 与 API。** Phase 1、Phase 2、Phase 3A 和 Phase 3B 的[项目内轻量检索](#117-复用-c7-的轻量检索)已从 `feat/project-workspace` 合并至 `main`。见[生产验收](#85-生产验收)、[六项迁移与备份](../deploy/OPERATIONS.md#54-project-workspace)及[通用检索设计](./60-history-file-retrieval.md)。项目上下文预算由 `PROJECT_CONTEXT_TOKEN_BUDGET` 调整，默认 8,192 Token，另受模型预算限制。
 
 ## 一、产品目标与边界
 
@@ -204,7 +204,7 @@ baseSystem → mcpInstructions → skill_catalog
 
 ### 5.2 永久删除项目（第二阶段）
 
-第一阶段仅开放归档与恢复。永久删除上线前参考 [SessionsService.delete](../apps/api/src/sessions/sessions.service.ts) 的僵死 Run 恢复、文件补偿及 Run 前缀清理逻辑。数据库级联不会调用 Session 服务，也无法回滚 COS 或 OpenSandbox 操作。
+第一阶段仅开放归档与恢复。第二阶段已支持永久删除，清理机制参考 [SessionsService.delete](../apps/api/src/sessions/sessions.service.ts) 的僵死 Run 恢复、文件补偿及 Run 前缀清理逻辑。数据库级联不会调用 Session 服务，也无法回滚 COS 或 OpenSandbox 操作。
 
 | 步骤 | 行为与失败处理 |
 | --- | --- |
@@ -298,7 +298,7 @@ baseSystem → mcpInstructions → skill_catalog
 
 ## 八、Phase 1 与 Phase 2 实施记录（2026-12-28）
 
-> 当前分支：`feat/project-workspace`（代码已就绪，尚未部署生产）。
+> 本节保留开发阶段记录。生产发布与后续修复见 [8.5](#85-生产验收)。
 
 ### 8.1 已完成：Phase 1（新会话复用项目背景）
 
@@ -330,9 +330,30 @@ baseSystem → mcpInstructions → skill_catalog
 
 ### 8.4 后续待办
 
-- 生产发布前执行 `pnpm db -- update` 应用文首六份迁移（先确认 pgvector 可用），并验证线上回滚、删除与清理补偿流程。
-- 在真实浏览器环境中完成项目工作空间视觉与交互走查（包括项目主页弹层翻转、侧边栏悬停操作按钮、设置内归档项目恢复）。
+- 在隔离环境演练整库回滚与外部资源清理失败后的补偿重试。线上已覆盖正常删除及后台清理。
+- 补充真机和项目主页弹层翻转走查。线上已验证窄屏布局、侧栏菜单和设置内归档恢复。
 - 按第七节建立效果基线，再分批验证第九至十一节的方案。项目分享涉及资源归属和授权，单独排期。项目置顶仍按需求评估。
+
+### 8.5 生产验收
+
+2026-12-31 在 [生产 Web](https://pipishrimp.cn/agent) 使用隔离的 Chrome 上下文和临时普通账号验收。首次发布涉及 API 和数据库，之后两次只替换 Web 资源。
+
+| main 提交 | 发布内容 | 验证结果 |
+| --- | --- | --- |
+| `4accabf` | 首次上线项目、资料、会话流转和检索 | 六项迁移成功，26 张原业务表的行数及原字段内容一致，公网入口和健康检查通过 |
+| `885591e` | 侧栏无可见项目时显示「没有项目」 | 加载完成后显示，保留新建入口，支持折叠。已存在但没有聊天的项目仍显示「暂无会话」 |
+| `236c501` | 修复删除展开项目后的 `Not Found` | 侧栏和项目主页两个入口均通过回归。未再请求已删除项目的会话，无 404 或错误提示 |
+
+**端到端覆盖**
+
+- 项目与会话。验证默认记忆和仅限项目两种模式、项目指令、改名、归档、恢复、会话移入、跨项目移动和移出。真实模型通过 SSE 返回回复，刷新后仍可查看。窄屏下验证了侧栏空态、折叠和项目管理。
+- 检索与权限。在仅限项目的会话中写入虚构故事，新会话正确回答「十七颗蓝莓」并引用原会话。数据库中确认了向量记录及引用标记。普通会话未取到该信息。第二个账号看不到该项目，直接读取项目、会话、文件及原文均返回 404，符合隔离预期。
+- 资料和产物。上传 TXT、粘贴 Markdown、解析、下载和跨资料问答通过。生成 HTML 后可在项目产物中保存为独立资料。沙箱只读加载项目文件，Python 统计结果正确。
+- 删除回归。旧版在项目列表刷新时仍按旧展开状态请求会话。修复后等待当前版本列表，只刷新仍可见的展开项目，并忽略过期请求结果。[组件测试](../apps/web/src/features/agent/components/project-workspace.test.tsx)新增的两条用例在旧版复现，修复后 14 条均通过。线上用两个各含会话的临时项目复测，删除第一个后另一个会话仍可见，删除最后一个后刷新仍显示「没有项目」。两个后台清理任务均为 `completed`。
+
+**原有数据核验**。分别比对 `projects`、`sessions`、`messages`、`files`、`artifacts`、`reports`、`memory_records`、`artifact_shares` 的行 ID 和内容校验值。首次验收前的 72,452 条、删除修复回归前的 72,455 条均原样保留。两次基线独立。回归期间新增的 1 个会话、2 条消息和 1 个文件也予以保留。临时账号及测试业务资源已清理，用量与删除审计记录保留。
+
+本轮未覆盖验证码发送、真实移动设备、高并发压测或生产库回滚。后续复测见[运维手册](../deploy/OPERATIONS.md#81-project-workspace)。
 
 ## 九、ChatGPT Projects 对照与路线图
 
@@ -359,7 +380,7 @@ baseSystem → mcpInstructions → skill_catalog
 
 ## 十、Phase 3A：资料与交互设计
 
-> 已实现，未部署。沿用前两阶段数据库结构，无新增迁移。先发布共享协议及 API，再发布 Web。聊天回复操作位于消息下方，Markdown 预览以纯文本显示，避免执行 HTML 或加载外部资源。
+> Phase 3A 已随首版上线，沿用前两阶段数据库结构，无单独迁移。聊天回复操作位于消息下方，Markdown 预览以纯文本显示，避免执行 HTML 或加载外部资源。
 
 ### 10.1 用户流程
 

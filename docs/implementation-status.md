@@ -1,6 +1,6 @@
 # Implementation Status
 
-> **定位**：现网能力状态总表与全局演进索引（2026-12-15）。具体架构与硬参数见各专题文档；历史过程稿与远期草案已收纳至 [archive/README.md](./archive/README.md)。
+> **定位**：现网能力状态总表与全局演进索引（Project Workspace 更新于 2026-12-31）。具体架构与硬参数见各专题文档；历史过程稿与远期草案已收纳至 [archive/README.md](./archive/README.md)。
 
 ## 1. 核心能力现状总表
 
@@ -26,6 +26,7 @@
 | **C5** | Workbench 与预览 | **已落地** | 双 Tab（`tool_results`/`deliverables`）、Resizable、Slider、`<=768px` Bottom Sheet、HTML CSP/sandbox（[19](./19-agent-frontend.md)） |
 | **C6** | Skills | **Phase 1 已落地** | `SkillRegistryService` + `packages/bundled-skills/skills/ai-ppt-html/`；其余来源与市场 C10 后置（[40](./40-c6-skills.md)） |
 | **C7** | User Memory | **MVP 已落地** | `memory_write` + pgvector + 读写统一开关 `allowAgentWrite` + 空库短路/熔断；C7-C 后置（[41](./41-c7-user-memory.md)） |
+| **Projects** | Project Workspace | **Web 与 API 已上线** | 项目资料、会话流转、只读沙箱、记忆范围与项目内向量检索。[生产验收](./59-project-workspace.md#85-生产验收) · [检索边界](./60-history-file-retrieval.md) · [迁移与备份](../deploy/OPERATIONS.md#54-project-workspace) |
 | **Auth** | 多用户认证与管理面 | **已落地** | 手机/邮箱验证码登录、`harness_session` Cookie、`AdminGuard`（[54](./54-auth-and-admin.md)） |
 | **PPT v2** | AI PPT 双路径导出 | **已落地** | `deckPlan`（12 主题）+ `htmlFileId` 双路径、SVG 光栅化、图片内联、VLM Visual Critic（[53](./53-ai-ppt-v2-architecture.md)） |
 | **Image** | 多源搜图与同源缓存 | **已落地** | `image_search`（`pexels,pixabay,bocha`）+ `/api/media/images/:fileName`（[51](./51-image-search-and-media-cache.md)） |
